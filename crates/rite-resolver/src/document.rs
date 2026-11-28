@@ -232,28 +232,65 @@ fn step_rules(action: ActionType) -> Vec<Value> {
     }
     let contract = spec.reads;
     if !contract.is_empty() {
-        rules.push(json!({
-            "required": ["reads"],
+        let mut rule = json!({
             "properties": { "reads": reads_schema(&contract) },
-        }));
+        });
+        if contract.requires_reads()
+            && let Some(object) = rule.as_object_mut()
+        {
+            object.insert("required".to_string(), json!(["reads"]));
+        }
+        rules.push(rule);
     }
     for &(field, input) in contract.with_field_requires {
+        let message = format!(
+            "'with.{field}' applies only when '{action}' reads '{input}', which this step does not"
+        );
+        let mut then_rule = json!({
+            "properties": {
+                "reads": { "required": [input], "x-message": message },
+            },
+        });
+        // An action whose inputs are all optional does not require `reads:`
+        // itself, so its absence has to be refused here.
+        if !contract.requires_reads()
+            && let Some(object) = then_rule.as_object_mut()
+        {
+            object.insert("required".to_string(), json!(["reads"]));
+            object.insert("x-message".to_string(), json!(message));
+        }
         rules.push(json!({
             "if": {
                 "properties": { "with": { "type": "object", "required": [field] } },
                 "required": ["with"],
             },
-            "then": {
-                "properties": {
-                    "reads": {
-                        "required": [input],
-                        "x-message": format!(
-                            "'with.{field}' applies only when '{action}' reads '{input}', \
-                             which this step does not"
-                        ),
-                    },
-                },
+            "then": then_rule,
+        }));
+    }
+    for &(input, field) in contract.or_with_field {
+        let has_read = json!({
+            "required": ["reads"],
+            "properties": { "reads": { "type": "object", "required": [input] } },
+        });
+        let has_with = json!({
+            "required": ["with"],
+            "properties": { "with": { "type": "object", "required": [field] } },
+        });
+        rules.push(json!({
+            "not": {
+                "allOf": [{ "not": has_read.clone() }, { "not": has_with.clone() }],
             },
+            "x-message": format!(
+                "'{action}' requires either 'reads.{input}' or 'with.{field}'"
+            ),
+        }));
+        rules.push(json!({
+            "not": {
+                "allOf": [has_read, has_with],
+            },
+            "x-message": format!(
+                "'{action}' cannot take both 'reads.{input}' and 'with.{field}'"
+            ),
         }));
     }
     rules

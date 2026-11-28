@@ -98,11 +98,13 @@ sections:
 
       read_back_the_kcv:
         action: oral_readback
+        reads:
+          value: "${artifact.kek.kcv}"
         with:
+          format: hex
           message: |
             Read the key check value aloud. A second custodian confirms it
             against what the device displays.
-          value: "${artifact.kek.kcv | hex}"
         description: |
           Compare the key check value displayed by the backend with the value
           read aloud by the second custodian.

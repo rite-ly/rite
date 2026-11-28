@@ -13,7 +13,7 @@ publish = true
 
 [features]
 default      = ["verification", "attestation", "crypto", "pki", "openssl"]
-verification = ["dep:subtle", "dep:sysinfo"]
+verification = ["dep:subtle", "dep:sysinfo", "dep:base32ct"]
 attestation  = []
 # Both verify signatures in process (CSR proof-of-possession, `verify_signature`),
 # so they need a crypto provider rather than only a backend at run time.
@@ -48,6 +48,7 @@ zeroize    = { workspace = true }
 secrecy    = { workspace = true }
 base16ct   = { workspace = true, optional = true }
 
+base32ct  = { workspace = true, optional = true }
 subtle    = { workspace = true, optional = true }
 sysinfo   = { workspace = true, optional = true }
 x509-cert = { workspace = true, optional = true }

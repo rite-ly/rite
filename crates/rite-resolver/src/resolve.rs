@@ -860,6 +860,9 @@ impl ResolveContext {
                     accepts,
                 });
             }
+            if step.action == ActionType::OralReadback {
+                self.check_oral_readback(step, &made);
+            }
             if let Some(created) = &step.creates {
                 made.insert(
                     created.clone(),
@@ -869,6 +872,81 @@ impl ResolveContext {
                     },
                 );
             }
+        }
+    }
+
+    /// Semantic checks specific to `oral_readback`:
+    /// - `with.value` may hold only literals and `${param.*}` references;
+    ///   artifacts belong in `reads.value`.
+    /// - A value that is text, from `with.value` or a text artifact, refuses
+    ///   `digest` and the byte formats (`hex`, `base32`).
+    fn check_oral_readback(&mut self, step: &Step, made: &HashMap<ArtifactId, Made>) {
+        let with_value = step.with.get("value");
+        if let Some(value) = with_value {
+            let mut disallowed = Vec::new();
+            collect_non_param_refs(value, &mut disallowed);
+            for ref_type in disallowed {
+                let message = if ref_type == RefType::Artifact {
+                    "'with.value' accepts only literals and parameters; pass artifacts through \
+                     'reads.value'"
+                        .to_string()
+                } else {
+                    "'with.value' accepts only literals and parameters".to_string()
+                };
+                self.add_error(ResolveError::InvalidWithValue {
+                    step: step.id.clone(),
+                    action: step.action,
+                    message,
+                });
+            }
+        }
+
+        let reads_text = step
+            .reads_resolved
+            .as_ref()
+            .and_then(|inputs| inputs.get("value"))
+            .and_then(|reference| {
+                let kinds = self.kinds_of(reference, made)?;
+                through_property(
+                    &kinds,
+                    reference.property(),
+                    step.action
+                        .spec()
+                        .reads
+                        .input("value")
+                        .unwrap_or(Accepts::kinds(&[])),
+                )
+            })
+            .is_some_and(|kinds| kinds == [ArtifactKind::File(FileKind::Text)]);
+        if !reads_text && with_value.is_none() {
+            return;
+        }
+        // `with.digest` without `reads.value` is already refused by the schema.
+        if reads_text && step.with.get("digest").is_some() {
+            self.add_error(ResolveError::InvalidWithValue {
+                step: step.id.clone(),
+                action: step.action,
+                message: "'digest' applies only to binary artifacts, not text".to_string(),
+            });
+        }
+        if let Some(format) = step
+            .with
+            .get("format")
+            .and_then(ExprValue::as_literal_string)
+            .and_then(|s| s.parse::<rite_model::ReadbackFormat>().ok())
+            && matches!(
+                format,
+                rite_model::ReadbackFormat::Hex | rite_model::ReadbackFormat::Base32
+            )
+        {
+            self.add_error(ResolveError::InvalidWithValue {
+                step: step.id.clone(),
+                action: step.action,
+                message: format!(
+                    "'format: {format}' applies to bytes, not text; use 'format: nato' for \
+                     text, or pass an artifact through 'reads.value'"
+                ),
+            });
         }
     }
 
@@ -1974,6 +2052,50 @@ impl ResolveContext {
                 duty_id: duty_id.to_string(),
             });
             None
+        }
+    }
+}
+
+/// Collect every non-`Param` reference type occurring inside `value`.
+fn collect_non_param_refs(value: &ExprValue, out: &mut Vec<RefType>) {
+    fn from_expr(expr: &Expression, out: &mut Vec<RefType>) {
+        match expr {
+            Expression::Reference(reference) => {
+                if reference.ref_type != RefType::Param && !out.contains(&reference.ref_type) {
+                    out.push(reference.ref_type);
+                }
+            }
+            Expression::Literal(_) => {}
+            Expression::Pipeline { source, stages } => {
+                from_expr(source, out);
+                for stage in stages {
+                    for arg in &stage.args {
+                        from_expr(arg, out);
+                    }
+                }
+            }
+        }
+    }
+
+    match value {
+        ExprValue::Literal(_) => {}
+        ExprValue::Expr(expr) => from_expr(expr, out),
+        ExprValue::Interpolated(parts) => {
+            for part in parts {
+                if let rite_model::expression::StringPart::Expr(expr) = part {
+                    from_expr(expr, out);
+                }
+            }
+        }
+        ExprValue::Array(items) => {
+            for item in items {
+                collect_non_param_refs(item, out);
+            }
+        }
+        ExprValue::Object(map) => {
+            for item in map.values() {
+                collect_non_param_refs(item, out);
+            }
         }
     }
 }

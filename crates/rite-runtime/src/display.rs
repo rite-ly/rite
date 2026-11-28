@@ -132,6 +132,7 @@ pub fn fact_summary(fact: &StepFact) -> Option<(Icon, String)> {
         }
         StepFact::WrapRecipientRecorded { .. } => wrap_recipient(fact),
         StepFact::KeyAttested { .. } => key_attested(fact),
+        StepFact::ValueReadBack { .. } => value_read_back(fact),
         // `StepFact` is `#[non_exhaustive]`, so this arm is unavoidable in a
         // crate downstream of the one defining it. A variant reaching it is a
         // variant added without a line of its own, which an operator sees
@@ -202,6 +203,45 @@ fn key_attested(fact: &StepFact) -> Option<(Icon, String)> {
                 line(attestation)
             ),
         ),
+    })
+}
+
+/// Summary of an oral readback: what was read back, in what format, and
+/// whether the confirmer verified it.
+fn value_read_back(fact: &StepFact) -> Option<(Icon, String)> {
+    let StepFact::ValueReadBack {
+        source,
+        hashed,
+        format,
+        characters,
+        readings,
+        confirmed,
+        ..
+    } = fact
+    else {
+        return None;
+    };
+    // `digest` applies only to an artifact, so a hash comes with a source.
+    let subject = match (source, hashed) {
+        (Some(name), Some(digest)) => format!(" of {digest}({name})"),
+        (Some(name), None) => format!(" of {name}"),
+        (None, _) => String::new(),
+    };
+    let attempts = if *readings == 1 {
+        "1 reading".to_string()
+    } else {
+        format!("{readings} readings")
+    };
+    Some(if *confirmed {
+        (
+            Icon::Checkmark,
+            format!("Read back {characters} {format}{subject}: confirmed ({attempts})"),
+        )
+    } else {
+        (
+            Icon::Cross,
+            format!("Read back {characters} {format}{subject}: not confirmed after {attempts}"),
+        )
     })
 }
 
@@ -294,6 +334,29 @@ mod tests {
         let (icon, line) = fact_summary(&fact(false)).unwrap();
         assert_eq!(icon, Icon::Warning, "{line}");
         assert!(line.contains("0 of 1"), "{line}");
+    }
+
+    #[test]
+    fn value_read_back_summarises_confirmed_and_declined_readings() {
+        let fact = |readings: u32, confirmed: bool| StepFact::ValueReadBack {
+            step: StepId::new("readback"),
+            source: Some("backup_key".to_string()),
+            input_digest: rite_model::Sha256Digest::of(b"backup"),
+            hashed: Some(rite_model::ReadbackDigest::Sha256),
+            format: rite_model::ReadbackFormat::Hex,
+            characters: 32,
+            shown: "0123456789ABCDEF0123456789ABCDEF".to_string(),
+            readings,
+            confirmed,
+        };
+        let (icon, line) = fact_summary(&fact(2, true)).unwrap();
+        assert_eq!(icon, Icon::Checkmark, "{line}");
+        assert!(line.contains("32 hex of sha256(backup_key)"), "{line}");
+        assert!(line.contains("2 readings"), "{line}");
+
+        let (icon, line) = fact_summary(&fact(1, false)).unwrap();
+        assert_eq!(icon, Icon::Cross, "{line}");
+        assert!(line.contains("not confirmed after 1 reading"), "{line}");
     }
 
     #[test]

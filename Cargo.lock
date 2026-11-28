@@ -2168,6 +2168,7 @@ name = "rite-stdlib"
 version = "0.11.0"
 dependencies = [
  "base16ct",
+ "base32ct",
  "jiff",
  "libtest-mimic",
  "openssl",

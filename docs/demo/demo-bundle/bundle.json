@@ -1,8 +1,8 @@
 {
-  "$schema": "https://ritely.io/schemas/0.9.0/bundle.schema.json",
+  "$schema": "https://ritely.io/schemas/0.10.0/bundle.schema.json",
   "rite_bundle": 0,
   "kind": "complete",
-  "fingerprint": "sha256:3a367297fdee1c20a53737934e2791fb65f3b9a16deff01b535ca52ac3e944c0",
+  "fingerprint": "sha256:00d520996bcb221e4bba6b04a484c9511c934d6fc9c120ca96a001b832039ed3",
   "files": [
     {
       "path": "transcript.jsonl",

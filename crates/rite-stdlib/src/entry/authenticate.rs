@@ -432,7 +432,7 @@ mod tests {
                 Ok(())
             } else {
                 self.retries = self.retries.saturating_sub(1);
-                Err(BackendError::PinFailed(self.retries))
+                Err(BackendError::PinFailed(Some(self.retries)))
             }
         }
         fn change_pin(&mut self, _current: &[u8], _new: &[u8]) -> Result<(), BackendError> {
@@ -701,7 +701,10 @@ mod tests {
         let mut harness = ReporterHarness::new();
         let error = run(&mut card, "654321", &mut harness).unwrap_err();
         assert!(
-            matches!(error, ActionError::Backend(BackendError::PinFailed(2))),
+            matches!(
+                error,
+                ActionError::Backend(BackendError::PinFailed(Some(2)))
+            ),
             "{error:?}"
         );
         assert!(error.retriability().is_retriable());

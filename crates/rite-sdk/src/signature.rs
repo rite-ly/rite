@@ -38,10 +38,8 @@ pub fn in_der(algorithm: SignAlgorithm, signature: &[u8]) -> Result<Cow<'_, [u8]
     if der.is_ok() {
         return Ok(Cow::Borrowed(signature));
     }
-    if let Some((r, s)) = signature.split_at_checked(width)
-        && s.len() == width
-    {
-        return der_of(r, s).map(Cow::Owned);
+    if signature.len() == width.saturating_mul(2) {
+        return der_from_fixed_width(algorithm, signature).map(Cow::Owned);
     }
     // Bytes that open with a SEQUENCE tag were most likely meant as DER, so
     // the refusal says what in them is not.
@@ -57,6 +55,36 @@ pub fn in_der(algorithm: SignAlgorithm, signature: &[u8]) -> Result<Cow<'_, [u8]
         width.saturating_mul(2),
         signature.len()
     )))
+}
+
+/// An ECDSA signature `r || s` at the width of the curve, rewritten as DER.
+///
+/// For a source that always writes the fixed-width form, such as PKCS#11
+/// `C_Sign`. Unlike [`in_der`], it does not try DER first, so the one input
+/// both readings fit is converted rather than taken as DER.
+///
+/// # Errors
+///
+/// Returns [`BackendError::UnsupportedAlgorithm`] for an algorithm that is
+/// not ECDSA, and [`BackendError::InvalidData`] when `signature` is not
+/// twice the curve's width.
+pub fn der_from_fixed_width(
+    algorithm: SignAlgorithm,
+    signature: &[u8],
+) -> Result<Vec<u8>, BackendError> {
+    let width = scalar_width(algorithm).ok_or_else(|| {
+        BackendError::UnsupportedAlgorithm(format!(
+            "{algorithm} has no fixed-width signature form to rewrite"
+        ))
+    })?;
+    match signature.split_at_checked(width) {
+        Some((r, s)) if s.len() == width => der_of(r, s),
+        _ => Err(BackendError::InvalidData(format!(
+            "{algorithm} writes r || s in {} bytes, and this signature is {} bytes",
+            width.saturating_mul(2),
+            signature.len()
+        ))),
+    }
 }
 
 /// The DER tag of a `SEQUENCE`.
@@ -167,6 +195,41 @@ mod tests {
             .is_err()
         );
         assert!(read_der(&[0x30, 0x06, 0x02, 0x01, 0x01, 0x02, 0x01, 0x01, 0x00]).is_err());
+    }
+
+    /// Fixed-width bytes that also read as DER are converted, which is the
+    /// case [`in_der`] would take as DER.
+    #[test]
+    fn converts_fixed_width_bytes_even_when_they_read_as_der() {
+        let mut raw = vec![0x30, 0x3e, 0x02, 0x1d];
+        raw.extend([0x01; 29]);
+        raw.extend([0x02, 0x1d]);
+        raw.extend([0x01; 29]);
+        assert_eq!(raw.len(), 64);
+        assert!(read_der(&raw).is_ok(), "the input also reads as DER");
+
+        let der = der_from_fixed_width(SignAlgorithm::EcdsaSha256, &raw).unwrap();
+        let integers = Vec::<UintRef<'_>>::from_der(&der).unwrap();
+        let values: Vec<&[u8]> = integers.iter().map(UintRef::as_bytes).collect();
+        let (r, s) = raw.split_at(32);
+        assert_eq!(values, [r, s]);
+    }
+
+    #[test]
+    fn refuses_fixed_width_bytes_of_the_wrong_length() {
+        let error = der_from_fixed_width(SignAlgorithm::EcdsaSha384, &[0x01; 64]).unwrap_err();
+        assert_eq!(
+            error.to_string(),
+            "Invalid data: ECDSA-SHA384 writes r || s in 96 bytes, and this signature is 64 bytes"
+        );
+    }
+
+    #[test]
+    fn has_no_fixed_width_form_outside_ecdsa() {
+        assert!(matches!(
+            der_from_fixed_width(SignAlgorithm::Ed25519, &[0x01; 64]),
+            Err(BackendError::UnsupportedAlgorithm(_))
+        ));
     }
 
     #[test]

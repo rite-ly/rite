@@ -52,8 +52,8 @@ pub use types::{
     IncoherentContainer, InvalidSerial, KeyAlgorithm, KeyCheckValue, KeyFingerprint, KeyId,
     KeyMetadata, KeyPolicy, KeyProtection, KeySecurityAttributes, KeySpec, KeyUsages,
     ManagementKey, ManagementKeyAlgorithm, ManagementSession, Oid, ParseError, PcrValue,
-    PinDefaults, PivDeviceInfo, PivKeyOrigin, PivPinPolicy, PivSlot, PivSlotInfo, PivTouchPolicy,
-    Pkcs11Mechanism, Pkcs11TokenFlags, Pkcs11TokenInfo, Provider, RecipientInfoKind, Rfc5280KeyId,
-    Rfc7093KeyId, SecretKeyValue, SignAlgorithm, TpmInfo, UnkeptOnPiv, WrapDescription, WrapScheme,
-    WrappedKey, YubikeySlotMetadata, oid,
+    PinDefaults, PinLengthBounds, PivDeviceInfo, PivKeyOrigin, PivPinPolicy, PivSlot, PivSlotInfo,
+    PivTouchPolicy, Pkcs11Mechanism, Pkcs11TokenFlags, Pkcs11TokenInfo, Provider,
+    RecipientInfoKind, Rfc5280KeyId, Rfc7093KeyId, SecretKeyValue, SignAlgorithm, TpmInfo,
+    UnkeptOnPiv, WrapDescription, WrapScheme, WrappedKey, YubikeySlotMetadata, oid,
 };

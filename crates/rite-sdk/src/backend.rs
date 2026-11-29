@@ -125,10 +125,13 @@ pub trait Backend: Send + Sync {
 
     /// Fingerprint for audit evidence.
     ///
+    /// It identifies the device, never the machine it runs on: no local path,
+    /// such as where a PKCS#11 module was loaded from.
+    ///
     /// Format examples:
     /// - Software: `"software-backend=mybackend"`
     /// - `YubiKey`: `"yubikey-serial=12345678+firmware=5.7.1"`
-    /// - PKCS#11: `"pkcs11-module=/usr/lib/softhsm2.so+slot=0"`
+    /// - PKCS#11: `"pkcs11-token=root-ca+serial=6a3f0c2e9b1d4f80+firmware=2.7"`
     fn fingerprint(&self) -> String;
 
     /// Not supported by this backend, always returns `None`.
@@ -263,7 +266,10 @@ pub trait KeyStoreBackend: Backend {
 pub trait SignBackend: Backend {
     /// Sign `message` with `key_id` using `algorithm`.
     ///
-    /// Returns raw signature bytes (format depends on algorithm).
+    /// Returns the signature in the encoding X.509 and CMS carry: DER for
+    /// ECDSA, which callers place in a certificate or CSR as they receive it.
+    /// A device that writes `r || s`, as PKCS#11 does, converts it with
+    /// [`crate::signature::der_from_fixed_width`].
     fn sign(
         &mut self,
         key_id: &KeyId,
@@ -621,7 +627,9 @@ pub trait KeyDecryptBackend: Backend {
 /// Provides access to PKCS#11-specific functionality: token info, key
 /// security attributes, mechanism enumeration, and session login/logout.
 pub trait Pkcs11Backend: Backend {
-    /// Get token information (label, manufacturer, serial, flags).
+    /// Get token information (label, manufacturer, serial, flags, PIN
+    /// lengths), read from the token at the call, so the PIN state flags are
+    /// current.
     fn token_info(&self) -> Result<Pkcs11TokenInfo, BackendError>;
 
     /// Read security attributes for `key_id` (`CKA_ALWAYS_SENSITIVE`, etc.).
@@ -634,6 +642,12 @@ pub trait Pkcs11Backend: Backend {
     fn supported_mechanisms(&self) -> Result<Vec<Pkcs11Mechanism>, BackendError>;
 
     /// Log in to the token with a PIN.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`BackendError::AlreadyLoggedIn`] when the application is
+    /// already logged in to the token: PKCS#11 answers that without checking
+    /// the PIN, so it is not a successful login.
     fn login(&mut self, pin: &[u8]) -> Result<(), BackendError>;
 
     /// Log out of the token.
@@ -810,9 +824,21 @@ pub enum BackendError {
     #[error("PIN required")]
     PinRequired,
 
-    /// PIN verification failed (wrong PIN). Contains remaining retries if known.
-    #[error("PIN verification failed ({0} retries remaining)")]
-    PinFailed(u32),
+    /// The device refused the PIN, with the tries left when the device
+    /// says. A PIV card counts them; a PKCS#11 token reports only flags
+    /// (count low, final try, locked), so its count is `None`. A PKCS#11
+    /// token also refuses a PIN of the wrong length this way, without
+    /// spending a try.
+    #[error("PIN verification failed{}", retries_left(*.0))]
+    PinFailed(Option<u32>),
+
+    /// The session was already logged in, so the device checked nothing.
+    ///
+    /// PKCS#11 `C_Login` answers `CKR_USER_ALREADY_LOGGED_IN` without reading
+    /// the PIN it was given. Treating that as success would record a passing
+    /// authentication for a mistyped PIN.
+    #[error("Already logged in: the device did not check this PIN")]
+    AlreadyLoggedIn,
 
     /// PIN is blocked (too many failed attempts).
     #[error("PIN blocked")]
@@ -838,6 +864,11 @@ pub enum BackendError {
     /// Object not found (PKCS#11: `find_objects` returned empty).
     #[error("Object not found: {0}")]
     ObjectNotFound(String),
+
+    /// More than one object answers to the name of a key, so using either
+    /// would be a guess.
+    #[error("Ambiguous key: {0}")]
+    AmbiguousKey(String),
 
     /// PIV slot is empty (no key or certificate).
     #[error("Slot empty: {0}")]
@@ -917,6 +948,7 @@ impl BackendError {
             | BackendError::UserPinNotInitialized
             | BackendError::KeyNotFound(_)
             | BackendError::ObjectNotFound(_)
+            | BackendError::AmbiguousKey(_)
             | BackendError::SlotEmpty(_)
             | BackendError::TokenNotPresent
             | BackendError::HardwareFailure(_)
@@ -927,6 +959,7 @@ impl BackendError {
             // definition that asks for something the backend cannot do, or
             // malformed/unknown input that retrying cannot resolve.
             BackendError::PinBlocked
+            | BackendError::AlreadyLoggedIn
             | BackendError::CapacityExceeded
             | BackendError::DeviceStateUnknown(_)
             | BackendError::OperationNotPermitted(_)
@@ -938,6 +971,14 @@ impl BackendError {
             | BackendError::NotFound(_)
             | BackendError::Other(_) => Retriability::Fatal,
         }
+    }
+}
+
+/// The tries left after a refused PIN, as a parenthesis for the message.
+fn retries_left(retries: Option<u32>) -> String {
+    match retries {
+        Some(n) => format!(" ({n} retries remaining)"),
+        None => String::new(),
     }
 }
 
@@ -976,12 +1017,14 @@ mod tests {
         let transient = [
             BackendError::AuthRequired,
             BackendError::PinRequired,
-            BackendError::PinFailed(2),
+            BackendError::PinFailed(Some(2)),
+            BackendError::PinFailed(None),
             BackendError::PresenceNotConfirmed,
             BackendError::ManagementKeyRequired,
             BackendError::UserPinNotInitialized,
             BackendError::KeyNotFound("k".into()),
             BackendError::ObjectNotFound("o".into()),
+            BackendError::AmbiguousKey("k".into()),
             BackendError::SlotEmpty("9a".into()),
             BackendError::TokenNotPresent,
             BackendError::HardwareFailure("cable".into()),
@@ -1000,6 +1043,7 @@ mod tests {
     fn fatal_errors_are_not_retriable() {
         let fatal = [
             BackendError::PinBlocked,
+            BackendError::AlreadyLoggedIn,
             BackendError::CapacityExceeded,
             BackendError::DeviceStateUnknown("interrupted".into()),
             BackendError::OperationNotPermitted("usage".into()),
@@ -1023,8 +1067,25 @@ mod tests {
     #[test]
     fn pin_failed_retriable_but_pin_blocked_terminal() {
         // The hardware budget: a wrong PIN can be retried; an exhausted one cannot.
-        assert!(BackendError::PinFailed(1).retriability().is_retriable());
+        assert!(
+            BackendError::PinFailed(Some(1))
+                .retriability()
+                .is_retriable()
+        );
         assert!(!BackendError::PinBlocked.retriability().is_retriable());
+    }
+
+    /// A count the device did not give is left out, never shown as zero.
+    #[test]
+    fn a_refused_pin_names_the_tries_left_only_when_known() {
+        assert_eq!(
+            BackendError::PinFailed(Some(2)).to_string(),
+            "PIN verification failed (2 retries remaining)"
+        );
+        assert_eq!(
+            BackendError::PinFailed(None).to_string(),
+            "PIN verification failed"
+        );
     }
 
     #[test]

@@ -1037,29 +1037,49 @@ pub struct KeySpec {
     pub location_hint: Option<String>,
 }
 
-/// PKCS#11 key security attributes read from an HSM after key generation.
+/// What a PKCS#11 token reports about a key's protection, origin and
+/// permitted use.
 ///
-/// Records HSM-managed attribute state as evidence of key provenance and
-/// policy compliance in the ceremony transcript.
-// Each bool maps directly to a named PKCS#11 boolean attribute (CKA_ALWAYS_SENSITIVE,
-// CKA_NEVER_EXTRACTABLE, CKA_SENSITIVE, CKA_EXTRACTABLE, CKA_WRAP_WITH_TRUSTED).
-// These are distinct concepts; collapsing them into enums would obscure the PKCS#11 semantics.
-#[allow(clippy::struct_excessive_bools)]
+/// Evidence of provenance and policy for the transcript. Each flag maps to
+/// one `CKA_*` attribute and is `None` when the token did not return it. An
+/// unreported flag is never read as either value: a missing
+/// `CKA_EXTRACTABLE` is not evidence that the key cannot leave the token.
+///
+/// The flags are the token's own claims. A software token such as `SoftHSM`
+/// keeps its keys in host files, so the same values say less there than on
+/// a hardware token.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct KeySecurityAttributes {
-    /// Key was ALWAYS sensitive: never had `CKA_SENSITIVE=false` since creation.
-    /// This is the primary provenance indicator for PKCS#11 keys.
-    pub always_sensitive: bool,
-    /// Key was NEVER extractable: never had `CKA_EXTRACTABLE=true` since creation.
-    pub never_extractable: bool,
-    /// Current value of `CKA_SENSITIVE`.
-    pub sensitive: bool,
-    /// Current value of `CKA_EXTRACTABLE`.
-    pub extractable: bool,
-    /// Key can only be wrapped by a key with `CKA_TRUSTED=true` (`CKA_WRAP_WITH_TRUSTED`).
-    pub wrap_with_trusted_only: bool,
-    /// What operations this key is permitted to perform (read from key object).
+    /// `CKA_ALWAYS_SENSITIVE`: the key has been sensitive since it was
+    /// created.
+    pub always_sensitive: Option<bool>,
+    /// `CKA_NEVER_EXTRACTABLE`: the key has never been extractable.
+    pub never_extractable: Option<bool>,
+    /// `CKA_SENSITIVE`: the key's value cannot be read in the clear now.
+    pub sensitive: Option<bool>,
+    /// `CKA_EXTRACTABLE`: the key can be wrapped out of the token now.
+    pub extractable: Option<bool>,
+    /// `CKA_WRAP_WITH_TRUSTED`: only a key marked `CKA_TRUSTED` can wrap it.
+    pub wrap_with_trusted_only: Option<bool>,
+    /// `CKA_LOCAL`: the token generated the key, rather than receiving it
+    /// by import or unwrap.
+    pub local: Option<bool>,
+    /// The usages the token reports as permitted.
     pub usages: KeyUsages,
+    /// The usages the token reports as refused.
+    pub refused_usages: KeyUsages,
+}
+
+impl KeySecurityAttributes {
+    /// The usages the token did not report either way, in neither
+    /// [`usages`](Self::usages) nor [`refused_usages`](Self::refused_usages):
+    /// an attribute it did not return, or a public-key usage (`verify`,
+    /// `encrypt`, `wrap`) of a key pair with no public-key object under the
+    /// same label.
+    #[must_use]
+    pub fn unreported_usages(&self) -> KeyUsages {
+        KeyUsages::all().difference(self.usages | self.refused_usages)
+    }
 }
 
 /// Signature algorithm.
@@ -2347,16 +2367,99 @@ pub struct ManagementSession {
 
 bitflags::bitflags! {
     /// PKCS#11 token capability flags. Maps to the `CKF_*` constants in the PKCS#11 standard.
+    ///
+    /// PKCS#11 reports the state of the user PIN as these flags, not as a
+    /// count of tries left.
     #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-    pub struct Pkcs11TokenFlags: u8 {
+    pub struct Pkcs11TokenFlags: u16 {
         /// Token requires login before cryptographic operations (`CKF_LOGIN_REQUIRED`).
-        const LOGIN_REQUIRED      = 0b0000_0001;
+        const LOGIN_REQUIRED      = 0b0000_0000_0001;
         /// User PIN has been initialized: `C_InitPIN` has been called (`CKF_USER_PIN_INITIALIZED`).
-        const USER_PIN_INITIALIZED = 0b0000_0010;
+        const USER_PIN_INITIALIZED = 0b0000_0000_0010;
         /// Token has been initialized: `C_InitToken` has been called (`CKF_TOKEN_INITIALIZED`).
-        const TOKEN_INITIALIZED   = 0b0000_0100;
+        const TOKEN_INITIALIZED   = 0b0000_0000_0100;
         /// Token is write-protected (`CKF_WRITE_PROTECTED`).
-        const WRITE_PROTECTED     = 0b0000_1000;
+        const WRITE_PROTECTED     = 0b0000_0000_1000;
+        /// A wrong user PIN has been entered since the last successful login
+        /// (`CKF_USER_PIN_COUNT_LOW`).
+        const USER_PIN_COUNT_LOW  = 0b0000_0001_0000;
+        /// One more wrong user PIN locks it (`CKF_USER_PIN_FINAL_TRY`).
+        const USER_PIN_FINAL_TRY  = 0b0000_0010_0000;
+        /// The user PIN is locked (`CKF_USER_PIN_LOCKED`).
+        const USER_PIN_LOCKED     = 0b0000_0100_0000;
+        /// The user PIN must be changed before it is used
+        /// (`CKF_USER_PIN_TO_BE_CHANGED`).
+        const USER_PIN_TO_BE_CHANGED = 0b0000_1000_0000;
+    }
+}
+
+/// The lengths of PIN a device accepts, in bytes, both ends included.
+///
+/// Checked before a PIN is sent, so a typing slip costs a retype rather than
+/// one of the device's tries. A PKCS#11 token reports its own bounds
+/// (`ulMinPinLen`, `ulMaxPinLen`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(try_from = "PinLengthFields", into = "PinLengthFields")]
+pub struct PinLengthBounds {
+    min: usize,
+    max: usize,
+}
+
+impl PinLengthBounds {
+    /// Bounds from `min` to `max` bytes, or `None` when `min` exceeds `max`
+    /// or `max` is zero. Neither is a range a device can mean: a token with
+    /// a PIN pad of its own may report zero for both, since no PIN passes
+    /// through the host.
+    #[must_use]
+    pub fn new(min: usize, max: usize) -> Option<Self> {
+        (min <= max && max > 0).then_some(Self { min, max })
+    }
+
+    /// The shortest PIN accepted, in bytes.
+    #[must_use]
+    pub fn min(self) -> usize {
+        self.min
+    }
+
+    /// The longest PIN accepted, in bytes.
+    #[must_use]
+    pub fn max(self) -> usize {
+        self.max
+    }
+
+    /// Whether a PIN of `length` bytes is within the bounds.
+    #[must_use]
+    pub fn contains(self, length: usize) -> bool {
+        (self.min..=self.max).contains(&length)
+    }
+}
+
+/// The serialized form of [`PinLengthBounds`], checked on the way in.
+#[derive(Serialize, Deserialize)]
+struct PinLengthFields {
+    min: usize,
+    max: usize,
+}
+
+impl TryFrom<PinLengthFields> for PinLengthBounds {
+    type Error = String;
+
+    fn try_from(fields: PinLengthFields) -> Result<Self, Self::Error> {
+        Self::new(fields.min, fields.max).ok_or_else(|| {
+            format!(
+                "a PIN length range runs from {} to {} bytes, which is empty or backwards",
+                fields.min, fields.max
+            )
+        })
+    }
+}
+
+impl From<PinLengthBounds> for PinLengthFields {
+    fn from(bounds: PinLengthBounds) -> Self {
+        Self {
+            min: bounds.min,
+            max: bounds.max,
+        }
     }
 }
 
@@ -2373,14 +2476,18 @@ pub struct Pkcs11TokenInfo {
     pub serial: String,
     /// Firmware version string.
     pub firmware_version: String,
-    /// Token capability flags.
+    /// Token capability flags, and the state of the user PIN.
     pub flags: Pkcs11TokenFlags,
+    /// The user PIN lengths the token accepts, or `None` when it reports
+    /// none that make sense.
+    pub pin_length: Option<PinLengthBounds>,
 }
 
 /// Opaque PKCS#11 mechanism identifier.
 ///
 /// An enum would be incomplete (hundreds of `CKM_*` values, plus vendor extensions).
-/// A string like `"CKM_RSA_PKCS_KEY_PAIR_GEN"` is honest about what we expose.
+/// The specification's name, such as `"CKM_RSA_PKCS_KEY_PAIR_GEN"`, or the value
+/// in hex for a mechanism it does not name, such as `"0x80000001"` for a vendor's.
 /// Used only for capability checking ("does this token support X?"), not dispatch.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(transparent)]
@@ -2648,6 +2755,25 @@ mod tests {
             }),
             Some("wrap_with_trusted_only: true")
         );
+    }
+
+    /// A range whose ends cross is refused, on construction and when read
+    /// back from a serialized record.
+    #[test]
+    fn a_pin_length_range_cannot_run_backwards() {
+        assert!(PinLengthBounds::new(9, 8).is_none());
+        assert!(PinLengthBounds::new(0, 0).is_none());
+        let bounds = PinLengthBounds::new(4, 255).unwrap();
+        assert!(bounds.contains(4) && bounds.contains(255));
+        assert!(!bounds.contains(3) && !bounds.contains(256));
+
+        let json = serde_json::to_string(&bounds).unwrap();
+        assert_eq!(json, r#"{"min":4,"max":255}"#);
+        assert_eq!(
+            serde_json::from_str::<PinLengthBounds>(&json).unwrap(),
+            bounds
+        );
+        assert!(serde_json::from_str::<PinLengthBounds>(r#"{"min":9,"max":8}"#).is_err());
     }
 
     /// The slot a key id names, and the PIN policy SP 800-73 gives it.

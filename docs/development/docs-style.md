@@ -1,8 +1,9 @@
 # Writing the user documentation
 
 The user documentation is the mdBook in `docs/`, published at <https://docs.ritely.io/>. Every
-page follows these rules, so the book reads as one text. `docs/reference/cli-help.md` is verbatim
-`--help` output and is exempt.
+page follows these rules, so the book reads as one text. `docs/reference/cli-help.md` is exempt: a
+test of the `rite` crate generates it from the command definitions and fails when it is stale;
+`RITE_UPDATE_DOCS=1 cargo test -p rite cli_help_page` writes it.
 
 ## Prose
 

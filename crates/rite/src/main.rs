@@ -157,6 +157,8 @@ fn main() {
 mod tests {
     use super::*;
     use clap::error::ErrorKind;
+    #[cfg(feature = "render")]
+    use std::fmt::Write as _;
 
     #[test]
     fn supports_top_level_version_flag() {
@@ -164,5 +166,81 @@ mod tests {
             Ok(_) => panic!("--version should exit"),
             Err(err) => assert_eq!(err.kind(), ErrorKind::DisplayVersion),
         }
+    }
+
+    /// The commands `docs/reference/cli-help.md` shows, in its order.
+    #[cfg(feature = "render")]
+    const DOCUMENTED_COMMANDS: &[&str] = &[
+        "check",
+        "script",
+        "run",
+        "verify",
+        "bundle create",
+        "bundle disclose",
+        "report",
+        "completions",
+        "version",
+    ];
+
+    /// The `--help` output of `rite <command>`, as the binary prints it.
+    #[cfg(feature = "render")]
+    fn long_help(command: &str) -> String {
+        let args = std::iter::once("rite")
+            .chain(command.split(' '))
+            .chain(std::iter::once("--help"));
+        match Cli::try_parse_from(args) {
+            Ok(_) => panic!("rite {command} --help should exit"),
+            Err(err) => {
+                assert_eq!(err.kind(), ErrorKind::DisplayHelp, "rite {command} --help");
+                err.to_string()
+            }
+        }
+    }
+
+    /// `docs/reference/cli-help.md`, generated from the command definitions.
+    #[cfg(feature = "render")]
+    fn cli_help_page() -> String {
+        let exit_codes = TOP_LEVEL_AFTER_HELP
+            .split_once("Exit codes:\n")
+            .expect("the top-level help lists the exit codes")
+            .1
+            .lines()
+            .map(str::trim_start)
+            .collect::<Vec<_>>()
+            .join("\n");
+        let mut page = format!(
+            "# CLI help\n\n\
+             The full `--help` output for every `rite` command, reproduced verbatim. For\n\
+             explanations and examples, see the [CLI](cli.md) page.\n\n\
+             ## Exit codes\n\n```text\n{exit_codes}\n```\n"
+        );
+        for command in DOCUMENTED_COMMANDS {
+            write!(page, "\n## `rite {command}`\n\n```text\n").expect("write to a String");
+            for line in long_help(command).lines() {
+                writeln!(page, "{}", line.trim_end()).expect("write to a String");
+            }
+            page.push_str("```\n");
+        }
+        page
+    }
+
+    /// Fails when the committed page differs from the generated one, or
+    /// writes it when `RITE_UPDATE_DOCS` is set.
+    #[cfg(feature = "render")]
+    #[test]
+    fn cli_help_page_is_current() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../docs/reference/cli-help.md");
+        let generated = cli_help_page();
+        if std::env::var_os("RITE_UPDATE_DOCS").is_some() {
+            std::fs::write(&path, generated).expect("write cli-help.md");
+            return;
+        }
+        let committed = std::fs::read_to_string(&path).unwrap_or_default();
+        assert!(
+            committed == generated,
+            "docs/reference/cli-help.md is not the generated help; run \
+             `RITE_UPDATE_DOCS=1 cargo test -p rite cli_help_page` and commit the result"
+        );
     }
 }

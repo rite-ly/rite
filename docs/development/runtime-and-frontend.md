@@ -81,7 +81,7 @@ snapshot at ceremony start, `CeremonyOverview` and `SystemInfo`), and
 
 Every variant of `StepFact` is what would convince a future auditor that
 the step happened the way the transcript claims. The kinds, their levels and their wire form are
-in [the transcript format](../transcript-format.md#facts); each fact carries one kind of
+in [the transcript format](../evidence/transcript-format.md#facts); each fact carries one kind of
 information, so it has one level.
 
 Action handlers emit the facts about their own work (`BackendOperation`, `AttestationRecorded`,
@@ -139,7 +139,7 @@ cannot be lost to a subsequent crash or power loss.
 
 `begin` writes the header line, `record` one fact line at the level the executor chose, and
 `finalize` returns the `chain` of the last line, the fingerprint. The line layout, the levels and
-the commitment chain are specified in [the transcript format](../transcript-format.md); the
+the commitment chain are specified in [the transcript format](../evidence/transcript-format.md); the
 construction is in `rite_model::commitment`. Two properties of the sink:
 
 - The chain advances only after a line is persisted, so a failed write leaves the in-memory chain

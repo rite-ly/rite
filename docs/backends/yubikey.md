@@ -148,6 +148,6 @@ key was generated on the card.
 
 For firmware before 5.7.4, YubiKey PIV attestations chain to PIV Root CA Serial 263751.
 Later firmware uses Attestation Root 1 and its intermediates. The example's
-[`yubico/` files](../examples/piv/yubico/) contain these certificates as Yubico publishes
+[`yubico/` files](https://github.com/rite-ly/rite/tree/main/examples/piv/yubico) contain these certificates as Yubico publishes
 them. Check the roots against Yubico's publication before a real ceremony. A YubiKey 4
 attestation issuer is not marked as a CA, so Rite refuses its chain.

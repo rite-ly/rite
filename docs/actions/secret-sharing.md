@@ -104,7 +104,7 @@ The randomness a split needs comes from the step's backend, which is why
 `split_secret` names one. A biased draw would leak the secret, so the
 backend answers for it the way it answers for a key it generates. The
 arithmetic itself is Rite's, in one file meant to be read in full; see
-[development/cryptographic-dependencies.md](development/cryptographic-dependencies.md)
+[development/cryptographic-dependencies.md](https://github.com/rite-ly/rite/blob/main/docs/development/cryptographic-dependencies.md)
 for why that is the one primitive not taken from a provider.
 
 ## What a share is

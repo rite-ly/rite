@@ -7,7 +7,7 @@ every line recorded until then.
 
 The last `chain` value is the transcript fingerprint. Participants write it on paper at the end
 of the ceremony, and anyone can recompute it from the file later. This page describes the format
-for anyone writing their own verifier. The JSON Schemas in [`schema/`](schema/README.md) describe
+for anyone writing their own verifier. The JSON Schemas in [`schema/`](../schema/) describe
 the same lines field by field.
 
 ## The header line

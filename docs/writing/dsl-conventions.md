@@ -1,16 +1,17 @@
-# DSL Conventions
+# Expressions and conventions
 
 Scope: `.rite.yaml` ceremony files.
 
 ## References
 
-A `${...}` expression names a value through one of three namespaces:
+A `${...}` expression names a value through one of four namespaces:
 
-| Namespace  | Names                                                  | Example                  |
-|------------|--------------------------------------------------------|--------------------------|
-| `param`    | a `parameters` declaration                             | `${param.out_dir}`       |
-| `role`     | a `roles` declaration                                  | `${role.crypto_officer}` |
-| `artifact` | a `materials` declaration, or a step's `creates` value | `${artifact.root_csr}`   |
+| Namespace    | Names                                                  | Example                  |
+|--------------|--------------------------------------------------------|--------------------------|
+| `param`      | a `parameters` declaration                             | `${param.out_dir}`       |
+| `role`       | a `roles` declaration                                  | `${role.crypto_officer}` |
+| `artifact`   | a `materials` declaration, or a step's `creates` value | `${artifact.root_csr}`   |
+| `credential` | a `credentials` declaration                            | `${credential.card_pin}` |
 
 A material is read as `${artifact.<id>}`. There is no `material` namespace:
 materials and step outputs are both artifacts once the ceremony runs, and a
@@ -20,6 +21,11 @@ A reference takes a property with a third segment, as in
 `${artifact.keypair.public}`. What properties exist depends on what the
 artifact holds.
 
+A credential reference takes no property. Where a field names a credential,
+such as the `credential` input of an `authenticate` step or a credential's
+`protected_by` source, it stands alone. In text, such as a step's message, it
+reads as the credential's title, or its ID: never its value.
+
 ### Where expressions are read
 
 | Field                             | Holds          | What happens to it                  |
@@ -27,6 +33,7 @@ artifact holds.
 | step `with` values                | any expression | evaluated when the step runs        |
 | step `description`                | any expression | printed as written by `rite script` |
 | `role`, `reads`, `creates`, `act` | one reference  | resolved by `rite check`            |
+| a credential's `protected_by`     | one reference  | resolved by `rite check`            |
 | everything else                   | prose          | rendered as written, never parsed   |
 
 A named `reads:` input holds one reference, or a list of them where the

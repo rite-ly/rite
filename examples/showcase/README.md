@@ -25,7 +25,7 @@ recommended operational policy.
 
 Per-step retry policies on signing-key operations: `retry: { attempts: 3 }`
 caps retries, `retry: never` forbids them, and a step without the field
-prompts on a transient failure. See [the retry model](../../docs/error-handling.md).
+prompts on a transient failure. See [the retry model](../../docs/writing/error-handling.md).
 
 ### `dice.rite.yaml`
 
@@ -53,8 +53,8 @@ step records the media serial.
 The fixture passphrase is `placeholder-secret`, which is what a dry run types
 for a secret. `rite verify` reports the wrap as `addressed to a key imported
 into this ceremony`, a weaker claim than a generated key earns. See
-[typed entry](../../docs/typed-entry.md) and
-[key wrapping](../../docs/key-wrapping.md).
+[typed entry](../../docs/actions/typed-entry.md) and
+[key wrapping](../../docs/actions/key-wrapping.md).
 
 ### `wrap_and_unwrap.rite.yaml`
 
@@ -67,7 +67,7 @@ its recipient with `expect_recipient`. The unwrap asserts the round trip with
 KEK is carried to a second HSM, identified by its `cmac-aes:` check value.
 
 Run `rite verify` on the output directory to see each wrapped blob read back
-and compared against the transcript. See [key wrapping](../../docs/key-wrapping.md).
+and compared against the transcript. See [key wrapping](../../docs/actions/key-wrapping.md).
 
 ### `encrypt_and_decrypt.rite.yaml`
 
@@ -78,7 +78,7 @@ then to a custodian's P-256 public key, whose private key opens it under the
 and `unwrap_key` because the claim differs: a wrap says a key left a backend
 under protection, while encrypted content says only that the bytes are
 unreadable without the key. `rite verify` lists the container under
-`Containers`. See [content encryption](../../docs/encrypting-content.md).
+`Containers`. See [content encryption](../../docs/actions/encrypting-content.md).
 
 ### `split_and_combine.rite.yaml`
 
@@ -87,7 +87,7 @@ share 3 for its custodian to copy, recovers the secret from two shares, and
 compares the result. `rite script` prints the worksheet for the `reveal` step.
 Shares from different splits combine into a wrong secret without an error,
 which is why a recovery ends by checking what came back. See
-[secret sharing](../../docs/secret-sharing.md).
+[secret sharing](../../docs/actions/secret-sharing.md).
 
 ### `recover_from_paper.rite.yaml`
 
@@ -109,7 +109,7 @@ the words encode, so each share is two rows of paper32 rather than ten.
 `reveal` with `format: bip39` shows the recovered entropy as numbered words,
 and `rite script` prints a 24-row sheet for it. A dry run enters the all-zero
 phrase (`abandon` 23 times, then `art`). See
-[typed entry](../../docs/typed-entry.md).
+[typed entry](../../docs/actions/typed-entry.md).
 
 ## Run an example
 

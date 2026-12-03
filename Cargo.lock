@@ -2110,6 +2110,8 @@ dependencies = [
  "cryptoki",
  "der",
  "rite-sdk",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
@@ -2191,6 +2193,7 @@ dependencies = [
  "rite-model",
  "rite-openssl",
  "rite-piv",
+ "rite-pkcs11",
  "rite-resolver",
  "rite-runtime",
  "rite-sdk",

@@ -131,7 +131,7 @@ pub trait Backend: Send + Sync {
     /// Format examples:
     /// - Software: `"software-backend=mybackend"`
     /// - `YubiKey`: `"yubikey-serial=12345678+firmware=5.7.1"`
-    /// - PKCS#11: `"pkcs11-token=root-ca+serial=6a3f0c2e9b1d4f80+firmware=2.7"`
+    /// - PKCS#11: `"pkcs11-token=root-ca+serial=6a3f0c2e9b1d4f80+firmware=2.7+hardware-slot=true+module=sha256:3f2a..."`
     fn fingerprint(&self) -> String;
 
     /// Not supported by this backend, always returns `None`.

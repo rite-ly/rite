@@ -32,7 +32,8 @@
               "mock",
               "openssl",
               "piv",
-              "yubikey"
+              "yubikey",
+              "pkcs11"
             ]
           }
         },

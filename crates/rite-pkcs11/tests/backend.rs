@@ -19,7 +19,9 @@ use cryptoki::object::{Attribute, KeyType, ObjectHandle};
 use cryptoki::session::{Session, UserType};
 use cryptoki::types::AuthPin;
 use rite_pkcs11::{Pkcs11Config, Pkcs11TokenBackend};
-use rite_sdk::{Backend, BackendError, KeyId, KeyUsages, Pkcs11Backend, Pkcs11TokenFlags};
+use rite_sdk::{
+    Backend, BackendError, KeyId, KeyUsages, Pkcs11Backend, Pkcs11TokenFlags, Sha256Digest,
+};
 
 /// The fixture PIN, matching the setup command above.
 const PIN: &str = "1234";
@@ -31,7 +33,9 @@ fn backend() -> Option<Pkcs11TokenBackend> {
             "softhsm",
             &Pkcs11Config {
                 module,
+                module_digest: None,
                 token_label: None,
+                token_serial: None,
             },
         )
         .expect("open a session against the fixture token"),
@@ -139,6 +143,11 @@ fn put_secret_key(session: &Session, label: &str) -> ObjectHandle {
 ///
 /// Every usage is written: `SoftHSM` grants a usage the template leaves out.
 fn put_key_pair(session: &Session, label: &str) -> ObjectHandle {
+    put_key_pair_with_id(session, label, &[])
+}
+
+/// [`put_key_pair`], with `CKA_ID` `id` on both objects when it is not empty.
+fn put_key_pair_with_id(session: &Session, label: &str, id: &[u8]) -> ObjectHandle {
     // The DER of the named curve's OID, 1.2.840.10045.3.1.7.
     let p256 = vec![0x06, 0x08, 0x2a, 0x86, 0x48, 0xce, 0x3d, 0x03, 0x01, 0x07];
     let label = label.as_bytes().to_vec();
@@ -152,6 +161,7 @@ fn put_key_pair(session: &Session, label: &str) -> ObjectHandle {
                 Attribute::Verify(true),
                 Attribute::Encrypt(false),
                 Attribute::Wrap(false),
+                Attribute::Id(id.to_vec()),
             ],
             &[
                 Attribute::Token(false),
@@ -163,6 +173,7 @@ fn put_key_pair(session: &Session, label: &str) -> ObjectHandle {
                 Attribute::Decrypt(false),
                 Attribute::Unwrap(false),
                 Attribute::Derive(false),
+                Attribute::Id(id.to_vec()),
             ],
         )
         .expect("generate the fixture key pair")
@@ -361,6 +372,36 @@ fn a_duplicate_public_object_leaves_public_usages_unreported() {
     );
 }
 
+/// A key pair's public object is the one with the private key's `CKA_ID`;
+/// another public key left under the same label is not read for it.
+#[test]
+#[ignore = "needs SOFTHSM2_MODULE"]
+fn a_public_key_under_the_label_with_another_id_is_not_the_pair() {
+    let Some((backend, fixture)) = logged_in() else {
+        return;
+    };
+    put_key_pair_with_id(&fixture, "rite-backend-test-ids", &[0x01]);
+    let stray = put_key_pair_with_id(&fixture, "rite-backend-test-stray", &[0x02]);
+    fixture
+        .update_attributes(
+            stray,
+            &[
+                Attribute::Label(b"rite-backend-test-ids".to_vec()),
+                Attribute::Encrypt(true),
+            ],
+        )
+        .expect("relabel the stray public object");
+
+    let attributes = backend
+        .key_security_attributes(&KeyId::new("rite-backend-test-ids"))
+        .expect("the pair is found by its CKA_ID");
+    assert_eq!(
+        attributes.usages,
+        KeyUsages::SIGN | KeyUsages::VERIFY,
+        "the stray object's encrypt is not read: {attributes:?}"
+    );
+}
+
 /// Logging out of a session that is not logged in leaves it where a logout
 /// would, and is not reported as a missing PIN.
 #[test]
@@ -447,7 +488,9 @@ fn a_named_token_that_is_not_there_is_not_present() {
         "absent",
         &Pkcs11Config {
             module,
+            module_digest: None,
             token_label: Some("rite-no-such-token".to_string()),
+            token_serial: None,
         },
     )
     .expect_err("no token carries that label");
@@ -462,9 +505,93 @@ fn a_module_that_is_not_there_is_a_configuration_error() {
         "missing",
         &Pkcs11Config {
             module: "/nonexistent/libsofthsm2.so".to_string(),
+            module_digest: None,
             token_label: None,
+            token_serial: None,
         },
     )
     .expect_err("no module at that path");
     assert!(matches!(error, BackendError::Configuration(_)), "{error:?}");
+}
+
+/// A configuration for `module` with nothing else set.
+fn config_for(module: &str) -> Pkcs11Config {
+    Pkcs11Config {
+        module: module.to_string(),
+        module_digest: None,
+        token_label: None,
+        token_serial: None,
+    }
+}
+
+/// A library name would be found by the loader's own search, which need not
+/// be the file whose digest is recorded.
+#[test]
+fn a_bare_library_name_is_refused() {
+    let error = Pkcs11TokenBackend::try_new("hsm", &config_for("libsofthsm2.so"))
+        .expect_err("a name, not a path");
+    assert!(
+        matches!(&error, BackendError::Configuration(m) if m.contains("file path")),
+        "{error:?}"
+    );
+}
+
+/// A module whose digest is not the pinned one is refused before it is
+/// loaded. The file here is not a library at all: had it been loaded, the
+/// error would be the loader's.
+#[test]
+fn a_module_with_another_digest_is_refused_before_it_is_loaded() {
+    let not_a_library = concat!(env!("CARGO_MANIFEST_DIR"), "/Cargo.toml");
+    let mut config = config_for(not_a_library);
+    config.module_digest = Some(Sha256Digest::of(b"another module"));
+    let error = Pkcs11TokenBackend::try_new("hsm", &config).expect_err("the digest differs");
+    assert!(
+        matches!(&error, BackendError::OperationNotPermitted(m) if m.contains("was not loaded")),
+        "{error:?}"
+    );
+}
+
+/// The fingerprint names the module by its digest, never its path, and says
+/// that `SoftHSM`'s slot does not claim to be hardware. A pin that matches
+/// lets the module load.
+#[test]
+#[ignore = "needs SOFTHSM2_MODULE"]
+fn the_fingerprint_names_the_module_by_its_digest() {
+    let Ok(module) = std::env::var("SOFTHSM2_MODULE") else {
+        return;
+    };
+    let digest = Sha256Digest::of(&std::fs::read(&module).expect("read the module"));
+    let mut config = config_for(&module);
+    config.module_digest = Some(digest.clone());
+    let backend = Pkcs11TokenBackend::try_new("hsm", &config).expect("the pin matches");
+
+    let fingerprint = backend.fingerprint();
+    assert!(
+        fingerprint.ends_with(&format!("+hardware-slot=false+module={digest}")),
+        "{fingerprint}"
+    );
+    assert!(!fingerprint.contains("softhsm"), "no path: {fingerprint}");
+}
+
+/// A token is found by its serial, and a serial no token has is a token
+/// not present.
+#[test]
+#[ignore = "needs SOFTHSM2_MODULE"]
+fn a_token_is_found_by_its_serial() {
+    let Some(backend) = backend() else {
+        return;
+    };
+    let serial = backend.token_info().expect("read token info").serial;
+    let module = std::env::var("SOFTHSM2_MODULE").expect("checked by backend()");
+    drop(backend);
+
+    let mut config = config_for(&module);
+    config.token_serial = Some(serial.clone());
+    let found = Pkcs11TokenBackend::try_new("hsm", &config).expect("the serial is present");
+    assert_eq!(found.token_info().expect("read token info").serial, serial);
+    drop(found);
+
+    config.token_serial = Some("rite-no-such-serial".to_string());
+    let error = Pkcs11TokenBackend::try_new("hsm", &config).expect_err("no such serial");
+    assert!(matches!(error, BackendError::TokenNotPresent), "{error:?}");
 }

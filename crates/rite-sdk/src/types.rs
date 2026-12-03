@@ -2538,9 +2538,8 @@ pub struct PcrValue {
 ///
 /// Closed: the language knows every provider a ceremony can name, so a
 /// misspelt name is a definition error rather than a failure at the first
-/// step that uses the backend. A backend crate the factory does not create
-/// yet, as `rite-pkcs11`, has no provider here. Whether this build carries one is a separate,
-/// build-relative question, asked before a run starts.
+/// step that uses the backend. Whether this build carries one is a
+/// separate, build-relative question, asked before a run starts.
 ///
 /// Not `non_exhaustive`: the factory that creates backends matches every
 /// provider, so a new one fails to compile until it is wired in there.
@@ -2562,6 +2561,9 @@ pub enum Provider {
     Piv,
     /// A YubiKey: its PIV application and the device's own management.
     Yubikey,
+    /// A token behind a PKCS#11 module the operator names at run time: an
+    /// HSM, a smart card, or a software token such as `SoftHSM`.
+    Pkcs11,
 }
 
 names!(Provider {
@@ -2569,6 +2571,7 @@ names!(Provider {
     Openssl => "openssl",
     Piv => "piv",
     Yubikey => "yubikey",
+    Pkcs11 => "pkcs11",
 });
 
 impl Provider {

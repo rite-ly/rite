@@ -1,4 +1,4 @@
-# Hardware backends (PIV / YubiKey)
+# Hardware backends (PIV / YubiKey / PKCS#11)
 
 `rite` can drive PIV smart cards, including YubiKeys, so that signing and
 attestation happen on a device the private key never leaves. The support ships
@@ -362,6 +362,41 @@ ceremony declares one; any `generate_key` on a `piv` backend; a held credential 
 any other; and a protected credential whose `protected_by` does not name a
 user credential of its backend. An admin `authenticate` unlocks no key, unless
 it was protected by the PIN.
+
+## PKCS#11 tokens
+
+`rite-pkcs11` (provider `pkcs11`, Cargo feature `pkcs11`) reaches a token through
+the vendor's PKCS#11 module, loaded at run time. It reads the token and its keys
+(`Pkcs11Backend`); no action uses it yet. The feature is off by default and out
+of the release builds: a static musl binary cannot load a library at run time.
+
+The module path belongs to the machine, so it is not part of the ceremony's
+evidence:
+
+- `rite run --backend-module NAME=PATH`, or `RITE_BACKEND_MODULE_<NAME>`, names
+  the module; a `module` in the backend entry is the default when neither does.
+  `rite run` stops before the first step when a PKCS#11 backend has no module.
+- The path must name a file, not a library name for the loader to search for.
+  The file is hashed before it is loaded, and refused when the entry pins another
+  `module_digest`.
+- The fingerprint records the token's label, serial and firmware, whether its
+  slot claims to be hardware (`CKF_HW_SLOT`, false on SoftHSM), and the module's
+  digest, never its path.
+- `token_label` and `serial` choose the token: the label is the token's own, set when it
+  was initialized, not the backend's name in the ceremony. With neither, the module must
+  present exactly one initialized token.
+
+The tests that need a token are `#[ignore]`d and read `SOFTHSM2_MODULE`. CI runs
+them against SoftHSM; locally:
+
+```sh
+mkdir -p /tmp/softhsm/tokens
+printf 'directories.tokendir = /tmp/softhsm/tokens\n' > /tmp/softhsm/softhsm2.conf
+export SOFTHSM2_CONF=/tmp/softhsm/softhsm2.conf
+softhsm2-util --init-token --slot 0 --label rite-test --so-pin 1234 --pin 1234
+SOFTHSM2_MODULE=/opt/homebrew/lib/softhsm/libsofthsm2.so \
+    cargo test -p rite-pkcs11 -- --ignored --test-threads=1
+```
 
 ## Operations left unimplemented
 

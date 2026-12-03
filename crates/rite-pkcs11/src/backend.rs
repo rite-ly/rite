@@ -13,25 +13,14 @@ use cryptoki::slot::{Slot, TokenInfo};
 use cryptoki::types::AuthPin;
 use rite_sdk::{
     Backend, BackendError, KeyId, KeySecurityAttributes, KeyUsages, PinLengthBounds, Pkcs11Backend,
-    Pkcs11Mechanism, Pkcs11TokenFlags, Pkcs11TokenInfo, backend_capabilities,
+    Pkcs11Mechanism, Pkcs11TokenFlags, Pkcs11TokenInfo, Sha256Digest, backend_capabilities,
 };
 use std::collections::BTreeMap;
+use std::collections::btree_map::Entry;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
+use crate::config::Pkcs11Config;
 use crate::error::backend_error;
-
-/// Where to find the token, and which one to use.
-#[derive(Debug, Clone)]
-pub struct Pkcs11Config {
-    /// Path to the vendor's PKCS#11 module.
-    ///
-    /// The point of PKCS#11 is that this is chosen at run time: the module is
-    /// the vendor's, and Rite links none of them.
-    pub module: String,
-    /// Label of the token to open. When absent, the module must present
-    /// exactly one initialized token.
-    pub token_label: Option<String>,
-}
 
 /// A logged-in or anonymous session against one PKCS#11 token.
 ///
@@ -52,8 +41,7 @@ pub struct Pkcs11TokenBackend {
     module: Module,
 }
 
-/// The modules this process has initialized, by canonical path, with the
-/// number of backends using each.
+/// The modules this process has initialized, by canonical path.
 ///
 /// `C_Initialize` and `C_Finalize` act on the whole process, not on one
 /// context: a second `C_Initialize` fails until `C_Finalize`, and `C_Finalize`
@@ -63,12 +51,21 @@ pub struct Pkcs11TokenBackend {
 /// application: a login through one backend logs in the others.
 ///
 /// This assumes nothing else in the process initializes these modules.
-static MODULES: Mutex<BTreeMap<String, (Pkcs11, usize)>> = Mutex::new(BTreeMap::new());
+static MODULES: Mutex<BTreeMap<String, LoadedModule>> = Mutex::new(BTreeMap::new());
+
+/// A module this process loaded and initialized.
+struct LoadedModule {
+    context: Pkcs11,
+    /// The digest of the file when it was loaded.
+    digest: Sha256Digest,
+    /// How many backends use it.
+    users: usize,
+}
 
 /// Lock [`MODULES`].
 ///
 /// Nothing panics while the lock is held, so a poisoned map is still accurate.
-fn modules() -> MutexGuard<'static, BTreeMap<String, (Pkcs11, usize)>> {
+fn modules() -> MutexGuard<'static, BTreeMap<String, LoadedModule>> {
     MODULES.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
@@ -81,29 +78,87 @@ struct Module {
     /// The key in [`MODULES`].
     key: String,
     context: Pkcs11,
+    /// The digest of the module file, which identifies it in the
+    /// fingerprint instead of its path.
+    digest: Sha256Digest,
 }
 
 impl Module {
-    /// Load and initialize the module at `path`, or share the initialization
-    /// another backend made.
-    fn open(path: &str) -> Result<Self, BackendError> {
-        // Two spellings of one library load one module. A path the loader
-        // resolves itself, such as a bare file name, is kept as given.
-        let key = std::fs::canonicalize(path)
-            .map_or_else(|_| path.to_string(), |p| p.to_string_lossy().into_owned());
-        let mut modules = modules();
-        if let Some((context, users)) = modules.get_mut(&key) {
-            *users = users.saturating_add(1);
-            let context = context.clone();
-            return Ok(Self { key, context });
+    /// Load and initialize the module at `path` for the backend `backend`,
+    /// or share the initialization another backend made.
+    ///
+    /// The file is hashed before it is loaded, and refused when `pinned`
+    /// names another digest: loading a module runs its code. The loader opens
+    /// the path again after the hash, so a file replaced between the two is
+    /// not caught, and the libraries the module loads in turn are not hashed.
+    fn open(
+        path: &str,
+        pinned: Option<&Sha256Digest>,
+        backend: &str,
+    ) -> Result<Self, BackendError> {
+        // A bare library name is found by the loader's own search, which
+        // need not be the file hashed here.
+        if std::path::Path::new(path).components().nth(1).is_none() {
+            return Err(BackendError::Configuration(format!(
+                "backend '{backend}': the PKCS#11 module is a file path, not a library name \
+                 for the loader to search for"
+            )));
         }
-        let context = Pkcs11::new(path)
-            .map_err(|e| BackendError::Configuration(format!("load {path}: {e}")))?;
-        context
-            .initialize(CInitializeArgs::new(CInitializeFlags::OS_LOCKING_OK))
-            .map_err(|e| BackendError::Configuration(format!("initialize module: {e}")))?;
-        modules.insert(key.clone(), (context.clone(), 1));
-        Ok(Self { key, context })
+        // Two spellings of one library load one module.
+        let canonical = std::fs::canonicalize(path).map_err(|e| {
+            BackendError::Configuration(format!(
+                "backend '{backend}': the PKCS#11 module cannot be found: {e}"
+            ))
+        })?;
+        let key = canonical.to_string_lossy().into_owned();
+
+        let mut modules = modules();
+        let digest = match modules.get(&key) {
+            Some(loaded) => loaded.digest.clone(),
+            None => std::fs::File::open(&canonical)
+                .and_then(Sha256Digest::of_reader)
+                .map_err(|e| {
+                    BackendError::Configuration(format!(
+                        "backend '{backend}': the PKCS#11 module cannot be read: {e}"
+                    ))
+                })?,
+        };
+        if let Some(pinned) = pinned
+            && *pinned != digest
+        {
+            return Err(BackendError::OperationNotPermitted(format!(
+                "backend '{backend}': the PKCS#11 module has digest {digest}, and the ceremony \
+                 pins {pinned}; it was not loaded"
+            )));
+        }
+
+        let loaded = match modules.entry(key.clone()) {
+            Entry::Occupied(occupied) => {
+                let loaded = occupied.into_mut();
+                loaded.users = loaded.users.saturating_add(1);
+                loaded
+            }
+            Entry::Vacant(vacant) => {
+                let context = Pkcs11::new(&canonical).map_err(|e| {
+                    BackendError::Configuration(format!(
+                        "backend '{backend}': the PKCS#11 module cannot be loaded: {e}"
+                    ))
+                })?;
+                context
+                    .initialize(CInitializeArgs::new(CInitializeFlags::OS_LOCKING_OK))
+                    .map_err(|e| BackendError::Configuration(format!("initialize module: {e}")))?;
+                vacant.insert(LoadedModule {
+                    context,
+                    digest: digest.clone(),
+                    users: 1,
+                })
+            }
+        };
+        Ok(Self {
+            key,
+            context: loaded.context.clone(),
+            digest,
+        })
     }
 }
 
@@ -113,13 +168,17 @@ impl Drop for Module {
         // The checks stay quiet while the thread unwinds: a second panic
         // there aborts the process and hides the first.
         let unwinding = std::thread::panicking();
-        let Some((_, users)) = modules.get_mut(&self.key) else {
+        let Some(loaded) = modules.get_mut(&self.key) else {
             debug_assert!(unwinding, "{} is not in the module map", self.key);
             return;
         };
-        debug_assert!(*users > 0 || unwinding, "{} has no users to drop", self.key);
-        *users = users.saturating_sub(1);
-        if *users == 0 {
+        debug_assert!(
+            loaded.users > 0 || unwinding,
+            "{} has no users to drop",
+            self.key
+        );
+        loaded.users = loaded.users.saturating_sub(1);
+        if loaded.users == 0 {
             modules.remove(&self.key);
             // Under the lock, so no other backend initializes the module
             // between the last user leaving and the finalize. Nothing can
@@ -145,16 +204,27 @@ impl Pkcs11TokenBackend {
     ///
     /// # Errors
     ///
-    /// Returns [`BackendError::Configuration`] if the module cannot be loaded
-    /// or more than one token fits the configuration,
-    /// [`BackendError::TokenNotPresent`] if none does, and the mapped token
-    /// error if the session cannot be opened.
+    /// Returns [`BackendError::Configuration`] if the module cannot be found
+    /// or loaded, or more than one token fits the configuration;
+    /// [`BackendError::OperationNotPermitted`] if the module's digest is not
+    /// the one the configuration pins; [`BackendError::TokenNotPresent`] if
+    /// no token fits; and the mapped token error if the session cannot be
+    /// opened.
     pub fn try_new(name: &str, config: &Pkcs11Config) -> Result<Self, BackendError> {
         // From here an early return gives the module back.
-        let module = Module::open(&config.module)?;
+        let module = Module::open(&config.module, config.module_digest.as_ref(), name)?;
 
-        let (slot, info) = find_slot(&module.context, config.token_label.as_deref())?;
+        let (slot, info) = find_slot(
+            &module.context,
+            config.token_label.as_deref(),
+            config.token_serial.as_deref(),
+        )?;
         let token = token_info(&info);
+        let hardware_slot = module
+            .context
+            .get_slot_info(slot)
+            .map_err(|e| backend_error("slot info", &e))?
+            .hardware_slot();
         // A write-protected token refuses a read-write session, and can
         // still sign and report.
         let session = if token.flags.contains(Pkcs11TokenFlags::WRITE_PROTECTED) {
@@ -168,10 +238,7 @@ impl Pkcs11TokenBackend {
             name: name.to_string(),
             slot,
             session: Mutex::new(session),
-            fingerprint: format!(
-                "pkcs11-token={}+serial={}+firmware={}",
-                token.label, token.serial, token.firmware_version
-            ),
+            fingerprint: fingerprint(&token, hardware_slot, &module.digest),
             module,
         })
     }
@@ -182,8 +249,9 @@ impl Pkcs11TokenBackend {
     }
 }
 
-/// Find the one key object of `class` whose `CKA_LABEL` is `key_id`, or
-/// `None` when the token holds no such object.
+/// Find the one key object of `class` whose `CKA_LABEL` is `key_id`, and
+/// whose `CKA_ID` is `id` when one is given, or `None` when the token holds
+/// no such object.
 ///
 /// A `KeyId` on this backend is the label, which is what an operator sees
 /// in the vendor's own tooling. A handle would be shorter but is only valid
@@ -198,12 +266,17 @@ fn find_key(
     session: &Session,
     key_id: &KeyId,
     class: KeyClass,
+    id: Option<&[u8]>,
 ) -> Result<Option<ObjectHandle>, BackendError> {
+    let mut template = vec![
+        Attribute::Label(key_id.as_str().as_bytes().to_vec()),
+        Attribute::Class(class.object_class()),
+    ];
+    if let Some(id) = id {
+        template.push(Attribute::Id(id.to_vec()));
+    }
     let found = session
-        .find_objects(&[
-            Attribute::Label(key_id.as_str().as_bytes().to_vec()),
-            Attribute::Class(class.object_class()),
-        ])
+        .find_objects(&template)
         .map_err(|e| backend_error("find objects", &e))?;
     match found.as_slice() {
         [] => Ok(None),
@@ -212,6 +285,7 @@ fn find_key(
             let ids = handles
                 .iter()
                 .filter_map(|handle| object_id(session, *handle))
+                .map(|id| base16ct::lower::encode_string(&id))
                 .collect::<Vec<_>>();
             let ids = if ids.is_empty() {
                 String::new()
@@ -269,13 +343,27 @@ fn read_key_attributes(
     Ok(report)
 }
 
-/// The `CKA_ID` of `handle` in hex, when the token holds a non-empty one.
-fn object_id(session: &Session, handle: ObjectHandle) -> Option<String> {
+/// What the public half of the private key `private`, labelled `key_id`,
+/// reports, or `None` when the token holds no public object for it.
+fn public_half(
+    session: &Session,
+    key_id: &KeyId,
+    private: ObjectHandle,
+) -> Result<Option<ObjectReport>, BackendError> {
+    let id = object_id(session, private);
+    let Some(public) = find_key(session, key_id, KeyClass::Public, id.as_deref())? else {
+        return Ok(None);
+    };
+    read_key_attributes(session, public, KeyClass::Public, &[]).map(Some)
+}
+
+/// The `CKA_ID` of `handle`, when the token holds a non-empty one.
+fn object_id(session: &Session, handle: ObjectHandle) -> Option<Vec<u8>> {
     let attributes = session.get_attributes(handle, &[AttributeType::Id]).ok()?;
     attributes
         .into_iter()
         .find_map(|attribute| match attribute {
-            Attribute::Id(id) if !id.is_empty() => Some(base16ct::lower::encode_string(&id)),
+            Attribute::Id(id) if !id.is_empty() => Some(id),
             _ => None,
         })
 }
@@ -397,8 +485,8 @@ impl Pkcs11Backend for Pkcs11TokenBackend {
         // The label names a private key or a secret key. Both classes are
         // looked up, so a label on one of each is refused rather than
         // resolved by the order of the lookups.
-        let private = find_key(&session, key_id, KeyClass::Private)?;
-        let secret = find_key(&session, key_id, KeyClass::Secret)?;
+        let private = find_key(&session, key_id, KeyClass::Private, None)?;
+        let secret = find_key(&session, key_id, KeyClass::Secret, None)?;
         let (handle, class) = match (private, secret) {
             (Some(handle), None) => (handle, KeyClass::Private),
             (None, Some(handle)) => (handle, KeyClass::Secret),
@@ -435,18 +523,21 @@ impl Pkcs11Backend for Pkcs11TokenBackend {
             refused_usages: key.refused,
         };
 
-        // The public half of a key pair holds the public-key usages. With
-        // none, or several under the label, they stay unreported: the
-        // private key's own record does not depend on them.
+        // The public half of a key pair holds the public-key usages. It is
+        // the public object under the label with the private key's `CKA_ID`,
+        // which tools set on both halves; a public key left under the same
+        // label by another generation is not it. With none, several, or one
+        // the token will not read, the public usages stay unreported: the
+        // private key's own record does not depend on them. A token that is
+        // gone is the answer, as everywhere.
         if class == KeyClass::Private {
-            match find_key(&session, key_id, KeyClass::Public) {
+            match public_half(&session, key_id, handle) {
                 Ok(Some(public)) => {
-                    let public = read_key_attributes(&session, public, KeyClass::Public, &[])?;
                     record.usages |= public.permitted;
                     record.refused_usages |= public.refused;
                 }
-                Ok(None) | Err(BackendError::AmbiguousKey(_)) => {}
-                Err(error) => return Err(error),
+                Err(BackendError::TokenNotPresent) => return Err(BackendError::TokenNotPresent),
+                Ok(None) | Err(_) => {}
             }
         }
 
@@ -493,8 +584,9 @@ impl Pkcs11Backend for Pkcs11TokenBackend {
     }
 }
 
-/// Find the slot holding the token labelled `token_label`, or the only
-/// initialized token when no label is given.
+/// Find the slot holding the token labelled `token_label` with the serial
+/// `token_serial`, each when given, or the only initialized token when
+/// neither is.
 ///
 /// An uninitialized token holds no keys, and a module can present one in a
 /// free slot: `SoftHSM` always does. It is never the token a ceremony means.
@@ -506,16 +598,18 @@ impl Pkcs11Backend for Pkcs11TokenBackend {
 fn find_slot(
     context: &Pkcs11,
     token_label: Option<&str>,
+    token_serial: Option<&str>,
 ) -> Result<(Slot, TokenInfo), BackendError> {
     let slots = context
         .get_slots_with_token()
         .map_err(|e| backend_error("list slots", &e))?;
     let mut tokens = Vec::with_capacity(slots.len());
+    let mut unreadable = 0_usize;
     for slot in slots {
-        // A slot whose token cannot be read, such as one pulled since the
-        // list was made, is not the token sought; if it is, the search ends
-        // with that token not present.
+        // A token pulled since the list was made cannot be read. It may be
+        // the token sought, or a second one that fits, so it is counted.
         let Ok(info) = context.get_token_info(slot) else {
+            unreadable = unreadable.saturating_add(1);
             continue;
         };
         if info.token_initialized() {
@@ -525,13 +619,29 @@ fn find_slot(
 
     let matching: Vec<&(Slot, TokenInfo)> = tokens
         .iter()
-        .filter(|(_, info)| token_label.is_none_or(|wanted| info.label().trim() == wanted))
+        .filter(|(_, info)| {
+            token_label.is_none_or(|wanted| info.label().trim() == wanted)
+                && token_serial.is_none_or(|wanted| info.serial_number().trim() == wanted)
+        })
         .collect();
-    match (matching.as_slice(), token_label) {
-        ([], _) => Err(BackendError::TokenNotPresent),
-        ([found], _) => Ok((*found).clone()),
-        (several, None) => Err(BackendError::Configuration(format!(
-            "{} tokens are present ({}); name one with its label",
+    let wanted: Vec<String> = [
+        token_label.map(|label| format!("labelled '{label}'")),
+        token_serial.map(|serial| format!("with serial '{serial}'")),
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
+    match matching.as_slice() {
+        [] => Err(BackendError::TokenNotPresent),
+        // An unread slot might hold another token that fits, so the one found
+        // cannot be shown to be the only one. Reading them all again may.
+        [_] if unreadable > 0 => Err(BackendError::HardwareFailure(format!(
+            "{unreadable} slot(s) could not be read, so the token found cannot be shown to be \
+             the only one that fits"
+        ))),
+        [found] => Ok((*found).clone()),
+        several if wanted.is_empty() => Err(BackendError::Configuration(format!(
+            "{} tokens are present ({}); name one with its label or serial",
             several.len(),
             several
                 .iter()
@@ -539,11 +649,40 @@ fn find_slot(
                 .collect::<Vec<_>>()
                 .join(", ")
         ))),
-        (several, Some(wanted)) => Err(BackendError::Configuration(format!(
-            "{} tokens are labelled '{wanted}'",
-            several.len()
+        several => Err(BackendError::Configuration(format!(
+            "{} tokens are {}",
+            several.len(),
+            wanted.join(" and ")
         ))),
     }
+}
+
+/// The fingerprint of a token: its label, serial and firmware, whether its
+/// slot claims to be hardware, and the digest of the module that reached it.
+///
+/// The label and serial are free text, so each is escaped: a label holding
+/// `+serial=` cannot pass for another field.
+fn fingerprint(token: &Pkcs11TokenInfo, hardware_slot: bool, module: &Sha256Digest) -> String {
+    format!(
+        "pkcs11-token={}+serial={}+firmware={}+hardware-slot={hardware_slot}+module={module}",
+        escape(&token.label),
+        escape(&token.serial),
+        token.firmware_version
+    )
+}
+
+/// `value` with `%`, `+` and `=` percent-encoded.
+fn escape(value: &str) -> String {
+    let mut escaped = String::with_capacity(value.len());
+    for c in value.chars() {
+        match c {
+            '%' => escaped.push_str("%25"),
+            '+' => escaped.push_str("%2B"),
+            '=' => escaped.push_str("%3D"),
+            c => escaped.push(c),
+        }
+    }
+    escaped
 }
 
 /// The name of `mechanism`: its `CKM_*` name from the specification, or its
@@ -605,6 +744,30 @@ mod tests {
     #[test]
     fn names_a_mechanism_as_the_specification_does() {
         assert_eq!(mechanism_name(MechanismType::ECDSA).as_str(), "CKM_ECDSA");
+    }
+
+    /// A label that spells another field is escaped, so the fingerprint
+    /// still reads as one token.
+    #[test]
+    fn a_label_cannot_pass_for_another_field() {
+        let token = Pkcs11TokenInfo {
+            label: "ca+serial=X".to_string(),
+            manufacturer: String::new(),
+            model: String::new(),
+            serial: "6a3f".to_string(),
+            firmware_version: "2.7".to_string(),
+            flags: Pkcs11TokenFlags::empty(),
+            pin_length: None,
+        };
+        let module = Sha256Digest::of(b"module");
+        assert_eq!(
+            fingerprint(&token, false, &module),
+            format!(
+                "pkcs11-token=ca%2Bserial%3DX+serial=6a3f+firmware=2.7+hardware-slot=false\
+                 +module={module}"
+            )
+        );
+        assert_eq!(escape("100%"), "100%25");
     }
 
     /// A vendor mechanism has no name to give, and its value identifies it.

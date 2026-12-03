@@ -28,6 +28,7 @@ mod attestation;
 mod backend;
 pub mod cms;
 mod der;
+mod digest;
 mod key_material;
 mod names;
 pub mod signature;
@@ -37,6 +38,7 @@ pub use attestation::{
     Attestation, AttestationFormat, AttestedClaims, AttestedOrigin, FirmwareVersion, FormFactor,
     StatedAccess, yubico_oid,
 };
+pub use digest::{DigestFormatError, Sha256Digest};
 pub use key_material::{CertificateDer, EcCurve, EcPoint, PublicKeyDer, csr_from_file};
 
 pub use backend::{

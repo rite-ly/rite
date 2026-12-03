@@ -34,9 +34,11 @@ jobs:
       - name: Clippy
         run: cargo clippy --workspace --all-targets -- -D warnings
       # The default workspace build leaves the hardware-backend features off, so
-      # lint the piv/yubikey code paths and their tests explicitly.
+      # lint the piv/yubikey/pkcs11 code paths and their tests explicitly.
       - name: Clippy (hardware backends)
-        run: cargo clippy -p rite-stdlib --features piv,yubikey --all-targets -- -D warnings
+        run: |
+          cargo clippy -p rite-stdlib --features piv,yubikey,pkcs11 --all-targets -- -D warnings
+          cargo clippy -p rite --features piv,yubikey,pkcs11 --all-targets -- -D warnings
       # Lint the rite-stdlib code paths that only compile with features off.
       - name: Clippy (rite-stdlib, no default features)
         run: cargo clippy -p rite-stdlib --no-default-features --all-targets -- -D warnings
@@ -58,10 +60,11 @@ jobs:
           env-vars: ImageOS
       - name: Test
         run: cargo test --workspace
-      # piv/yubikey are off by default; run their action and backend tests,
-      # plus the example smoke tests so the PIV example ceremony is exercised.
+      # piv/yubikey/pkcs11 are off by default; run their action and backend
+      # tests, plus the example smoke tests so the PIV example ceremony is
+      # exercised.
       - name: Test (hardware backends)
-        run: cargo test -p rite-stdlib -p rite --features piv,yubikey
+        run: cargo test -p rite-stdlib -p rite --features piv,yubikey,pkcs11
 
   pkcs11:
     name: PKCS#11 (SoftHSM)

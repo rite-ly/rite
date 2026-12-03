@@ -31,6 +31,7 @@ steps:
 | `openssl` | Software keys held in the memory of the `rite` process | [OpenSSL](openssl.md) |
 | `piv` | The PIV application of a smart card | [PIV](piv.md) |
 | `yubikey` | A YubiKey's PIV application, with the YubiKey extensions | [YubiKey](yubikey.md) |
+| `pkcs11` | A token reached through its vendor's PKCS#11 module | [PKCS#11 tokens](#pkcs11-tokens) |
 | `mock` | Software keys from a fixed seed, for tests and dry runs | |
 
 `rite check` refuses providers outside this list. The `piv` and `yubikey` providers need a build
@@ -60,6 +61,34 @@ by any backend. For `verify_signature`, omit `backend` or name an OpenSSL backen
 
 A ceremony can use several backends. For example, a YubiKey can hold and use the signing key while
 OpenSSL verifies the signature or wraps a key for backup.
+
+## PKCS#11 tokens
+
+The `pkcs11` provider reaches a token through its vendor's PKCS#11 module, a library loaded at run
+time. It needs a build with the `pkcs11` feature, which no release build includes. No action uses
+a `pkcs11` backend's keys.
+
+```yaml
+backends:
+  hsm:
+    provider: pkcs11
+    module: /usr/lib/softhsm/libsofthsm2.so
+    module_digest: sha256:3f2a...
+    token_label: root-ca
+```
+
+- `module` is the path of the module file. The path depends on the machine, so
+  `rite run --backend-module hsm=PATH` or `RITE_BACKEND_MODULE_HSM` replaces it (see
+  [Environment variables](../reference/cli.md#environment-variables)). When none of the three
+  gives a module, `rite run` refuses to start the first step.
+- `module_digest` pins the module's SHA-256 digest. Rite hashes the file before loading it and
+  refuses a file with another digest.
+- `token_label` and `serial` select the token. The label is the one set when the token was
+  initialized, not the backend's name. Write the serial as a quoted string. Without either, the
+  module must present exactly one initialized token.
+
+The `backend_bound` fact records the token's label, serial, and firmware, whether its slot reports
+itself as hardware, and the module's digest. It does not record the module path.
 
 ## Dry runs
 

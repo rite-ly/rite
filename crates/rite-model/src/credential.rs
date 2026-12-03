@@ -122,7 +122,7 @@ pub fn supports_credential<C>(
     match provider {
         Provider::Piv => user,
         Provider::Yubikey | Provider::Mock => user || admin,
-        Provider::Openssl => false,
+        Provider::Openssl | Provider::Pkcs11 => false,
     }
 }
 

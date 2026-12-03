@@ -15,7 +15,7 @@ const PREFIX: &str = "sha256:";
 #[serde(try_from = "String", into = "String")]
 pub struct Sha256Digest(String);
 
-#[cfg(test)]
+#[cfg(feature = "schemars")]
 impl schemars::JsonSchema for Sha256Digest {
     fn schema_name() -> std::borrow::Cow<'static, str> {
         "Sha256Digest".into()
@@ -54,6 +54,26 @@ impl Sha256Digest {
         Self(format!("{PREFIX}{}", base16ct::lower::encode_string(&hash)))
     }
 
+    /// The digest of everything `reader` yields, read in pieces, so a large
+    /// file is never held in memory whole.
+    ///
+    /// # Errors
+    ///
+    /// Returns the error `reader` returns.
+    pub fn of_reader(mut reader: impl std::io::Read) -> std::io::Result<Self> {
+        let mut hasher = Sha256::new();
+        let mut buffer = [0u8; 8192];
+        loop {
+            let read = reader.read(&mut buffer)?;
+            let Some(piece) = buffer.get(..read).filter(|piece| !piece.is_empty()) else {
+                break;
+            };
+            hasher.update(piece);
+        }
+        let hash: [u8; 32] = hasher.finalize().into();
+        Ok(Self::from_bytes(&hash))
+    }
+
     /// The written form of a raw 32-byte digest.
     #[must_use]
     pub fn from_bytes(bytes: &[u8; 32]) -> Self {
@@ -72,7 +92,7 @@ impl Sha256Digest {
     /// Parse a digest in its written form.
     ///
     /// ```
-    /// use rite_model::Sha256Digest;
+    /// use rite_sdk::Sha256Digest;
     ///
     /// let digest = Sha256Digest::of(b"ceremony");
     /// assert_eq!(Sha256Digest::parse(digest.as_str()), Ok(digest));
@@ -131,6 +151,15 @@ mod tests {
         assert_eq!(
             Sha256Digest::of(b"hello world").as_str(),
             "sha256:b94d27b9934d3e08a52e52d7da7dabfac484efe37a5380ee9088f7ace2efcde9"
+        );
+    }
+
+    #[test]
+    fn a_reader_digests_as_its_bytes_do() {
+        let data = vec![0x5a; 20_000];
+        assert_eq!(
+            Sha256Digest::of_reader(data.as_slice()).unwrap(),
+            Sha256Digest::of(&data)
         );
     }
 

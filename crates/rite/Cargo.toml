@@ -28,6 +28,9 @@ openssl-vendored = ["rite-stdlib/openssl-vendored", "openssl"]
 # of `default` and the static musl release artifacts.
 piv = ["rite-stdlib/piv"]
 yubikey = ["rite-stdlib/yubikey"]
+# PKCS#11 tokens. Opt-in: the module is loaded at run time, which the static
+# musl release artifacts cannot do.
+pkcs11 = ["rite-stdlib/pkcs11"]
 tui = ["dep:rite-tui"]
 
 [dependencies]

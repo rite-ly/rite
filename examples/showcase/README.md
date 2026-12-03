@@ -53,7 +53,7 @@ step records the media serial.
 The fixture passphrase is `placeholder-secret`, which is what a dry run types
 for a secret. `rite verify` reports the wrap as `addressed to a key imported
 into this ceremony`, a weaker claim than a generated key earns. See
-[typed entry](../../docs/actions/typed-entry.md) and
+[manual entry](../../docs/actions/manual-entry.md) and
 [key wrapping](../../docs/actions/key-wrapping.md).
 
 ### `wrap_and_unwrap.rite.yaml`
@@ -78,7 +78,7 @@ then to a custodian's P-256 public key, whose private key opens it under the
 and `unwrap_key` because the claim differs: a wrap says a key left a backend
 under protection, while encrypted content says only that the bytes are
 unreadable without the key. `rite verify` lists the container under
-`Containers`. See [content encryption](../../docs/actions/encrypting-content.md).
+`Containers`. See [data encryption](../../docs/actions/data-encryption.md).
 
 ### `split_and_combine.rite.yaml`
 
@@ -109,7 +109,7 @@ the words encode, so each share is two rows of paper32 rather than ten.
 `reveal` with `format: bip39` shows the recovered entropy as numbered words,
 and `rite script` prints a 24-row sheet for it. A dry run enters the all-zero
 phrase (`abandon` 23 times, then `art`). See
-[typed entry](../../docs/actions/typed-entry.md).
+[manual entry](../../docs/actions/manual-entry.md).
 
 ## Run an example
 

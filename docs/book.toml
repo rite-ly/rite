@@ -21,6 +21,7 @@ site-url = "/"
 git-repository-url = "https://github.com/rite-ly/rite"
 edit-url-template = "https://github.com/rite-ly/rite/edit/main/docs/{path}"
 no-section-label = true
+additional-css = ["rite.css"]
 
 [output.html.search]
 limit-results = 20

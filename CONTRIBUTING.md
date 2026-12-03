@@ -5,6 +5,7 @@ Pull requests are welcome, but opening an issue to discuss the change first is s
 
 Contributor documentation is in `docs/development/`:
 
+- `docs-style.md`: how the user documentation is written;
 - `cli-conventions.md`: CLI behavior conventions;
 - `runtime-and-frontend.md`: runtime and frontend architecture;
 - `crate-layout.md`: the crates and what each holds;
@@ -17,8 +18,8 @@ Contributor documentation is in `docs/development/`:
 - `img.md`: Rite Live, the bootable ceremony system.
 
 User documentation is the rest of `docs/`, published at <https://docs.ritely.io/> from `main`.
-A change users can see updates its page in the same PR. Preview it with `mdbook serve docs`;
-the sidebar is `docs/SUMMARY.md`.
+A change users can see updates its page in the same PR, written as `docs/development/docs-style.md`
+says. Preview it with `mdbook serve docs`; the sidebar is `docs/SUMMARY.md`.
 
 ## AI-assisted contributions
 

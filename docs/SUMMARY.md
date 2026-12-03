@@ -26,13 +26,13 @@ Writing it means adding the file there and moving the path into the link.
 
 - [Human steps and checks]() <!-- actions/human-steps.md -->
 - [Entropy]() <!-- actions/entropy.md -->
-- [Typed entry](actions/typed-entry.md)
+- [Manual entry](actions/manual-entry.md)
 - [Keys and signatures]() <!-- actions/keys-and-signatures.md -->
-- [Wrapping and restoring](actions/key-wrapping.md)
-- [Encrypting content](actions/encrypting-content.md)
+- [Key wrapping](actions/key-wrapping.md)
+- [Data encryption](actions/data-encryption.md)
 - [Certificates]() <!-- actions/certificates.md -->
 - [Secret sharing](actions/secret-sharing.md)
-- [Credentials and sessions]() <!-- actions/credentials.md -->
+- [Authentication]() <!-- actions/authentication.md -->
 - [Key attestation]() <!-- actions/key-attestation.md -->
 
 # Backends
@@ -45,14 +45,14 @@ Writing it means adding the file there and moving the path into the link.
 - [Lifecycle overview]() <!-- running/lifecycle.md -->
 - [Printed scripts]() <!-- running/printed-scripts.md -->
 - [Dry runs and rehearsal]() <!-- running/dry-runs.md -->
-- [Interactive execution]() <!-- running/interactive-execution.md -->
+- [Interactive runs]() <!-- running/interactive-execution.md -->
 - [Rite Live]() <!-- running/rite-live.md -->
 
 # Evidence
 
 - [Trust boundaries]() <!-- evidence/trust-boundaries.md -->
 - [Transcripts](evidence/transcript-format.md)
-- [Bundles and disclosures](evidence/evidence-bundles.md)
+- [Evidence bundles](evidence/evidence-bundles.md)
 - [Reports]() <!-- evidence/reports.md -->
 
 # Reference

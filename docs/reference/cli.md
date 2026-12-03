@@ -1,34 +1,33 @@
 # CLI
 
-`rite` is a single command with subcommands that follow the ceremony lifecycle:
-validate a definition, prepare a printed script, execute it, then verify,
-package and report on the result.
+`rite` is a single command with subcommands for the ceremony lifecycle: validating a definition,
+preparing a printed script, running the ceremony, and verifying, packaging, and reporting on the
+result.
 
 - [`rite check`](#rite-check): validate a ceremony definition
-- [`rite script`](#rite-script): generate a printable HTML script
-- [`rite run`](#rite-run): execute a ceremony interactively
+- [`rite script`](#rite-script): generate a printable HTML protocol
+- [`rite run`](#rite-run): run a ceremony interactively
 - [`rite verify`](#rite-verify): verify a transcript's integrity
 - [`rite bundle create`](#rite-bundle-create): package a run as an evidence bundle
 - [`rite bundle disclose`](#rite-bundle-disclose): derive a disclosure from a bundle
 - [`rite report`](#rite-report): generate an HTML post-ceremony report
 
-New to `rite`? The [Getting Started](../getting-started.md) guide walks through
-these commands end to end on a real ceremony. For the full flag list of every
-command, see the [CLI reference](cli-help.md).
+[Getting started](../getting-started.md) walks through these commands on a real ceremony. The
+[CLI help](cli-help.md) lists every command's flags.
 
 ## Environment variables
 
-The `--param`, `--role`, and `--material` inputs accepted by `check`, `run`, and
-`script` can also be supplied through the environment, which is useful in CI or
-when a value should not land in shell history:
+The `--param`, `--role`, and `--material` inputs accepted by `rite check`, `rite run`, and
+`rite script` can also be supplied through the environment. This is useful in CI or when a value
+should not appear in shell history:
 
 - `RITE_PARAM_<NAME>` sets parameter `<NAME>`.
 - `RITE_ROLE_<ROLE_ID>` assigns a person to `<ROLE_ID>`.
-- `RITE_MATERIAL_<NAME>` provides material `<NAME>` (a path or identifier).
+- `RITE_MATERIAL_<NAME>` provides material `<NAME>` as a path or identifier.
 
-A command-line flag takes precedence over the matching environment variable. The
-name after the prefix is case-insensitive, so `RITE_ROLE_CRYPTO_OFFICER` and
-`RITE_ROLE_crypto_officer` are equivalent.
+A command-line flag takes precedence over the matching environment variable. The name after the
+prefix is case-insensitive, so `RITE_ROLE_CRYPTO_OFFICER` and `RITE_ROLE_crypto_officer` are
+equivalent.
 
 ```sh
 export RITE_ROLE_CRYPTO_OFFICER="Alice Rivera"
@@ -37,17 +36,17 @@ rite run ceremony.rite.yaml
 
 ## `rite check`
 
-Validate a ceremony definition file without executing it. It reports diagnostics
-(missing references, undefined roles, schema errors, unsupported actions), or a
-summary on success.
+`rite check` validates a ceremony definition without running it. It reports diagnostics for
+missing references, undefined roles, schema errors, and unsupported actions, or a summary on
+success.
 
-Validate a ceremony:
+`rite check` takes the path of a ceremony definition:
 
 ```sh
 rite check ceremony.rite.yaml
 ```
 
-Supply a role and a parameter at validation time:
+It also accepts a role and a parameter at validation time:
 
 ```sh
 rite check ceremony.rite.yaml \
@@ -57,18 +56,20 @@ rite check ceremony.rite.yaml \
 
 ## `rite script`
 
-Generate a self-contained, printable HTML protocol that participants complete by
-hand during the ceremony. Run-specific inputs are interpolated into the document.
-When a step shows a value to write down, it also writes a worksheet for it in
+`rite script` generates a self-contained, printable HTML protocol, called the printed script, for
+participants to complete by hand during the ceremony. Before writing it, the command fills the
+parameter and role tables with values supplied through `--param`, `--role`, the environment, or
+defaults. Step descriptions are printed as written, so `${param.region}` in a description stays
+as written. When a step shows a value to write down, the command also writes a worksheet for it in
 `ceremony.worksheets.html`.
 
-Write `ceremony.html` next to the ceremony:
+The command writes `ceremony.html` next to the ceremony definition:
 
 ```sh
 rite script ceremony.rite.yaml
 ```
 
-Brand the document with an organization name, logo, accent color, and output path:
+The command accepts an organization name, logo, accent color, and output path:
 
 ```sh
 rite script ceremony.rite.yaml \
@@ -80,24 +81,23 @@ rite script ceremony.rite.yaml \
 
 ## `rite run`
 
-Execute a ceremony interactively, recording every action in an append-only
-transcript. It writes a timestamped output directory with an `artifacts/` folder
-and `transcript.jsonl`, and prints the transcript fingerprint.
+`rite run` runs a ceremony interactively and records every step in an append-only transcript. It
+writes a timestamped output directory with an `artifacts/` directory and `transcript.jsonl`, and
+prints the transcript fingerprint.
 
-Run interactively (the terminal UI is auto-detected):
+The terminal UI is auto-detected for an interactive run:
 
 ```sh
 rite run ceremony.rite.yaml
 ```
 
-Write the output directory to a specific location:
+The `-o` flag sets the output directory:
 
 ```sh
 rite run ceremony.rite.yaml -o ./ceremonies
 ```
 
-Run non-interactively in CI, answering the prompts that can be answered without a
-person:
+For non-interactive runs in CI, `--frontend headless` answers prompts that do not require a person:
 
 ```sh
 rite run ceremony.rite.yaml --frontend headless
@@ -105,32 +105,31 @@ rite run ceremony.rite.yaml --frontend headless
 
 ## `rite verify`
 
-Verify a transcript's integrity: the append-only hash chain, the re-derived
-entropy, and, for a run directory or a bundle, the artifact digests. This proves
-the transcript is internally consistent; compare the printed fingerprint against
-the one the operators recorded to tie it to the ceremony you witnessed.
+`rite verify` checks the transcript's integrity, including its append-only hash chain and
+re-derived entropy. For a run directory or bundle, it also checks artifact digests. For what
+verification establishes and how bundle verification works, see
+[Transcripts](../evidence/transcript-format.md) and
+[Evidence bundles](../evidence/evidence-bundles.md).
 
-Verify a run directory, which also re-hashes the artifacts inside it:
+`rite verify` accepts a run directory:
 
 ```sh
 rite verify ./root-signing-key-ceremony-20260101T120000
 ```
 
-Verify a standalone transcript file:
+`rite verify` also accepts a standalone transcript file:
 
 ```sh
 rite verify transcript.jsonl
 ```
 
-Accept a transcript from an interrupted run that has no terminal fact:
+The `--allow-truncated` flag accepts a transcript from an interrupted run that has no terminal fact:
 
 ```sh
 rite verify ./root-signing-key-ceremony-20260101T120000 --allow-truncated
 ```
 
-Verify an evidence bundle or a disclosure. This also checks the bundle index,
-the ceremony definition against its recorded digest, and, for a disclosure,
-that exactly the facts above its level are withheld:
+`rite verify` also accepts an evidence bundle or disclosure:
 
 ```sh
 rite verify ./root-ca-bundle
@@ -138,11 +137,10 @@ rite verify ./root-ca-bundle
 
 ## `rite bundle create`
 
-Package a run for keeping or for handing to someone else. The bundle holds the
-transcript, the ceremony definition the run started from, and the artifacts,
-with a `bundle.json` index. Each file is checked against the transcript on the
-way in, and opened content (decrypted data, recovered secrets) is never
-bundled.
+`rite bundle create` packages a run as an evidence bundle. For bundle contents and verification,
+see [Evidence bundles](../evidence/evidence-bundles.md).
+
+The command accepts a run directory, a ceremony definition, and an output path:
 
 ```sh
 rite bundle create ./root-signing-key-ceremony-20260101T120000 \
@@ -150,7 +148,7 @@ rite bundle create ./root-signing-key-ceremony-20260101T120000 \
   -o ./root-ca-bundle
 ```
 
-Leave the definition out on purpose:
+The `--without-definition` flag leaves the definition out:
 
 ```sh
 rite bundle create ./root-signing-key-ceremony-20260101T120000 \
@@ -160,39 +158,34 @@ rite bundle create ./root-signing-key-ceremony-20260101T120000 \
 
 ## `rite bundle disclose`
 
-Derive a disclosure for a wider audience. Every fact is recorded at a
-confidentiality level: `public`, `restricted` or `confidential`. A disclosure
-keeps the facts at or below the level you give and withholds the rest. A
-withheld fact keeps its commitment, so the disclosure verifies to the same
-fingerprint as the complete bundle. It carries only the artifacts whose facts
-it discloses, and never the ceremony definition.
+`rite bundle disclose` derives a disclosure from a bundle. See
+[Evidence bundles](../evidence/evidence-bundles.md) for disclosure contents and behavior.
 
 ```sh
 rite bundle disclose ./root-ca-bundle --level public -o ./root-ca-public
 ```
 
-[View the report of a sample public disclosure](../demo/demo-disclosure-report.html)
+See the [sample public disclosure report](../demo/demo-disclosure-report.html).
 
 ## `rite report`
 
-Generate a self-contained, human-readable HTML report from a transcript,
-suitable for stakeholders and auditors. Unlike `verify`, it does not re-check
-integrity.
+`rite report` generates a self-contained, human-readable HTML report from a transcript, suitable
+for stakeholders and auditors. Unlike `rite verify`, it does not re-check integrity.
 
-Write `report.html` next to the transcript:
+The command writes `report.html` next to the transcript:
 
 ```sh
 rite report ./root-signing-key-ceremony-20260101T120000
 ```
 
-Report on a bundle or a disclosure. A disclosure's report shows only what the
-disclosure holds, and says which facts are withheld:
+A report can also be generated from a bundle or disclosure. A disclosure's report shows only what
+the disclosure holds and says which facts are withheld:
 
 ```sh
 rite report ./root-ca-public
 ```
 
-Brand the report and choose the output path:
+`--brand-name` and `-o` brand the report and set its output path:
 
 ```sh
 rite report ./root-signing-key-ceremony-20260101T120000 \

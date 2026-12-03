@@ -1,0 +1,12 @@
+/* The docs are a reference, not a book read in order: no previous and next
+   chapter arrows. */
+.nav-wrapper,
+.nav-wide-wrapper {
+    display: none;
+}
+
+/* The page outline in the sidebar lists a page's sections, not their
+   subsections. */
+.header-item .section {
+    display: none;
+}

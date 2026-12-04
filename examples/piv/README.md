@@ -49,7 +49,7 @@ openssl verify -CAfile examples/piv/yubico/attestation-roots.pem \
 ```
 
 The [`yubico/` files](yubico/) contain Yubico's published roots and
-intermediates. See [the YubiKey guide](../../docs/yubikey.md) for which roots
+intermediates. See [the YubiKey guide](../../docs/backends/yubikey.md) for which roots
 apply to each firmware generation. Check the roots against Yubico's
 publication before a real ceremony.
 
@@ -58,7 +58,7 @@ it puts an `authenticate` step before each. To bind the ceremony to one card, ad
 the key's `fingerprint:` to the material once it is known: a run shows it in
 the `key_bound` fact.
 
-[Preparing a YubiKey](../../docs/yubikey.md) covers setting up a card for real
+[Preparing a YubiKey](../../docs/backends/yubikey.md) covers setting up a card for real
 ceremonies. To prepare a YubiKey kept for testing, generate a key and a self-signed
 certificate in 9C with `ykman`. This replaces whatever slot 9C holds; the
 second command asks for the PIN (factory default `123456`):

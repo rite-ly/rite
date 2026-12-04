@@ -3,12 +3,23 @@
 Rite is early-stage and the design is still evolving. 
 Pull requests are welcome, but opening an issue to discuss the change first is strongly preferred, it avoids wasted effort on both sides.
 
-CLI behavior conventions are documented in `docs/development/cli-conventions.md`.
-Runtime and frontend architecture is documented in `docs/development/runtime-and-frontend.md`,
-crate layout in `docs/development/crate-layout.md`, the crypto stack in
-`docs/development/cryptographic-dependencies.md`, the testing strategy in
-`docs/development/testing.md`, and Rite Live, the bootable ceremony system, in
-`docs/development/img.md`.
+Contributor documentation is in `docs/development/`:
+
+- `docs-style.md`: how the user documentation is written;
+- `cli-conventions.md`: CLI behavior conventions;
+- `runtime-and-frontend.md`: runtime and frontend architecture;
+- `crate-layout.md`: the crates and what each holds;
+- `cryptographic-dependencies.md`: the crypto stack;
+- `testing.md`: the testing strategy;
+- `entropy-and-verification.md`: entropy, verifiable randomness and `rite-kdf/v1`;
+- `hardware-backends.md`: the PIV and YubiKey backends;
+- `docker.md`: the Docker builds;
+- `schemas.md`: regenerating the JSON Schemas;
+- `img.md`: Rite Live, the bootable ceremony system.
+
+User documentation is the rest of `docs/`, published at <https://docs.ritely.io/> from `main`.
+A change users can see updates its page in the same PR, written as `docs/development/docs-style.md`
+says. Preview it with `mdbook serve docs`; the sidebar is `docs/SUMMARY.md`.
 
 ## AI-assisted contributions
 

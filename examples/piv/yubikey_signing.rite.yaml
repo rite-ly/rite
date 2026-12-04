@@ -39,7 +39,7 @@ materials:
     type: bytes
     path: "test_data/release_manifest.txt"
     description: "Release manifest to be signed."
-  # Yubico's published roots. See docs/yubikey.md for the firmware versions
+  # Yubico's published roots. See docs/backends/yubikey.md for the firmware versions
   # each root covers. A dry run also trusts its mock's rehearsal root.
   yubico_roots:
     type: certificates

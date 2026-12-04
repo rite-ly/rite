@@ -1,41 +1,19 @@
-# Docker
+# Building with Docker
 
-## Quick start
+How the release binaries and the `ghcr.io/rite-ly/rite` image are built. Running the
+published image is in the user documentation, [Docker](../install/docker.md); which build
+includes which backends is in [Install Rite](../install/install.md).
 
-Build and run from source. The image ships a glibc `rite` binary built with the
-`piv` and `yubikey` hardware backends, so it can drive a smart card as well as
-the software backends.
+Build the runtime image from the checkout and run it:
 
 ```sh
 docker buildx build --load -t rite .
 docker run --rm -it --init -v "$PWD:/workspace" rite check ceremony.rite.yaml
 ```
 
-## Linux binaries and images
-
-The Linux release files include a static musl binary and a glibc binary with hardware
-backends. The Docker image and Rite Live use the same glibc binary as the `-glibc`
-tarballs:
-
-| Artifact                                              | Toolchain                                      | Hardware backends                             |
-|-------------------------------------------------------|------------------------------------------------|-----------------------------------------------|
-| Release tarballs (`rite-*-linux-<arch>.tar.gz`)       | musl, fully static                             | no (`piv`/`yubikey` cannot static-link PC/SC) |
-| Release tarballs (`rite-*-linux-<arch>-glibc.tar.gz`) | glibc 2.36 or later                            | yes (`piv`, `yubikey`)                        |
-| Docker image (`ghcr.io/rite-ly/rite`)                 | glibc, same binary as in the `-glibc` tarballs | yes (`piv`, `yubikey`)                        |
-| Rite Live (`rite-live-*-<arch>.img.xz`)               | glibc, same binary as in the `-glibc` tarballs | yes (`piv`, `yubikey`)                        |
-
-All binaries vendor OpenSSL. The musl binary runs on any Linux distribution and supports
-software keys only. The glibc binary requires glibc 2.36 or later (Debian 12, Ubuntu
-24.04, Fedora 37, RHEL 10), the PC/SC library (`libpcsclite1` on Debian and Ubuntu,
-`pcsc-lite-libs` on Fedora and RHEL), and `pcscd` running on the host.
-
-Driving a real card from the container additionally needs the reader passed
-through (`--device`) or the host `pcscd` socket mounted; `check`, `--dry-run`,
-and authoring work without any of that.
-
 ## Build orchestration: `docker-bake.hcl`
 
-All multi-target builds are declared in [`docker-bake.hcl`](../docker-bake.hcl).
+All multi-target builds are declared in [`docker-bake.hcl`](../../docker-bake.hcl).
 Run all three targets at once:
 
 ```sh
@@ -88,17 +66,4 @@ image without the hardware backends:
 
 ```sh
 docker buildx bake image --set "image.args.CARGO_BUILD_ARGS="
-```
-
-## Hardened runtime flags
-
-```sh
-docker run --rm -it --init \
-  --read-only \
-  --cap-drop=ALL \
-  --security-opt=no-new-privileges \
-  --pids-limit=256 \
-  --tmpfs /tmp:noexec,nosuid,size=64m \
-  -v "$PWD:/workspace" \
-  rite check ceremony.rite.yaml
 ```

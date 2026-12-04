@@ -227,7 +227,7 @@ jobs:
             org.opencontainers.image.description=${{ matrix.description }}
             org.opencontainers.image.source=https://github.com/rite-ly/rite
             org.opencontainers.image.url=https://ritely.io
-            org.opencontainers.image.documentation=https://ritely.io/docs
+            org.opencontainers.image.documentation=https://docs.ritely.io/
             org.opencontainers.image.vendor=Rite-ly
             org.opencontainers.image.licenses=GPL-3.0-only
 
@@ -415,7 +415,7 @@ jobs:
             org.opencontainers.image.description=${{ matrix.description }}
             org.opencontainers.image.source=https://github.com/rite-ly/rite
             org.opencontainers.image.url=https://ritely.io
-            org.opencontainers.image.documentation=https://ritely.io/docs
+            org.opencontainers.image.documentation=https://docs.ritely.io/
             org.opencontainers.image.vendor=Rite-ly
             org.opencontainers.image.licenses=GPL-3.0-only
 

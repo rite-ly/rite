@@ -1,5 +1,5 @@
 # syntax=docker/dockerfile:1.29@sha256:572cebbc2b15e6f84c077742952674889cb63cd5e9b80abdffcbe587b6f19183
-# See docs/docker.md for usage, build targets, and hardened runtime examples.
+# See docs/development/docker.md for build targets, and docs/install/docker.md for usage.
 
 # Per-target builder stages using rust-cross/rust-musl-cross base images.
 # Each image ships a pre-built musl cross toolchain, Rust with
@@ -112,7 +112,7 @@ FROM debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af6
 # libpcsclite1 is the shared library the glibc binary links besides glibc. The
 # pcscd daemon and CCID driver are not installed: they are only needed to open a
 # real card, which the container does by mounting the host's PC/SC socket. See
-# docs/docker.md.
+# docs/install/docker.md.
 RUN apt-get update && apt-get install -y --no-install-recommends \
     ca-certificates \
     jq \

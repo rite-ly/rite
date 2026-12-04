@@ -112,8 +112,8 @@ rite bundle disclose root-ca-bundle --level public -o root-ca-public
 rite verify root-ca-public
 ```
 
-[Evidence bundles](docs/evidence-bundles.md) covers bundles and disclosures, and
-[the transcript format](docs/transcript-format.md) specifies the transcript for anyone writing
+[Evidence bundles](docs/evidence/evidence-bundles.md) covers bundles and disclosures, and
+[the transcript format](docs/evidence/transcript-format.md) specifies the transcript for anyone writing
 their own verifier.
 
 ## Installation
@@ -180,8 +180,8 @@ Both bundle the `rite-ls` language server. For other LSP-aware editors, run `rit
     - [ ] TPM 2.0
     - [ ] PKCS#11
   - [ ] Plugin system for out-of-process backends
-- [x] **Secret sharing** — Shamir split and combine, shares written on paper and typed back ([secret sharing](docs/secret-sharing.md))
-- [x] **Typed entry** — values and secrets read at the keyboard, BIP-39 phrases included ([typed entry](docs/typed-entry.md))
+- [x] **Secret sharing** — Shamir split and combine, shares written on paper and typed back ([secret sharing](docs/actions/secret-sharing.md))
+- [x] **Manual entry** — values and secrets typed at the keyboard, BIP-39 phrases included ([manual entry](docs/actions/manual-entry.md))
 - [x] **Evidence and verification**
   - [x] Transcript generation and `rite verify`
   - [x] Evidence bundles (`rite bundle create`) and verifiable partial disclosure (`rite bundle disclose`)

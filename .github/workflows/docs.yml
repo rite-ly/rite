@@ -1,0 +1,84 @@
+name: Docs
+
+# Builds the user documentation in docs/ with mdBook and checks its links. A
+# push to main publishes it to https://docs.ritely.io/ through GitHub Pages.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - docs/**
+      - .github/workflows/docs.yml
+  pull_request:
+    branches: [main]
+    paths:
+      - docs/**
+      - .github/workflows/docs.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# A newer push to a pull request replaces its build; a build on main always
+# finishes.
+concurrency:
+  group: docs-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  build:
+    name: Build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # The latest mdBook this release of the action lists, checked against
+      # the checksum in its manifest. Without a fallback, a version missing
+      # from the manifest fails instead of being built from source, and the
+      # action is not given the job's token.
+      - name: Install mdBook
+        uses: taiki-e/install-action@43dc658ea8a4fa76c68a84c0acd17c34169b6e2a # v2.90.12
+        with:
+          tool: mdbook
+          fallback: none
+      - name: Build
+        run: mdbook build docs
+      # Links inside the book, anchors included. External links are not
+      # checked: a site being down should not block a docs change. The image
+      # is pinned by digest, which Docker verifies, and it gets no token.
+      - name: Check links
+        uses: docker://lycheeverse/lychee:0.24.2@sha256:e2d19e57cf6ab037026f20b8e449a1f30d9d7f81eef4194763aab2eab20bd28d
+        with:
+          args: >-
+            --offline
+            --include-fragments
+            --root-dir /github/workspace/target/book
+            --index-files index.html
+            --no-progress
+            target/book
+      - name: Upload book
+        uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
+        with:
+          path: target/book
+
+  deploy:
+    name: Deploy
+    needs: build
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      pages: write # publish the artifact to GitHub Pages
+      id-token: write # prove to Pages that this workflow made the artifact
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    concurrency:
+      group: pages
+      cancel-in-progress: false
+    steps:
+      - name: Deploy
+        id: deploy
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1

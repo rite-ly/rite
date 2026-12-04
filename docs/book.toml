@@ -1,0 +1,27 @@
+# User documentation, published at https://docs.ritely.io/ from main.
+#
+#   mdbook serve docs     preview at http://localhost:3000
+#   mdbook build docs     writes target/book
+#
+# The sources are the files of this directory as they are, so links between
+# them work on GitHub too. Only the pages listed in SUMMARY.md are rendered;
+# development/ is contributor material and stays out of the book.
+
+[book]
+title = "Rite documentation"
+language = "en"
+src = "."
+
+[build]
+build-dir = "../target/book"
+create-missing = false
+
+[output.html]
+site-url = "/"
+git-repository-url = "https://github.com/rite-ly/rite"
+edit-url-template = "https://github.com/rite-ly/rite/edit/main/docs/{path}"
+no-section-label = true
+additional-css = ["rite.css"]
+
+[output.html.search]
+limit-results = 20

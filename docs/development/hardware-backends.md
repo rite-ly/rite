@@ -27,19 +27,10 @@ on macOS and Windows), so a plain `cargo build` and the statically linked musl
 release artifacts leave them out. CI installs `libpcsclite-dev` for the
 `--workspace` lint and test jobs.
 
-The prebuilt distributions enable them where the system can link PC/SC:
-
-| Distribution                                    | Hardware backends             |
-|-------------------------------------------------|-------------------------------|
-| macOS / Windows release binaries (and Homebrew) | yes (system PC/SC framework)  |
-| Linux `-glibc` release tarballs (glibc 2.36+)   | yes (`libpcsclite`)           |
-| Docker image (`ghcr.io/rite-ly/rite`, glibc)    | yes (`libpcsclite`)           |
-| Rite Live (`rite-live-*-<arch>.img.xz`)         | yes (`libpcsclite`, `pcscd`)  |
-| Linux release tarballs (static musl)            | no (PC/SC cannot static-link) |
-
-On supported platforms, only the static musl Linux tarballs are software-only;
-Intel macOS is not supported. See [`docs/docker.md`](../docker.md) for the image
-build split.
+The prebuilt distributions enable them where the system can link PC/SC: every
+release build except the static musl Linux tarballs. [Install Rite](../install/install.md)
+lists them, and [Building with Docker](docker.md) shows how the image and the glibc
+binary are built.
 
 ## Actions
 
@@ -224,7 +215,7 @@ action that reads a key take it unchanged.
 Nothing is read when the run starts, so the card need only be inserted by the
 first step that names the key in its `reads:`. That step asks the backend for
 the slot's public key, checks the algorithm and any pinned fingerprint, and
-records a public `key_bound` fact (see `docs/transcript-format.md`). An empty
+records a public `key_bound` fact (see `docs/evidence/transcript-format.md`). An empty
 slot, or a key that is not the declared one, fails the attempt with
 `KeyNotFound`, which the operator can retry after inserting the right card. A
 key referenced only from a `with:` expression is not bound by it; name it in
@@ -272,7 +263,7 @@ Rite authenticates with a user credential its holder types (`grants: user`,
 `source: entered`), and with a YubiKey's management key (below). The other
 values are part of the model and `rite check` refuses them as not supported
 yet: the PUK is set with `ykman` before the ceremony (see
-[Preparing a YubiKey](../yubikey.md)). A credential of another backend than the
+[Preparing a YubiKey](../backends/yubikey.md)). A credential of another backend than the
 step's is an error.
 
 The step reads the card's retry count first, warns at one try left, and

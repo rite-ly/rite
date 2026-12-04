@@ -1,4 +1,4 @@
-# Bake spec for the rite Docker build. See docs/docker.md.
+# Bake spec for the rite Docker build. See docs/development/docker.md.
 #
 # Targets:
 #   binaries-amd64 / binaries-arm64  — extract per-arch musl-static binaries to dist/<arch>/

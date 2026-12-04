@@ -159,6 +159,13 @@ pub fn parse_material_value(value: &str) -> MaterialSource {
     }
 }
 
+/// The process environment, without the variables whose name or value is
+/// not UTF-8: none of those is Rite's, and `std::env::vars` panics on them.
+pub fn utf8_env() -> impl Iterator<Item = (String, String)> {
+    std::env::vars_os()
+        .filter_map(|(key, value)| Some((key.into_string().ok()?, value.into_string().ok()?)))
+}
+
 /// Collect `RITE_PARAM_*`, `RITE_ROLE_*`, and `RITE_MATERIAL_*` env vars in a single pass.
 fn collect_env_vars() -> (
     HashMap<String, serde_json::Value>,
@@ -168,7 +175,7 @@ fn collect_env_vars() -> (
     let mut params = HashMap::new();
     let mut roles = HashMap::new();
     let mut materials = HashMap::new();
-    for (key, value) in std::env::vars() {
+    for (key, value) in utf8_env() {
         if let Some(name) = key.strip_prefix("RITE_PARAM_") {
             params.insert(name.to_lowercase(), serde_json::Value::String(value));
         } else if let Some(name) = key.strip_prefix("RITE_ROLE_") {

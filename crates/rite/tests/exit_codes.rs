@@ -118,3 +118,31 @@ fn a_dry_run_warns_about_a_provider_this_build_lacks() {
         "stderr: {stderr}"
     );
 }
+
+/// A variable that is not UTF-8 is none of Rite's: it does not stop a command
+/// that reads its inputs from the environment.
+#[cfg(unix)]
+#[test]
+fn a_variable_that_is_not_utf8_is_skipped() {
+    use std::ffi::OsStr;
+    use std::os::unix::ffi::OsStrExt;
+
+    let ceremony = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/fixtures/minimal.rite.yaml"
+    );
+    let output = Command::new(env!("CARGO_BIN_EXE_rite"))
+        .args(["check", ceremony])
+        .env(
+            OsStr::from_bytes(b"NOT_UTF8_\xff"),
+            OsStr::from_bytes(b"\xff"),
+        )
+        .output()
+        .expect("spawn rite");
+    assert_eq!(
+        output.status.code(),
+        Some(0),
+        "stderr: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}

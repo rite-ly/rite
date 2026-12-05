@@ -286,6 +286,32 @@ pub enum ResolveError {
         value_source: &'static str,
     },
 
+    /// A backend's `serial` is not a device serial number.
+    #[error("Backend '{backend}': {error}")]
+    InvalidSerial {
+        /// The backend.
+        backend: String,
+        /// What is wrong with the value.
+        error: rite_sdk::InvalidSerial,
+    },
+
+    /// A key generated on a PIV device is given a policy field its slot
+    /// fixes, which the transcript would record as the key's.
+    #[error(
+        "Step '{step}' sets '{field}' in its key policy, but a key on backend '{backend}' \
+         (provider '{provider}') has this attribute fixed by its slot. Leave '{field}' out"
+    )]
+    UnkeptKeyPolicy {
+        /// The step.
+        step: StepId,
+        /// The policy field.
+        field: &'static str,
+        /// The backend.
+        backend: String,
+        /// The backend's provider.
+        provider: rite_sdk::Provider,
+    },
+
     /// A key's access policy names a value its backend cannot enforce.
     #[error(
         "Step '{step}' asks for '{axis}: {value}', which backend '{backend}' (provider \

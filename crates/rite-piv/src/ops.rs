@@ -16,10 +16,11 @@ use yubikey::{Certificate, YubiKey};
 use zeroize::Zeroizing;
 
 use rite_sdk::{
-    AccessPolicy, AccessWhen, AgreedSecret, BackendError, EcCurve, EcPoint, KeyAlgorithm, KeyId,
-    KeyMetadata, KeyProtection, ManagementKey, ManagementKeyAlgorithm, ManagementSession,
-    PinDefaults, PivDeviceInfo, PivKeyOrigin, PivPinPolicy, PivSlot, PivSlotInfo, PivTouchPolicy,
-    PublicKeyDer, SignAlgorithm, YubikeySlotMetadata,
+    AccessPolicy, AccessWhen, AgreedSecret, BackendConfig, BackendError, EcCurve, EcPoint,
+    KeyAlgorithm, KeyId, KeyMetadata, KeyPolicy, KeyProtection, ManagementKey,
+    ManagementKeyAlgorithm, ManagementSession, PinDefaults, PivDeviceInfo, PivKeyOrigin,
+    PivPinPolicy, PivSlot, PivSlotInfo, PivTouchPolicy, PublicKeyDer, SignAlgorithm,
+    YubikeySlotMetadata,
 };
 
 use crate::{convert, oaep, pss};
@@ -438,6 +439,37 @@ pub fn write_certificate(
 // ============================================================================
 // Key management operations
 // ============================================================================
+
+/// Open the device a backend's configuration names: the one with its
+/// `serial`, or the first one found when the configuration names none.
+///
+/// # Errors
+///
+/// `BackendError::Configuration` when `serial` is not a serial number, and
+/// `BackendError::HardwareFailure` when no such device is present.
+pub fn open(config: &BackendConfig) -> Result<YubiKey, BackendError> {
+    let serial = config
+        .serial()
+        .map_err(|error| BackendError::Configuration(error.to_string()))?;
+    match serial {
+        Some(serial) => YubiKey::open_by_serial(yubikey::Serial(serial.get())).map_err(map_error),
+        None => YubiKey::open().map_err(map_error),
+    }
+}
+
+/// Refuse a key policy a PIV key cannot have; see
+/// [`KeyPolicy::unkept_on_piv`].
+///
+/// # Errors
+///
+/// `BackendError::OperationNotPermitted` naming the first field the card
+/// cannot keep.
+pub fn refuse_unkept_policy(policy: &KeyPolicy) -> Result<(), BackendError> {
+    match policy.unkept_on_piv() {
+        Some(unkept) => Err(BackendError::OperationNotPermitted(unkept.to_string())),
+        None => Ok(()),
+    }
+}
 
 /// Generate a new asymmetric key pair on the device.
 ///

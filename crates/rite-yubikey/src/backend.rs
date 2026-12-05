@@ -41,18 +41,7 @@ impl YubikeyDevice {
     /// Returns `BackendError::HardwareFailure` when no device is present, or
     /// `BackendError::Configuration` when the serial number cannot be parsed.
     pub fn try_new(name: String, config: &BackendConfig) -> Result<Self, BackendError> {
-        let serial = config
-            .extra
-            .get("serial")
-            .and_then(serde_json::Value::as_str);
-        let yk = if let Some(serial_str) = serial {
-            let serial_n: u32 = serial_str.parse().map_err(|_| {
-                BackendError::Configuration(format!("Invalid serial number: {serial_str}"))
-            })?;
-            yubikey::YubiKey::open_by_serial(yubikey::Serial(serial_n)).map_err(ops::map_error)?
-        } else {
-            yubikey::YubiKey::open().map_err(ops::map_error)?
-        };
+        let yk = ops::open(config)?;
         let info = ops::device_info(&yk);
         let fingerprint = format!("yubikey-serial={}+firmware={}", yk.serial(), yk.version());
         Ok(Self {
@@ -96,6 +85,7 @@ impl Backend for YubikeyDevice {
 
 impl KeyStoreBackend for YubikeyDevice {
     fn generate_key(&mut self, spec: KeySpec) -> Result<KeyMetadata, BackendError> {
+        ops::refuse_unkept_policy(&spec.policy)?;
         let mut yk = self.device()?;
         ops::generate_key(
             &mut yk,

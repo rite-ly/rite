@@ -915,6 +915,62 @@ impl KeyPolicy {
     }
 }
 
+/// A field of a key policy that a PIV key cannot have.
+///
+/// A PIV slot has none of these attributes: its key never leaves the card,
+/// the card never reveals it, and it stays in its slot until replaced. A
+/// policy asking otherwise would be recorded as the key's while the card
+/// ignores it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct UnkeptOnPiv {
+    /// The field and the value asked for, as written: `extractable: true`.
+    pub field: &'static str,
+    /// Why the card cannot keep it.
+    pub reason: &'static str,
+}
+
+impl fmt::Display for UnkeptOnPiv {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "a PIV key cannot have '{}': {}", self.field, self.reason)
+    }
+}
+
+impl KeyPolicy {
+    /// The first field of this policy a PIV key cannot have, if any.
+    ///
+    /// `usages` is not among them: a PIV slot decides what its key may do,
+    /// and a policy always carries usages, the algorithm's default when the
+    /// ceremony declared none. `rite check` refuses a declared one.
+    #[must_use]
+    pub fn unkept_on_piv(&self) -> Option<UnkeptOnPiv> {
+        [
+            (
+                self.extractable,
+                "extractable: true",
+                "a PIV key never leaves the card",
+            ),
+            (
+                !self.sensitive,
+                "sensitive: false",
+                "a PIV card never reveals a key",
+            ),
+            (
+                !self.persistent,
+                "persistent: false",
+                "a PIV key stays in its slot",
+            ),
+            (
+                self.wrap_with_trusted_only,
+                "wrap_with_trusted_only: true",
+                "a PIV key is never wrapped",
+            ),
+        ]
+        .into_iter()
+        .find(|(asked, _, _)| *asked)
+        .map(|(_, field, reason)| UnkeptOnPiv { field, reason })
+    }
+}
+
 impl KeyPolicy {
     /// What a key of this algorithm may do when the ceremony says nothing.
     ///
@@ -2442,9 +2498,157 @@ pub struct BackendConfig {
     pub extra: serde_json::Value,
 }
 
+impl BackendConfig {
+    /// The device a hardware backend opens, from its `serial` field.
+    ///
+    /// `None` when the field is absent: the backend opens the first device it
+    /// finds. A ceremony file gives the field as a string, quoted or not; a
+    /// configuration built in code may give a number.
+    ///
+    /// # Errors
+    ///
+    /// [`InvalidSerial`] when the field holds anything else, so a ceremony
+    /// never opens the first device in place of the one it named.
+    pub fn serial(&self) -> Result<Option<DeviceSerial>, InvalidSerial> {
+        match self.extra.get("serial") {
+            None => Ok(None),
+            Some(value) => DeviceSerial::from_value(value).map(Some),
+        }
+    }
+}
+
+/// The serial number that selects one hardware device, such as a `YubiKey`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct DeviceSerial(u32);
+
+impl DeviceSerial {
+    /// The serial number.
+    #[must_use]
+    pub const fn get(self) -> u32 {
+        self.0
+    }
+
+    /// Read a serial number given as a number or as a string of decimal
+    /// digits.
+    fn from_value(value: &serde_json::Value) -> Result<Self, InvalidSerial> {
+        let parsed = match value {
+            serde_json::Value::Number(number) => number
+                .as_u64()
+                .and_then(|serial| u32::try_from(serial).ok()),
+            serde_json::Value::String(text)
+                if !text.is_empty() && text.bytes().all(|byte| byte.is_ascii_digit()) =>
+            {
+                text.parse().ok()
+            }
+            _ => None,
+        };
+        parsed.map(Self).ok_or_else(|| {
+            InvalidSerial(match value {
+                serde_json::Value::String(text) => text.clone(),
+                other => other.to_string(),
+            })
+        })
+    }
+}
+
+impl fmt::Display for DeviceSerial {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}", self.0)
+    }
+}
+
+/// A `serial` field that is not a device serial number.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error("'serial' must be a device serial number, a whole number up to 4294967295, and is '{0}'")]
+pub struct InvalidSerial(String);
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The serial a backend's configuration names: a number or a string of
+    /// digits name the same device, anything else is an error rather than a
+    /// silent "first device found".
+    #[test]
+    fn a_serial_reads_from_a_number_or_a_string_of_digits() {
+        let config = |extra: serde_json::Value| BackendConfig {
+            provider: Provider::Yubikey,
+            extra,
+        };
+        assert_eq!(config(serde_json::json!({})).serial(), Ok(None));
+        for serial in [
+            serde_json::json!(32_456_360),
+            serde_json::json!("32456360"),
+            serde_json::json!("0032456360"),
+        ] {
+            let named = config(serde_json::json!({ "serial": serial })).serial();
+            assert_eq!(
+                named.map(|s| s.map(DeviceSerial::get)),
+                Ok(Some(32_456_360))
+            );
+        }
+        for serial in [
+            serde_json::json!("YK-32456360"),
+            serde_json::json!(""),
+            serde_json::json!("+1"),
+            serde_json::json!(" 32456360"),
+            serde_json::json!("4294967296"),
+            serde_json::json!(-1),
+            serde_json::json!(4_294_967_296_u64),
+            serde_json::json!(1.0),
+            serde_json::json!(true),
+            serde_json::json!(null),
+        ] {
+            let error = config(serde_json::json!({ "serial": serial.clone() })).serial();
+            assert!(error.is_err(), "{serial}");
+        }
+        let error = config(serde_json::json!({ "serial": "YK-1" })).serial();
+        assert_eq!(
+            error.map_err(|e| e.to_string()),
+            Err(
+                "'serial' must be a device serial number, a whole number up to 4294967295, \
+                 and is 'YK-1'"
+                    .to_string()
+            )
+        );
+    }
+
+    /// A PIV key cannot leave the card, be revealed, leave its slot, or be
+    /// wrapped; the restrictive default asks for none of that.
+    #[test]
+    fn a_piv_key_keeps_only_the_restrictive_policy() {
+        assert_eq!(KeyPolicy::default().unkept_on_piv(), None);
+        let unkept = |policy: KeyPolicy| policy.unkept_on_piv().map(|u| u.field);
+        let base = KeyPolicy::default();
+        assert_eq!(
+            unkept(KeyPolicy {
+                extractable: true,
+                ..base.clone()
+            }),
+            Some("extractable: true")
+        );
+        assert_eq!(
+            unkept(KeyPolicy {
+                sensitive: false,
+                ..base.clone()
+            }),
+            Some("sensitive: false")
+        );
+        assert_eq!(
+            unkept(KeyPolicy {
+                persistent: false,
+                ..base.clone()
+            }),
+            Some("persistent: false")
+        );
+        assert_eq!(
+            unkept(KeyPolicy {
+                wrap_with_trusted_only: true,
+                ..base
+            }),
+            Some("wrap_with_trusted_only: true")
+        );
+    }
 
     /// The slot a key id names, and the PIN policy SP 800-73 gives it.
     #[test]

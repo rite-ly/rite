@@ -1,12 +1,12 @@
 # Transcripts
 
-`rite run` records each ceremony in `transcript.jsonl`: one JSON object per line, with the header
-first and then one line per fact in the order the facts occur. The file is append-only. Each line
-is written and synced to storage before the run moves on, so a crash or power loss leaves every
-line recorded up to that point.
+`rite run` records each ceremony in `transcript.jsonl`. The file contains one JSON object per
+line. The header comes first, followed by one line per fact in the order the facts occur. The
+file is append-only. Rite writes and syncs each line to storage before the run continues. A crash
+or power loss therefore leaves every line recorded up to that point.
 
-The last `chain` value is the transcript fingerprint. Participants write it on paper at the end of
-the ceremony, and anyone can recompute it from the file later. The [JSON Schemas](../schema/)
+The last `chain` value is the transcript fingerprint. Participants write it on paper at the end
+of the ceremony. Anyone can recompute it from the file later. The [JSON Schemas](../schema/)
 describe the same lines field by field.
 
 ## The header line
@@ -41,12 +41,12 @@ describe the same lines field by field.
 | `salt` | 16 random bytes as 32 lowercase hex digits |
 | `fact` | The fact, an object whose `type` names its kind |
 
-A withheld line in a disclosure contains only `at`, `level`, `leaf`, and `chain`. These values are
-enough to compute the chain, so a transcript with withheld lines has the same fingerprint as the
-complete transcript.
+A withheld line in a disclosure contains only `at`, `level`, `leaf`, and `chain`. These values
+are enough to compute the chain. A transcript with withheld lines therefore has the same
+fingerprint as the complete transcript.
 
-Members may appear in any order; a reader finds them by name. A line has either both `salt` and
-`fact` or neither.
+Members may appear in any order. A reader finds each member by name. A line has either both
+`salt` and `fact` or neither.
 
 ## The commitment chain
 
@@ -60,31 +60,31 @@ fingerprint = node_n
 - `JCS` is the RFC 8785 canonical form of the JSON value: members sorted by their UTF-16 code
   units, with no whitespace. A reader that parses a fact computes the same bytes regardless of
   member order on the line.
-- The only numbers in facts are integers within `±(2^53 - 1)`; no other numbers are allowed.
+- The only numbers in facts are integers within `±(2^53 - 1)`. No other numbers are allowed.
   `rite check` refuses any other number in a ceremony before it runs.
 - `salt_i` is the 16 decoded bytes, not the hex text.
 - `at_i` is the UTF-8 string on the line. `len(at_i)` and `level_i` are 8-byte big-endian unsigned
   integers.
 - Each hash input starts with its own byte (`0x00` for a leaf, `0x01` for a node, `0x02` for the
-  header), so a leaf, node, or header cannot hash the same input as another.
-- A verifier can recompute `leaf` and `chain`. They are stored so the verifier can identify the
-  first line where its result differs. A `leaf` mismatch means the fact or its canonical form
-  differs. A `chain` mismatch with a matching `leaf` means the time, level, or an earlier line
-  differs. Someone who forges a transcript recomputes these values too, so they do not detect
-  forgery.
+  header). A leaf, node, or header therefore cannot hash the same input as another.
+- A verifier can recompute `leaf` and `chain`. The transcript stores them so the verifier can
+  identify the first line where its result differs. A `leaf` mismatch means the fact or its
+  canonical form differs. A `chain` mismatch with a matching `leaf` means the time, level, or an
+  earlier line differs. Someone who forges a transcript recomputes these values too, so they do
+  not detect forgery.
 - The `chain` of the last line is the fingerprint. No other file is needed to know it.
 
 Test vectors are in `rite_model::commitment` (the module example and `construction_vectors`).
 
 Each fact gets a new salt from the operating system's random source. The salt hides a withheld
-fact: without it, anyone with the leaf could test guesses of the fact against it. The salt never
-comes from the ceremony's entropy source, because that source is public so `rite verify` can
+fact. Without the salt, anyone with the leaf could test guesses of the fact against it. The salt
+never comes from the ceremony's entropy source because that source is public so `rite verify` can
 re-derive it.
 
 ## Confidentiality levels
 
-A level is an integer; higher numbers mean a narrower audience. Three levels are built in, at
-fixed values in every transcript:
+A level is an integer. Higher numbers mean a narrower audience. Every transcript has three built-in
+levels at fixed values:
 
 | Level | Value | Audience |
 |---|---:|---|
@@ -93,8 +93,8 @@ fixed values in every transcript:
 | `confidential` | 30 | the organization that ran the ceremony |
 
 The header's `levels` table names every level used by the transcript. The built-in levels must
-appear at their specified values, no two names can share a value, and a reader refuses a line at
-a level the header does not name.
+appear at their specified values. No two names can share a value. A reader refuses a line at a
+level the header does not name.
 
 The chain includes each line's level, so a disclosure cannot move a fact to another level. Each
 fact type has a default level:
@@ -132,7 +132,7 @@ material's name and the digest of its content, are separate facts. Fact types in
   opening, once the ceremony starts, and at the closing, before `ceremony_completed` or
   `ceremony_failed`. The opening and closing counters bracket the run's traffic. A run that ends
   before the opening measurement records neither. Counters are decimal strings because they can
-  exceed the integer range above; hardware and network addresses are not recorded.
+  exceed the integer range above. Hardware and network addresses are not recorded.
 - `role_declared` records each role's ID and name.
 - `role_assigned`, `parameter_bound`, `material_loaded`, and `material_digest` record the run's
   inputs, one fact each.
@@ -165,36 +165,36 @@ digits.
 
 A withheld line keeps its time and level. A reader of a disclosure can therefore see how many
 facts were withheld at each level and when they were recorded. For example, four confidential
-lines at the start of a run are four people assigned to roles, and the time between two lines
-shows how long an answer took. A withheld line's step is known from its position: it sits between
-that step's public `step_started` and `step_completed` facts.
+lines at the start of a run are four people assigned to roles. The time between two lines shows
+how long an answer took. A withheld line's step is known from its position: it sits between that
+step's public `step_started` and `step_completed` facts.
 
 A disclosure shows when the ceremony took place. Public artifacts usually show it too, since a
 certificate's validity starts when it was issued.
 
 ## Versions
 
-Before 1.0, `rite_transcript` and `vocabulary` are 0, and the format can change between releases
-without a new number. `producer` names the release that wrote a transcript. A transcript is
-verified with the release named by `producer`. `rite verify` prints a warning when another release
-wrote the transcript. At 1.0, the numbers become 1 and the format stops changing.
+Before 1.0, `rite_transcript` and `vocabulary` are 0. The format can change between releases
+without a new number. `producer` names the release that wrote a transcript. Verify a transcript
+with the release named by `producer`. `rite verify` prints a warning when another release wrote
+the transcript. At 1.0, the numbers become 1 and the format stops changing.
 
 When a reader does not know a fact's type, it still checks the fact against its leaf. It counts
-the fact instead of reading it, and `rite verify` reports the count with its result.
+the fact instead of reading it. `rite verify` reports the count with its result.
 
 ## What `rite verify` proves
 
 `rite verify` accepts a run directory, a transcript file, or an evidence bundle. It checks:
 
-- The header and that every line's `leaf` and `chain` recompute, up to the fingerprint it prints
-- Every drawn entropy value re-derives from the recorded seed and contributions
+- The header and that every line's `leaf` and `chain` recompute, up to the fingerprint it prints.
+- Every drawn entropy value re-derives from the recorded seed and contributions.
 - Each artifact present against its recorded digest, and each wrapped key against what the
-  transcript says produced it
+  transcript says produced it.
 - For a bundle, the index, the definition against the digest recorded by `ceremony_started`, and,
   for a disclosure, that every line at or below its threshold is disclosed and every line above it
-  is withheld
+  is withheld.
 
 These checks show that the transcript is consistent with itself and with the files beside it.
-They do not show that it is the transcript written during the ceremony: someone who rewrites the
+They do not show that it is the transcript written during the ceremony. Someone who rewrites the
 whole file can recompute every value. To establish that, compare the fingerprint printed by
 `rite verify` with the one participants wrote on paper at the end of the ceremony.

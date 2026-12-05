@@ -1,8 +1,8 @@
 # Evidence bundles
 
 A run leaves a directory containing the transcript and artifacts the ceremony wrote. An evidence
-bundle packages that record for keeping or sharing, along with the ceremony definition it ran
-from. A disclosure is a bundle with part of the record withheld for a wider audience.
+bundle packages that record with the ceremony definition used for the run. Keep or share a bundle.
+A disclosure is a bundle that withholds part of the record for a wider audience.
 
 A bundle and every disclosure made from it verify to the same transcript fingerprint, written on
 paper at the end of the ceremony.
@@ -13,8 +13,8 @@ paper at the end of the ceremony.
 rite bundle create root-ca-20260926T101500 --definition root-ca.rite.yaml -o root-ca-bundle
 ```
 
-`rite bundle create` copies the transcript, definition, and artifacts into a new directory and
-checks each file on the way in:
+`rite bundle create` copies the transcript, definition, and artifacts into a new directory. It
+checks each file as it copies it:
 
 - The transcript must verify, withhold nothing, and end with `ceremony_completed` or
   `ceremony_failed`. The `--allow-truncated` flag accepts an interrupted run.
@@ -23,8 +23,8 @@ checks each file on the way in:
 - Each artifact must match the digest recorded by its `artifact_written` fact.
 
 Opened content, including decrypted data and recovered secrets, is never bundled. An artifact
-missing from the run directory is left out. The command's output names both. If a check fails, the
-command removes the partial bundle. Only the file owner can read the files it writes.
+missing from the run directory is left out. The command's output names both. If a check fails,
+the command removes the partial bundle. Only the file owner can read the files it writes.
 
 ## Layout
 
@@ -37,7 +37,8 @@ root-ca-bundle/
   artifacts/root_public_key.pem
 ```
 
-A bundle is a directory. To send one, archive it with any tool and verify the extracted directory.
+A bundle is a directory. To send one, archive it with any tool and verify the extracted
+directory.
 
 `bundle.json` lists each file with its role and names the transcript fingerprint:
 
@@ -71,8 +72,8 @@ or below the specified level, given by name or number, and withholds the rest. T
 verifies to the same fingerprint as the complete bundle.
 
 A disclosure carries an artifact only when the fact that recorded it is disclosed. It never
-carries the ceremony definition, which can name people and parameter values. Its index says
-`"kind": "disclosure"` and gives the `threshold`.
+carries the ceremony definition because the definition can name people and parameter values. Its
+index says `"kind": "disclosure"` and gives the `threshold`.
 
 ## Verifying a bundle or disclosure
 
@@ -82,8 +83,8 @@ rite verify root-ca-public
 ```
 
 For a bundle, `rite verify` checks the transcript as it does for a run. It then checks the index:
-the fingerprint it names, every file it lists, the definition against its digest, and each
-artifact against its digest. A file the index does not list is named but not checked.
+the fingerprint it names, every file it lists, the definition against its digest, and each artifact
+against its digest. A file the index does not list is named but not checked.
 
 For a disclosure, `rite verify` also checks the threshold. Verification fails if a line at or
 below the threshold is withheld, if a line above it is disclosed, or if the bundle holds the

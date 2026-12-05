@@ -1,9 +1,8 @@
 # Install Rite
 
 Rite is a single command, `rite`. Each release provides it for macOS, Linux, and Windows as a
-Homebrew formula, release files, a Docker image, and a crate on crates.io. The builds differ in
-one respect: whether they include the PIV and YubiKey backends, which use a smart card through
-PC/SC.
+Homebrew formula, release files, a Docker image, and a crate on crates.io. Builds differ in whether
+they include the PIV and YubiKey backends. Those backends use a smart card through PC/SC.
 
 | Platform | PIV and YubiKey | Install with |
 |---|---|---|
@@ -40,12 +39,12 @@ Download the file for the platform from the
 | `rite-<version>-linux-<arch>.tar.gz` | any Linux, static, without PIV and YubiKey |
 
 The Linux glibc build needs the PC/SC library (`libpcsclite1` on Debian and Ubuntu,
-`pcsc-lite-libs` on Fedora) and the `pcscd` service running. On macOS and Windows, PC/SC is part of
-the system.
+`pcsc-lite-libs` on Fedora). The `pcscd` service must also be running. macOS and Windows include
+PC/SC in the system.
 
 ### Verify a download
 
-`SHA256SUMS` in the release lists every file's SHA-256. Each file also carries a signed build
+`SHA256SUMS` in the release lists each file's SHA-256. Each file also carries a signed build
 attestation that ties it to the `rite-ly/rite` release workflow. Run both checks:
 
 ```sh

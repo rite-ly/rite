@@ -1,48 +1,50 @@
 # Errors and retries
 
-A step failure during `rite run` is classified as transient or fatal. The `retry` field constrains
-retries.
+A step failure during `rite run` is transient or fatal. The `retry` field constrains retries.
 
 ## When a step fails
 
-A failure is classified by its nature:
+The cause determines how the runtime classifies a failure:
 
-- **Transient:** The environment is not ready (for example, a token is absent, a cable is loose,
-  or a PIN is required). The run pauses and prompts the operator to **Retry** or **Abort**.
-- **Fatal:** A verification mismatch, broken definition, or blocked device stops the run. A fatal
-  failure is never retried. Rerunning a failed verification would be tampering, not recovery.
+- **Transient:** The environment is not ready, such as when a token is absent, a cable is loose,
+  or a PIN is required. The run pauses and prompts the operator to **Retry** or **Abort**.
+- **Fatal:** A verification mismatch, broken definition, or blocked device stops the run. The
+  runtime never retries a fatal failure. Rerunning a failed verification would be tampering, not
+  recovery.
 
-The transcript records every failed attempt as a `step_attempt_failed` fact, making retries
-auditable. For example, attempt 1 fails, the operator chooses retry, and attempt 2 succeeds.
+The transcript records each failed attempt as a `step_attempt_failed` fact. This makes retries
+auditable. For example, attempt 1 can fail, the operator can choose retry, and attempt 2 can
+succeed.
 
-A step is never retried after producing evidence, such as an artifact, a backend operation, or a
-drawn random value. After a side effect, rerunning is not safe, so the failure becomes fatal even
-if its cause was transient.
+The runtime never retries a step after the step produces evidence, such as an artifact, a backend
+operation, or a drawn random value. Rerunning after a side effect is not safe. The runtime
+therefore treats the failure as fatal, even when its cause is transient.
 
 ## Retriability by failure type
 
-The same action can fail in either way, depending on what goes wrong. A step is not statically
-classified as retriable or not retriable:
+The same action can fail transiently or fatally, depending on the cause. The runtime does not
+statically classify a step as retriable or not retriable:
 
 - Steps that interact with hardware or the environment, such as a token, a TPM, or a PIN, can
   encounter transient failures and prompt for retry.
 - Pure-logic and software steps, such as `confirm`, `check_value`, and software-key operations,
-  generally fail fatally. Their failures are results, not conditions, so they are not retried.
+  generally fail fatally. Their failures are results, not conditions, so the runtime does not
+  retry them.
 
-Every step uses the safe default: prompt on a transient failure. The `retry` field constrains that
-default; it does not enable retry:
+Every step uses the safe default: prompt after a transient failure. The `retry` field constrains
+that default; it does not enable retries:
 
 - `retry: never` forbids the prompt on any step.
-- `retry: { attempts: <n> }` limits retries only if a transient failure occurs. It has no effect
-  on a step that can fail only fatally.
-- A fatal failure ignores `retry` and stops the run. A verification cannot be retried until it
-  passes. The runtime classifies failures through its error types, and a ceremony author cannot
-  mark a mismatch retriable.
+- `retry: { attempts: <n> }` limits retries only after a transient failure. It has no effect on a
+  step that can fail only fatally.
+- A fatal failure ignores `retry` and stops the run. The runtime cannot retry a verification
+  until it passes. The runtime classifies failures through its error types, and the ceremony
+  author cannot mark a mismatch as retriable.
 
 ## Retry limits
 
-By default, a transient failure prompts the operator without a limit. The `retry` field constrains
-that behavior per step:
+By default, a transient failure prompts the operator without a limit. The `retry` field
+constrains this behavior for each step:
 
 ```yaml
 backends:
@@ -76,8 +78,8 @@ steps:
     retry: never
 ```
 
-Omitting `retry` gives the default of prompting without a limit. `attempts` must be at least 1.
+Omitting `retry` prompts without a limit after a transient failure. Set `attempts` to at least 1.
 Set `retry` to `never` to forbid retries entirely.
 
-In non-interactive runs (`rite run --frontend headless` and dry runs), the retry prompt resolves to
-abort, so a deterministic failure does not loop forever.
+In non-interactive runs (`rite run --frontend headless` and dry runs), the retry prompt resolves
+to abort. A deterministic failure therefore does not loop forever.

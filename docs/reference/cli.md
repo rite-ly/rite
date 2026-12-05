@@ -18,16 +18,16 @@ result.
 ## Environment variables
 
 The `--param`, `--role`, and `--material` inputs accepted by `rite check`, `rite run`, and
-`rite script` can also be supplied through the environment. This is useful in CI or when a value
-should not appear in shell history:
+`rite script` can also come from the environment. This is useful in CI or when a value should not
+appear in shell history:
 
 - `RITE_PARAM_<NAME>` sets parameter `<NAME>`.
 - `RITE_ROLE_<ROLE_ID>` assigns a person to `<ROLE_ID>`.
 - `RITE_MATERIAL_<NAME>` provides material `<NAME>` as a path or identifier.
 
 A command-line flag takes precedence over the matching environment variable. The name after the
-prefix is case-insensitive, so `RITE_ROLE_CRYPTO_OFFICER` and `RITE_ROLE_crypto_officer` are
-equivalent.
+prefix is case-insensitive. For example, `RITE_ROLE_CRYPTO_OFFICER` and
+`RITE_ROLE_crypto_officer` are equivalent.
 
 ```sh
 export RITE_ROLE_CRYPTO_OFFICER="Alice Rivera"
@@ -37,8 +37,8 @@ rite run ceremony.rite.yaml
 ## `rite check`
 
 `rite check` validates a ceremony definition without running it. It reports diagnostics for
-missing references, undefined roles, schema errors, and unsupported actions, or a summary on
-success.
+missing references, undefined roles, schema errors, and unsupported actions. On success, it
+reports a summary.
 
 `rite check` takes the path of a ceremony definition:
 
@@ -56,12 +56,12 @@ rite check ceremony.rite.yaml \
 
 ## `rite script`
 
-`rite script` generates a self-contained, printable HTML protocol, called the printed script, for
-participants to complete by hand during the ceremony. Before writing it, the command fills the
-parameter and role tables with values supplied through `--param`, `--role`, the environment, or
-defaults. Step descriptions are printed as written, so `${param.region}` in a description stays
-as written. When a step shows a value to write down, the command also writes a worksheet for it in
-`ceremony.worksheets.html`.
+`rite script` generates a self-contained, printable HTML protocol called the printed script.
+Participants complete it by hand during the ceremony. Before writing the script, the command fills
+the parameter and role tables with values supplied through `--param`, `--role`, the environment,
+or defaults. The command prints step descriptions as written. For example,
+`${param.region}` in a description stays as written. When a step shows a value to write down, the
+command also writes a worksheet for that value in `ceremony.worksheets.html`.
 
 The command writes `ceremony.html` next to the ceremony definition:
 
@@ -82,8 +82,8 @@ rite script ceremony.rite.yaml \
 ## `rite run`
 
 `rite run` runs a ceremony interactively and records every step in an append-only transcript. It
-writes a timestamped output directory with an `artifacts/` directory and `transcript.jsonl`, and
-prints the transcript fingerprint.
+writes a timestamped output directory containing an `artifacts/` directory and `transcript.jsonl`.
+It also prints the transcript fingerprint.
 
 The terminal UI is auto-detected for an interactive run:
 
@@ -106,8 +106,8 @@ rite run ceremony.rite.yaml --frontend headless
 ## `rite verify`
 
 `rite verify` checks the transcript's integrity, including its append-only hash chain and
-re-derived entropy. For a run directory or bundle, it also checks artifact digests. For what
-verification establishes and how bundle verification works, see
+re-derived entropy. For a run directory or bundle, it also checks artifact digests. For details
+about what verification establishes and how bundle verification works, see
 [Transcripts](../evidence/transcript-format.md) and
 [Evidence bundles](../evidence/evidence-bundles.md).
 
@@ -169,8 +169,8 @@ See the [sample public disclosure report](../demo/demo-disclosure-report.html).
 
 ## `rite report`
 
-`rite report` generates a self-contained, human-readable HTML report from a transcript, suitable
-for stakeholders and auditors. Unlike `rite verify`, it does not re-check integrity.
+`rite report` generates a self-contained, human-readable HTML report from a transcript. The report
+is suitable for stakeholders and auditors. Unlike `rite verify`, it does not re-check integrity.
 
 The command writes `report.html` next to the transcript:
 
@@ -179,7 +179,7 @@ rite report ./root-signing-key-ceremony-20260101T120000
 ```
 
 A report can also be generated from a bundle or disclosure. A disclosure's report shows only what
-the disclosure holds and says which facts are withheld:
+the disclosure holds and identifies the withheld facts:
 
 ```sh
 rite report ./root-ca-public

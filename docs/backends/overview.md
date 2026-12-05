@@ -1,0 +1,75 @@
+# Overview and configuration
+
+A backend stores keys and performs cryptographic operations. Rite supports software backends, such
+as OpenSSL, and hardware backends, such as PIV cards and YubiKeys. Each step that uses a key names
+the backend that holds it. Steps that involve only people, such as `confirm` or `enter_secret`, do
+not use a backend.
+
+## Declaring a backend
+
+Declare backends under `backends`. Give each backend a name and a `provider`. Each step names its
+backend with `backend`:
+
+```yaml
+backends:
+  openssl:
+    provider: openssl
+  token:
+    provider: yubikey
+
+steps:
+  make_root_key:
+    action: generate_key
+    backend: openssl
+    with:
+      algorithm: ECDSA-P384
+    creates: root_keypair
+```
+
+| Provider | What it is | Page |
+|---|---|---|
+| `openssl` | Software keys held in the memory of the `rite` process | [OpenSSL](openssl.md) |
+| `piv` | The PIV application of a smart card | [PIV](piv.md) |
+| `yubikey` | A YubiKey's PIV application, with the YubiKey extensions | [YubiKey](yubikey.md) |
+| `mock` | Software keys from a fixed seed, for tests and dry runs | |
+
+`rite check` refuses providers outside this list. The `piv` and `yubikey` providers need a build
+with PC/SC support. Every release build includes it except the static musl Linux archives (see
+[Install Rite](../install/install.md)). If a build does not include a declared provider,
+`rite run` refuses to start the first step.
+
+A key belongs to the backend that created or holds it. A step that uses a key's private half must
+name that backend. `rite check` refuses a different backend. A step that uses only a public key,
+such as `verify_signature` or `wrap_key` with a `recipient`, may name any backend.
+
+## Operations by provider
+
+| Operation | `openssl` | `piv` | `yubikey` |
+|---|---|---|---|
+| Generate a key ([Key generation](../actions/key-generation.md)) | Every algorithm | No | RSA and ECDSA |
+| Sign | Yes | Yes | Yes |
+| Verify a signature | Yes | No | No |
+| Wrap, unwrap, or import a key ([Key wrapping](../actions/key-wrapping.md)) | Yes | No | No |
+| Encrypt data ([Data encryption](../actions/data-encryption.md)) | Yes | No | No |
+| Decrypt data | Yes | RSA and EC recipients | RSA and EC recipients |
+| Split a secret ([Secret sharing](../actions/secret-sharing.md)) | Yes | No | No |
+| Enter a PIN or management key | No | PIN | PIN and management key |
+| Read a slot certificate | No | Yes | Yes |
+| Attest a key | No | No | Yes |
+
+A ceremony can use several backends. For example, a YubiKey can hold and use the signing key while
+OpenSSL verifies the signature or wraps a key for backup.
+
+## Dry runs
+
+`rite run --dry-run` replaces every backend with the `mock` provider. A definition written for a
+YubiKey can then be rehearsed without one. The mock generates keys from a fixed seed and answers
+PIN prompts. Its output is not evidence about a real device.
+
+## What the transcript records
+
+The first step that uses a backend records a restricted `backend_bound` fact. It includes the
+backend's name, provider, and identity, such as `openssl-backend=openssl+openssl=3.6.0` or a
+card's serial number and firmware. Each operation records a public `backend_operation` fact that
+names the backend without repeating its identity. See
+[Transcripts](../evidence/transcript-format.md) for the confidentiality levels.

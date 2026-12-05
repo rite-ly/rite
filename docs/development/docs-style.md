@@ -18,8 +18,13 @@ test of the `rite` crate generates it from the command definitions and fails whe
   - the `paper32` format and row-by-row entry: [Secret sharing](../actions/secret-sharing.md);
   - typing values, the `bip39` format included: [Manual entry](../actions/manual-entry.md);
   - the CMS container, recipients, and opened content in memory:
-    [Data encryption](../actions/data-encryption.md); wrapping schemes and what may leave a
-    backend: [Key wrapping](../actions/key-wrapping.md).
+    [Data encryption](../actions/data-encryption.md); wrapping schemes:
+    [Key wrapping](../actions/key-wrapping.md); key algorithms and the key policy:
+    [Key generation](../actions/key-generation.md);
+  - the OpenSSL versions a build needs: [OpenSSL](../backends/openssl.md);
+  - providers, what each supports, and `backend_bound`:
+    [Overview and configuration](../backends/overview.md); PIV slots and keys placed before the
+    ceremony: [PIV](../backends/piv.md).
   [CLI](../reference/cli.md) and [Getting started](../getting-started.md) point to these pages.
 - No argument or marketing: no rhetorical questions, no selling ("readable at a glance"), no
   closing flourish. A page is reference material, not a case being made.
@@ -43,6 +48,9 @@ test of the `rite` crate generates it from the command definitions and fails whe
   the section says so by its heading ("Preparing a card").
 - Descriptive third person for behavior, naming the actor: "`rite check` refuses an unknown
   namespace", "The operator chooses whether to retry".
+- The imperative for guidance to the ceremony author on Writing ceremonies, Actions, and Backends
+  pages: "Declare backends under `backends`", "Set `extractable: true`". No "you", "your", or
+  "we". Descriptions of Rite's behavior stay in the third person.
 - The imperative for a procedure the reader performs: "Extract the archive and put `rite` on the
   `PATH`." Reference pages ([CLI](../reference/cli.md), [JSON Schemas](../schema/)) stay
   descriptive: "`rite check` validates a definition without running it."
@@ -135,6 +143,11 @@ same parts, in this order:
    - **Creates:** the artifact `creates` names, and its kind;
    - **Backends:** the providers that run it, and what each does not support;
    - **Transcript:** the facts the step records, and their level.
+
+   Keep short entries on one line. When an entry has three or more items, use nested bullets. Put
+   the confidentiality level before the fact type and describe its contents with "recording":
+   "**Transcript:** a public `backend_operation` fact recording the key and data artifacts."
+
 3. A minimal example, valid for `rite check` once placed in a definition.
 4. The rules a reader needs beyond the entries, in prose.
 
@@ -142,7 +155,7 @@ A family page that runs long opens with a list of its actions, each linked to it
 phrase. A requirement that applies to one value, such as an OpenSSL version or a backend, stays
 next to that value.
 
-For example, the section for `sign_data` on Keys and signatures:
+For example, the section for `sign_data` on Signatures:
 
 ````markdown
 ## `sign_data`
@@ -155,9 +168,10 @@ For example, the section for `sign_data` on Keys and signatures:
   Ed25519 and ML-DSA); `message`, shown to the operator when the step starts.
 - **Creates:** a signature.
 - **Backends:** OpenSSL; PIV and YubiKey for `ECDSA-SHA256`, `ECDSA-SHA384`, `RSA-PKCS1-SHA256`,
-  and `RSA-PSS-SHA256` only (see [PIV and YubiKey](../backends/yubikey.md)).
-- **Transcript:** a `backend_operation` fact, public: the key and data artifacts, the key's
-  algorithm, the signature algorithm, the signature's length, and its fingerprint.
+  and `RSA-PSS-SHA256` only (see [PIV](../backends/piv.md)).
+- **Transcript:** a public `backend_operation` fact recording:
+  - The key and data artifacts, the key's algorithm, and the signature algorithm.
+  - The signature's length and fingerprint.
 
 ```yaml
 sign_manifest:

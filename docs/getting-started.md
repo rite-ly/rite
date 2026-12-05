@@ -30,8 +30,8 @@ values.
 
 ## Validate
 
-Run `rite check` before the ceremony. It reports missing references, undefined roles, and schema
-errors.
+Run `rite check` before the ceremony. The command reports missing references, undefined roles,
+and schema errors.
 
 ```sh
 rite check demo.rite.yaml
@@ -51,16 +51,17 @@ See [a rendered sample script](demo/demo-script.html).
 
 ## Run the ceremony
 
-`rite run` guides the operator and witness through each step in an interactive terminal and
-records every step in an append-only transcript.
+`rite run` guides the operator and witness through each step in an interactive terminal. It records
+every step in an append-only transcript.
 
 ```sh
 rite run demo.rite.yaml
 ```
 
-Advance through the steps as prompted. The runtime generates the key pair, builds the certificate
-signing request, issues the certificate, and collects attestations from each role. On completion,
-it prints the transcript fingerprint and writes a timestamped output directory:
+Follow the prompts to advance through the steps. The runtime generates the key pair, builds the
+certificate signing request, issues the certificate, and collects attestations from each role.
+When the ceremony completes, Rite prints the transcript fingerprint and writes a timestamped
+output directory:
 
 ```text
 demo-root-signing-key-ceremony-20260705T142200
@@ -70,7 +71,7 @@ demo-root-signing-key-ceremony-20260705T142200
 └── transcript.jsonl
 ```
 
-Artifacts are written as they are produced. The transcript records each step, role, attestation,
+Rite writes artifacts as it produces them. The transcript records each step, role, attestation,
 and artifact digest.
 
 ## Verify the transcript
@@ -83,18 +84,19 @@ rite verify demo-root-signing-key-ceremony-*
 
 > [!NOTE]
 > The transcript is an append-only JSONL file. `rite verify` recomputes each recorded digest,
-> checks the chain, and prints the transcript fingerprint. Compare it with the fingerprint
+> checks the chain, and prints the transcript fingerprint. Compare the fingerprint with the one
 > participants wrote on paper at the end of the ceremony. Matching fingerprints show that the
 > transcript has not been edited since. See
 > [What `rite verify` proves](evidence/transcript-format.md#what-rite-verify-proves).
 
 To verify a sample transcript without running the ceremony, download the
-[sample transcript](demo/demo-bundle/transcript.jsonl) from a completed run and run
+[sample transcript](demo/demo-bundle/transcript.jsonl) from a completed run. Then run
 `rite verify transcript.jsonl`.
 
 Package the run as an evidence bundle with the ceremony definition it used. Then derive a public
 disclosure that withholds everything above the `public` level. See
-[Evidence bundles](evidence/evidence-bundles.md). Both verify to the same fingerprint:
+[Evidence bundles](evidence/evidence-bundles.md). The bundle and disclosure verify to the same
+fingerprint:
 
 ```sh
 rite bundle create demo-root-signing-key-ceremony-* --definition demo.rite.yaml -o demo-bundle

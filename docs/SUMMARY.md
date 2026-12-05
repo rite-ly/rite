@@ -27,7 +27,8 @@ Writing it means adding the file there and moving the path into the link.
 - [Human steps and checks]() <!-- actions/human-steps.md -->
 - [Entropy]() <!-- actions/entropy.md -->
 - [Manual entry](actions/manual-entry.md)
-- [Keys and signatures]() <!-- actions/keys-and-signatures.md -->
+- [Key generation](actions/key-generation.md)
+- [Signatures]() <!-- actions/signatures.md -->
 - [Key wrapping](actions/key-wrapping.md)
 - [Data encryption](actions/data-encryption.md)
 - [Certificates]() <!-- actions/certificates.md -->
@@ -37,8 +38,10 @@ Writing it means adding the file there and moving the path into the link.
 
 # Backends
 
-- [Overview and configuration]() <!-- backends/overview.md -->
-- [PIV and YubiKey](backends/yubikey.md)
+- [Overview and configuration](backends/overview.md)
+- [OpenSSL](backends/openssl.md)
+- [PIV](backends/piv.md)
+- [YubiKey](backends/yubikey.md)
 
 # Running a ceremony
 

@@ -1,7 +1,7 @@
 # Expressions and conventions
 
 A ceremony definition names parameters, roles, artifacts, and credentials with `${...}`
-references, and quotes each YAML string according to what it holds.
+references. Quote each YAML string according to what it holds.
 
 ## References
 
@@ -14,17 +14,17 @@ A `${...}` expression names a value through one of four namespaces:
 | `artifact` | A `materials` declaration or a step's `creates` value | `${artifact.root_csr}` |
 | `credential` | A `credentials` declaration | `${credential.card_pin}` |
 
-A material is read as `${artifact.<id>}`. There is no `material` namespace. Materials and step
-outputs are both artifacts once the ceremony runs, and a step that reads one does not distinguish
-between them.
+Reference a material as `${artifact.<id>}`. There is no `material` namespace. During a run,
+materials and step outputs are both artifacts. A step that reads one does not distinguish between
+them.
 
-A reference takes a property with a third segment, as in `${artifact.keypair.public}`. The
-available properties depend on what the artifact holds.
+Add a third segment to reference a property, as in `${artifact.keypair.public}`. Available
+properties depend on what the artifact holds.
 
-A credential reference takes no property. When a field names a credential, such as the `credential`
-input of an `authenticate` step or a credential's `protected_by` source, the reference stands
-alone. In text, such as a step's message, it resolves to the credential's title or ID, never its
-value.
+A credential reference takes no property. When a field names a credential, such as the
+`credential` input of an `authenticate` step or a credential's `protected_by` source, use the
+reference on its own. In text, such as a step's message, it resolves to the credential's title or
+ID, never its value.
 
 ### Where expressions are read
 
@@ -36,24 +36,24 @@ value.
 | A credential's `protected_by` | One reference | Resolved by `rite check` |
 | Everything else | Prose | Rendered as written, never parsed |
 
-A named `reads` input holds one reference, or a list of references when the action accepts as many
-as the ceremony supplies. For example, `combine_shares` takes its `shares` as a list. The action
-determines the input shape, and `rite check` reports a mismatch.
+A named `reads` input holds one reference, or a list of references when the action accepts as
+many as the ceremony supplies. For example, `combine_shares` takes its `shares` as a list. The
+action determines the input shape, and `rite check` reports a mismatch.
 
-Before `rite script` writes the printed script, it fills the parameter and role tables with the
-values supplied through `--param`, `--role`, the environment, or defaults. Step descriptions are
-printed as written, so `${param.region}` in a description stays as written.
+Before `rite script` writes the printed script, it fills the parameter and role tables with
+values supplied through `--param`, `--role`, the environment, or defaults. Step descriptions
+are printed as written. For example, `${param.region}` in a description stays as written.
 
 Prose fields include ceremony, section, and act descriptions; role names; `preconditions` and
 `prerequisites`; material titles and paths; and parameter, output, and duty descriptions.
 
 In a field that holds an expression or reference, `${` opens an expression. A `${...}` expression
-with an unknown namespace or any other parse error causes `rite check` to fail. Those fields cannot
-hold a literal `${`.
+with an unknown namespace or any other parse error causes `rite check` to fail. Such fields
+cannot hold a literal `${`.
 
 ## Quoting
 
-Strings fall into three categories with three styles:
+Strings fall into three categories, each with its own style:
 
 | Content | Style | Example |
 |---|---|---|

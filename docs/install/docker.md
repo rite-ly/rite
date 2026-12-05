@@ -6,17 +6,17 @@ The `ghcr.io/rite-ly/rite` image runs `rite` with the current directory mounted 
 docker run --rm -it --init -v "$PWD:/workspace" ghcr.io/rite-ly/rite check ceremony.rite.yaml
 ```
 
-Each release publishes the image for `linux/amd64` and `linux/arm64`, tagged with its version
-(`0.10.0`, `0.10`) and `latest`. Each image has a signed build attestation:
+Each release publishes the image for `linux/amd64` and `linux/arm64`. Release tags include the
+version (`0.10.0`, `0.10`) and `latest`. Each image has a signed build attestation:
 
 ```sh
 gh attestation verify oci://ghcr.io/rite-ly/rite:<version> --repo rite-ly/rite
 ```
 
-The image holds the same glibc binary as the `-glibc` release files, with the PIV and YubiKey
+The image holds the same glibc binary as the `-glibc` release files. It includes the PIV and YubiKey
 backends. To drive a card from the container, pass the reader through with `--device` or mount the
-host's `pcscd` socket. `rite check`, `rite script`, `rite run --dry-run`, and `rite verify` need
-neither.
+host's `pcscd` socket. `rite check`, `rite script`, `rite run --dry-run`, and `rite verify` do not
+need either.
 
 ## Hardened runtime flags
 

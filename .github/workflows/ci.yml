@@ -164,3 +164,37 @@ jobs:
           for f in dist/amd64/rite dist/amd64/rite-ls dist/arm64/rite dist/arm64/rite-ls; do
             file "$f" | tee /dev/stderr | grep -qE 'static(ally|-pie) linked'
           done
+
+  # The user documentation in docs/, built with mdBook. Links inside the book
+  # are checked, anchors included; external links are not, so a site being
+  # down does not block a change. docs-deploy.yml publishes the book from main.
+  docs:
+    name: Docs
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # The latest mdBook this release of the action lists, checked against
+      # the checksum in its manifest. Without a fallback, a version missing
+      # from the manifest fails instead of being built from source, and the
+      # action is not given the job's token.
+      - name: Install mdBook
+        uses: taiki-e/install-action@43dc658ea8a4fa76c68a84c0acd17c34169b6e2a # v2.90.12
+        with:
+          tool: mdbook
+          fallback: none
+      - name: Build
+        run: mdbook build docs
+      # The image is pinned by digest, which Docker verifies, and gets no token.
+      - name: Check links
+        uses: docker://lycheeverse/lychee:0.24.2@sha256:e2d19e57cf6ab037026f20b8e449a1f30d9d7f81eef4194763aab2eab20bd28d
+        with:
+          args: >-
+            --offline
+            --include-fragments
+            --root-dir /github/workspace/target/book
+            --index-files index.html
+            --no-progress
+            target/book

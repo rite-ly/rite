@@ -1,43 +1,38 @@
-name: Docs
+name: Docs deploy
 
-# Builds the user documentation in docs/ with mdBook and checks its links. A
-# push to main publishes it to https://docs.ritely.io/ through GitHub Pages.
+# Publishes the user documentation in docs/ to https://docs.ritely.io/ through
+# GitHub Pages. The Docs job in ci.yml builds the book and checks its links on
+# every pull request; no check is required to merge, so this workflow checks
+# the links again before it publishes.
 
 on:
   push:
     branches: [main]
     paths:
       - docs/**
-      - .github/workflows/docs.yml
-  pull_request:
-    branches: [main]
-    paths:
-      - docs/**
-      - .github/workflows/docs.yml
+      - .github/workflows/docs-deploy.yml
   workflow_dispatch:
 
 permissions:
   contents: read
 
-# A newer push to a pull request replaces its build; a build on main always
-# finishes.
+# One deploy at a time, and a newer push waits rather than cancelling one that
+# has started.
 concurrency:
-  group: docs-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: pages
+  cancel-in-progress: false
 
 jobs:
   build:
     name: Build
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      # The latest mdBook this release of the action lists, checked against
-      # the checksum in its manifest. Without a fallback, a version missing
-      # from the manifest fails instead of being built from source, and the
-      # action is not given the job's token.
+      # As in ci.yml: the checksum comes from the action's manifest, with no
+      # source build and no token.
       - name: Install mdBook
         uses: taiki-e/install-action@43dc658ea8a4fa76c68a84c0acd17c34169b6e2a # v2.90.12
         with:
@@ -45,9 +40,8 @@ jobs:
           fallback: none
       - name: Build
         run: mdbook build docs
-      # Links inside the book, anchors included. External links are not
-      # checked: a site being down should not block a docs change. The image
-      # is pinned by digest, which Docker verifies, and it gets no token.
+      # As in ci.yml: links inside the book, anchors included, with the image
+      # pinned by digest and no token.
       - name: Check links
         uses: docker://lycheeverse/lychee:0.24.2@sha256:e2d19e57cf6ab037026f20b8e449a1f30d9d7f81eef4194763aab2eab20bd28d
         with:
@@ -66,8 +60,7 @@ jobs:
   deploy:
     name: Deploy
     needs: build
-    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 10
     permissions:
       pages: write # publish the artifact to GitHub Pages
@@ -75,9 +68,6 @@ jobs:
     environment:
       name: github-pages
       url: ${{ steps.deploy.outputs.page_url }}
-    concurrency:
-      group: pages
-      cancel-in-progress: false
     steps:
       - name: Deploy
         id: deploy

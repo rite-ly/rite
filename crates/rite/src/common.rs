@@ -280,7 +280,7 @@ fn report_or_exit(
 
     let resolved = resolved_opt.unwrap_or_else(|| {
         eprintln!("Internal error: ceremony resolved to None with no errors");
-        std::process::exit(1);
+        std::process::exit(2);
     });
     (resolved, spans)
 }

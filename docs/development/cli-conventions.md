@@ -6,7 +6,7 @@ Scope: `crates/rite`.
 
 - `0`: success
 - `1`: command/domain/runtime failure
-- `2`: CLI usage and argument parsing errors
+- `2`: CLI usage and argument parsing errors, and unexpected internal faults
 
 ## Output channels
 

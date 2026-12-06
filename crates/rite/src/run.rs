@@ -75,7 +75,7 @@ pub fn run(args: Args) {
 
     let Ok(resolved) = result.into_result() else {
         eprintln!("Internal error: resolution failed with no errors");
-        std::process::exit(1);
+        std::process::exit(2);
     };
 
     refuse_what_this_build_cannot_run(&resolved, args.dry_run);

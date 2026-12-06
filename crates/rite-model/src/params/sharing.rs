@@ -24,6 +24,8 @@ pub struct RevealParams {
     pub note: Option<String>,
     /// The value's exact length. The unit is words for `bip39` and bytes
     /// otherwise. For a share, include its three-byte header in this length.
+    /// Worked out when the steps before fix the value's size, and compared
+    /// with it when given.
     #[serde(default)]
     #[schemars(range(min = 1))]
     pub length: Option<u64>,

@@ -33,6 +33,7 @@ mod lower;
 mod resolve;
 mod schema;
 mod serde_utils;
+mod sizes;
 
 #[cfg(test)]
 pub(crate) mod test_helpers;

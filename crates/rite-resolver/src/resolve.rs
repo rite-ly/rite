@@ -15,7 +15,7 @@ use rite_model::expression::{
 use rite_model::validate::{Anchor, Pointer, Values};
 use rite_model::{
     Accepts, ActionType, ArtifactKind, BackendUsage, DutyType, FileKind, Format, KeyUse,
-    ParameterType, ReadsContract, RevealFormat, SharingScheme,
+    ParameterType, ReadsContract,
 };
 use rite_model::{
     Act, ActId, ArtifactId, ArtifactRef, Ceremony, Credential, CredentialId, Material, MaterialId,
@@ -73,10 +73,17 @@ pub(crate) fn resolve_ceremony(
     }
 
     // Phase 3: Resolve steps and build execution plan
-    let execution_plan = ctx.resolve_steps(&ceremony);
+    let mut execution_plan = ctx.resolve_steps(&ceremony);
 
     // Phase 4: Validate artifact ordering
     ctx.validate_artifact_ordering(&execution_plan, &ceremony.materials);
+    for error in crate::sizes::check_sizes(&mut execution_plan) {
+        ctx.add_error(ResolveError::InvalidWithValue {
+            step: error.step,
+            action: error.action,
+            message: error.message,
+        });
+    }
     ctx.check_pin_steps(&execution_plan, &ceremony.backends);
     ctx.check_admin_steps(&execution_plan, &ceremony.backends);
     ctx.check_access_policies(&execution_plan, &ceremony.backends);
@@ -1678,29 +1685,7 @@ impl ResolveContext {
         materials: &HashMap<String, schema::Material>,
     ) {
         let mut available: HashSet<String> = materials.keys().cloned().collect();
-        // Artifacts that are shares, by the step that made them. The order
-        // is the plan's, so the producer is known before any reader.
-        let mut shares = ShareLengths::new();
-
         for step in execution_plan {
-            for message in check_shown_share(step, &mut shares) {
-                self.add_error(ResolveError::InvalidWithValue {
-                    step: step.id.clone(),
-                    action: step.action,
-                    message,
-                });
-            }
-            if step.action.spec().creates.iter().any(|kind| {
-                matches!(
-                    kind,
-                    rite_model::ArtifactKind::Shares | rite_model::ArtifactKind::Share
-                )
-            }) && let Some(created) = &step.creates
-            {
-                // `enter_share` declares the share's length; a split does not.
-                let declared = literal_length(step).map(|n| (n, step.id.clone()));
-                shares.insert(created.clone(), declared);
-            }
             for (reference, _) in reads_held(step) {
                 let holder = match reference {
                     ArtifactRef::Material { id, .. } => match self.materials.get(id) {
@@ -1796,67 +1781,6 @@ impl ResolveContext {
                 duty_id: duty_id.to_string(),
             });
             None
-        }
-    }
-}
-
-/// The length a share artifact is first declared with, and the step that
-/// declares it. Every share of a split is the same size, so one entry
-/// stands for the whole set.
-type ShareLengths = HashMap<ArtifactId, Option<(u64, StepId)>>;
-
-/// What a `reveal` of a share says about it that cannot hold: a share
-/// shown as a recovery phrase, a length no share has, or a length other
-/// than one an earlier step gave the same share. Each is refused at run
-/// time; caught here, the ceremony does not stop halfway through. The first
-/// length declared for a share is recorded for the steps after it.
-fn check_shown_share(step: &Step, shares: &mut ShareLengths) -> Vec<String> {
-    if step.action != ActionType::Reveal {
-        return Vec::new();
-    }
-    let Some(value) = step
-        .reads_resolved
-        .as_ref()
-        .and_then(|inputs| inputs.get("value"))
-        .map(ArtifactRef::artifact_id)
-    else {
-        return Vec::new();
-    };
-    let Some(known) = shares.get_mut(&value) else {
-        return Vec::new();
-    };
-    let format = step
-        .with
-        .get("format")
-        .and_then(ExprValue::as_literal_string)
-        .and_then(|name| name.parse::<RevealFormat>().ok());
-    if let Some(format) = format
-        && format.is_words()
-    {
-        return vec![format!(
-            "'{value}' is a share, written in paper32 or hex; 'format: {format}' is for the \
-             secret the shares combine into"
-        )];
-    }
-    let Some(length) = literal_length(step) else {
-        return Vec::new();
-    };
-    let header = SharingScheme::RiteSssV1.header_len();
-    if usize::try_from(length).is_ok_and(|n| n <= header) {
-        return vec![format!(
-            "'length' is {length}; a share is its secret plus {header} header bytes, so it is \
-             longer than {header}"
-        )];
-    }
-    match known {
-        Some((declared, at)) if *declared != length => vec![format!(
-            "'{value}' has length: {declared} at step '{at}', and this step says length: \
-             {length}; a share is the same size on every sheet"
-        )],
-        Some(_) => Vec::new(),
-        None => {
-            *known = Some((length, step.id.clone()));
-            Vec::new()
         }
     }
 }
@@ -2014,14 +1938,6 @@ fn reads_only_public_half(reference: &ArtifactRef, accepts: Accepts) -> bool {
         Some(property) => property == "public",
         None => accepts.reads_public_key(),
     }
-}
-
-/// A step's `length:`, when it is written as a number.
-fn literal_length(step: &Step) -> Option<u64> {
-    step.with
-        .get("length")?
-        .as_literal_integer()
-        .and_then(|n| u64::try_from(n).ok())
 }
 
 /// Interpret a scalar that must hold exactly one reference.

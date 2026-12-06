@@ -216,8 +216,8 @@ pub struct StepView {
 /// rows of boxes for the characters with the parity cells set apart.
 ///
 /// The shape comes from the step's format, so it is known before the
-/// ceremony runs. The rows are exact when the step gives a `length:`, and
-/// a generous grid otherwise.
+/// ceremony runs. The rows are exact when the step has a `length:`, given
+/// or worked out from the steps before it, and a generous grid otherwise.
 #[derive(Debug, Clone, Serialize)]
 pub struct WorksheetView {
     /// The step's `message:`, the heading of the sheet.

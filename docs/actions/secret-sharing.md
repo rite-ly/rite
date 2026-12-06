@@ -130,7 +130,8 @@ encrypted.
   - `message`, required, the window's title and the worksheet's heading.
   - `note`, shown with the value and printed beneath the heading.
   - `format`, `paper32` by default, `hex`, or `bip39`.
-  - `length`, the value's size in bytes, or in words for `bip39`.
+  - `length`, the value's size in bytes, or in words for `bip39`. Rite fills it in when earlier
+    steps fix the size.
 - **Creates:** nothing.
 - **Backends:** none.
 - **Transcript:** a restricted `prompt_answered` fact recording the message, the note, and the
@@ -144,7 +145,6 @@ reveal_share_1:
     value: ${artifact.shares.share_1}
   with:
     message: "Share 1, for the first custodian's envelope"
-    length: 35
 ```
 
 The window first says that the value is coming and shows the step's `note`. It displays the value
@@ -156,14 +156,32 @@ custodian is told to clear it. The `message` identifies the value and says what 
 The value appears in rows of characters. Each row has 28 data characters and 4 parity characters,
 except that the last row can be shorter. The alphabet contains digits and letters except `I`, `L`,
 `O`, and `U`, in either case. When a value is typed back, `O` reads as `0`, and `I` or `L` reads
-as `1`. `U` reads as a character that could not be read. A 32-byte secret takes 2 rows of 32
-characters. This encoding is called `paper32`. For row correction and recovery of unreadable
-characters during entry, see [`enter_share`](#enter_share). The `format: hex` value shows the
-bytes as 2 characters per byte instead.
+as `1`. `U` reads as a character that could not be read. A 32-byte secret takes a row of 32
+characters and a row of 28. Its 35-byte share takes 2 full rows of 32 characters. This encoding is
+called `paper32`. For row correction and recovery of unreadable characters during entry, see
+[`enter_share`](#enter_share). The `format: hex` value shows the bytes as 2 characters per byte
+instead.
 
-With `length`, the worksheet has exactly the right number of rows. Before showing the value,
-`reveal` refuses a value of another size. Without `length`, the worksheet has 5 rows to use as
-needed, or 24 rows for a phrase.
+When Rite reads a definition, it follows the size of each artifact through the steps. These steps
+fix a size:
+
+- `enter_secret` or `enter_value` with a `length`, in any format except `text`.
+- `enter_share` with a `length`.
+- `generate_key`, `import_key`, or `unwrap_key` with an AES algorithm.
+- `split_secret`, which adds 3 bytes to the secret.
+- `combine_shares`, which removes those 3 bytes.
+- An earlier `reveal` of the same value with a `length`.
+
+Only a written value fixes a size. A `length`, `format`, or `algorithm` given by an expression,
+such as `${param.n}`, does not.
+
+When the size is known and the step gives no `length`, Rite fills it in. The worksheet that
+`rite script` prints then has exactly the right number of rows. Before showing the value, `reveal`
+rejects a value of another size. If the step gives a `length` and the size is known, `rite check`
+compares the two. Every share of a split has the same size.
+
+A material file or a decrypted value has no known size before the run. For these values, give
+`length`. Without it, the worksheet has 5 rows to use as needed, or 24 rows for a phrase.
 
 A dry run walks through a `reveal` step. A real run under `--frontend headless` stops at that step
 because no one is there to write down the value. Rite does not print a secret to a log.
@@ -192,9 +210,9 @@ show_phrase:
   with:
     message: "Type these words into the spare device, in order"
     format: bip39
-    length: 24
 ```
 
+The phrase typed before the split fixes the number of words, so this step requires no `length`.
 `reveal` refuses a share and a value of any other length. Nothing records which format a secret
 was typed in, so name the format in the step. A phrase recovered and shown as `paper32` by
 mistake appears as rows of characters, not words. For the `bip39` format itself, see
@@ -267,7 +285,8 @@ recover_seed:
 ```
 
 Each share identifies how many shares are needed. Rite refuses too few shares before computation.
-It also refuses shares that disagree about that count or the secret's length.
+It also refuses shares that disagree about that count or the secret's length. When `rite check`
+knows the sizes of two shares and they differ, it rejects the step before the run.
 
 Shares cannot identify every incorrect combination. Two shares from different splits with the
 same shape combine into a wrong secret without complaint. End a recovery by checking the result
@@ -331,7 +350,8 @@ with `openssl cms -decrypt -inkey` and bring the share back as a file.
 A share contains three things: the number of shares needed to reconstruct the secret, the share's
 index (1, 2, 3, and so on), and one value per byte of the secret. Written down, a share is 3 bytes
 longer than the secret, with a version byte first. A 32-byte secret produces a 35-byte share.
-`length` on `reveal` and `enter_share` takes that size.
+`length` on `reveal` and `enter_share` takes that size. When the secret's size is known, Rite
+works out the share's size for a `reveal`.
 
 ## What the transcript records
 

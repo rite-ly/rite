@@ -2152,7 +2152,7 @@
               "$ref": "#/$defs/RevealFormat"
             },
             "length": {
-              "description": "The value's exact length. The unit is words for `bip39` and bytes otherwise. For a share, include its three-byte header in this length.",
+              "description": "The value's exact length. The unit is words for `bip39` and bytes otherwise. For a share, include its three-byte header in this length. Worked out when the steps before fix the value's size, and compared with it when given.",
               "anyOf": [
                 {
                   "type": "integer",

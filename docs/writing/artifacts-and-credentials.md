@@ -1,0 +1,101 @@
+# Materials, artifacts, and credentials
+
+Materials declare inputs needed for a ceremony. Artifacts include materials and values created by
+steps. A credential declaration says which backend has a credential, what it grants, and where its
+value comes from when a step needs it.
+
+## Materials
+
+Declare materials under `materials`, keyed by ID. A material can describe a file, a physical item,
+or a key already held by a backend.
+
+A file material's `type` names the kind of file it contains. Supported kinds are:
+
+- `public_key`, `private_key`, `certificate`, `certificates`, and `csr`
+- `attestation`, `signature`, `wrapped_key`, and `encrypted_data`
+- `secret`, `bytes`, and `text`
+
+Set `path` to a file path relative to the ceremony definition. If a file material has no `path`,
+provide it at run time. Set `title` and `description` to describe the material.
+
+A physical material uses `type: physical`. Its optional `title`, `description`, `identifier`, and
+`quantity` describe the item or items. Rite loads a physical material as a text artifact. Its value
+is the `identifier`, the `title`, or the material ID. Supply a run-specific identifier with
+`--material name=value`, without `@`. When the run supplies an identifier, the `material_loaded`
+fact records it.
+
+A `backend_key` material identifies a key already held by a backend. Set `backend`, `id`, and
+`algorithm`; `fingerprint` is optional. Rite binds this material at the first step that names it in
+`reads`, not when the run starts. For PIV key materials, see
+[PIV](../backends/piv.md#keys-placed-before-the-ceremony).
+
+## File materials at run start
+
+Rite loads every file material before step 1. A missing file or a kind mismatch stops the run before
+that step. Rite checks file bytes when the kind can be identified from them: certificates, public
+keys, and CSRs must parse; text must be UTF-8; a PEM private key must be labeled as one; and wrapped
+keys and encrypted data must be CMS containers.
+
+The `path` in the definition is relative to that definition. On the command line, provide a file
+material as `--material name=@path`, where `path` is relative to the current directory. For a file
+material, `rite check` refuses a value without `@`. The `RITE_MATERIAL_<NAME>` environment variable
+accepts the same file-path form. See the [CLI](../reference/cli.md) for input precedence and naming.
+
+Rite records a `material_loaded` fact for each loaded material. It records a separate
+`material_digest` fact for each non-secret file material, using SHA-256 of its bytes.
+
+## Artifacts
+
+A material and a step output are both artifacts. Reference either as `${artifact.<id>}` in a step.
+Use `reads` to pass an artifact to an action under the input name that action expects. Use `creates`
+to assign an ID to the artifact a step produces.
+
+Some artifacts have properties:
+
+- A key held by a backend has `.public` for its public key.
+- An AES key held by a backend has `.kcv` for its 3-byte check value.
+- The artifact produced by `split_secret` has `.share_1`, `.share_2`, and so on.
+
+An input that accepts a public key also accepts the key pair that contains it. `rite check` rejects
+an unknown property. See [Key generation](../actions/key-generation.md) for key-pair use and
+public-key export.
+
+## Secrets
+
+The `private_key` and `secret` kinds are secrets. Rite never shows their values. It wipes them from
+memory when they are dropped and never digests them in the transcript. Rite writes a secret to a
+file only when an output declares it.
+
+## Outputs
+
+Declare files to write from a run under `output`, keyed by artifact ID. Each entry requires a `type`
+naming a file kind and can include a `description`.
+
+Rite writes only declared outputs to the run's `artifacts/` directory. It creates files with mode
+`0600` and does not overwrite existing files. An `artifact_written` fact records the file name and
+kind, and records a digest unless the kind is secret. A backend key is written as its public key.
+Shares cannot be outputs. If a step creates an artifact that does not match its declared output
+kind, the step fails.
+
+## Credentials
+
+Declare credentials under `credentials`, keyed by ID. Each declaration requires a `backend`,
+`grants`, and `source`. A credential holds no value. Its `title` and `description` describe it in
+the script and at prompts.
+
+`grants` identifies what the credential is used for: `user`, `admin`, or `unblock`. `source`
+identifies where its value comes from:
+
+- `entered`: typed by the person assigned to the step's role.
+- `factory_default`: the vendor's default value.
+- `held`: supplied from an artifact.
+- `on_device`: presented directly to the device.
+- `{ protected_by: ${credential.<id>} }`: stored on the device and released by another credential.
+
+Rite supports `entered` for a `user` credential. For an `admin` credential, Rite supports
+`factory_default`, `held`, and `protected_by`. The schema accepts `unblock` and `on_device`, but no
+backend supports them.
+
+An `authenticate` step reads a credential with `reads: credential: ${credential.<id>}`. The
+Authentication page covers that action. A credential reference in text resolves to its title or ID,
+never its value.

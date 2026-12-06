@@ -169,7 +169,7 @@ sections:
         role: "${role.alice}"
         description: "🔑 ${role.alice}"
 "#;
-        let (_, span_map, _) = rite_resolver::analyze_str(None, text);
+        let (_, span_map, _) = rite_resolver::analyze_str(text);
         let lines = LineIndex::new(text);
         // `${` starts at character 24, UTF-16 unit 25.
         let pos = lines.in_characters(Position {

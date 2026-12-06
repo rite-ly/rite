@@ -52,7 +52,7 @@ sections:
         with:
           message: "Hello"
 "#;
-    let (_resolved, _spans, diags) = rite_resolver::analyze_str(None, yaml);
+    let (_resolved, _spans, diags) = rite_resolver::analyze_str(yaml);
 
     let has_errors = diags
         .iter()
@@ -144,7 +144,7 @@ parameters:
 /// Resolve a ceremony expected to hold no diagnostic; `case` names it in the
 /// failure.
 fn assert_clean(yaml: &str, case: &str) {
-    let (_resolved, _spans, diags) = rite_resolver::analyze_str(None, yaml);
+    let (_resolved, _spans, diags) = rite_resolver::analyze_str(yaml);
     assert!(diags.is_empty(), "{case}: {diags:?}");
 }
 
@@ -153,7 +153,7 @@ fn assert_clean(yaml: &str, case: &str) {
 /// The span is asserted here because every one of these diagnostics has to
 /// reach an editor, which it cannot do without one.
 fn sole_error(yaml: &str) -> String {
-    let (_resolved, _spans, diags) = rite_resolver::analyze_str(None, yaml);
+    let (_resolved, _spans, diags) = rite_resolver::analyze_str(yaml);
     let errors: Vec<&rite_resolver::Diagnostic> = diags
         .iter()
         .filter(|d| d.severity == rite_resolver::Severity::Error)
@@ -648,7 +648,7 @@ fn each_reference_of_a_list_is_checked() {
           shares: [\"${artifact.note}\", \"${artifact.note}\"]
         creates: recovered
 ";
-    let (_, _, diags) = rite_resolver::analyze_str(None, &ceremony_reading("", combine));
+    let (_, _, diags) = rite_resolver::analyze_str(&ceremony_reading("", combine));
     let messages: Vec<&str> = diags.iter().map(|d| d.message.as_str()).collect();
     assert_eq!(
         messages,
@@ -796,7 +796,7 @@ sections:
           algorithm: ${param.algorithm}
         creates: key
 "#;
-    let (resolved, _spans, diags) = rite_resolver::analyze_str(None, yaml);
+    let (resolved, _spans, diags) = rite_resolver::analyze_str(yaml);
     assert!(
         !diags
             .iter()

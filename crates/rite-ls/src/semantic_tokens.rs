@@ -143,7 +143,7 @@ mod tests {
     use tower_lsp_server::ls_types::SemanticTokenType;
 
     fn analyze(text: &str) -> Vec<super::SemanticToken> {
-        let (_, span_map, _) = analyze_str(None, text);
+        let (_, span_map, _) = analyze_str(text);
         tokens_for(&LineIndex::new(text), &span_map)
     }
 

@@ -211,32 +211,15 @@ pub fn resolve_files(
     )
 }
 
-/// Parse and validate ceremony YAML from an in-memory string.
+/// Parse and validate ceremony YAML that no path names.
 ///
-/// Returns the resolved ceremony, span map, and diagnostics. Used by the LSP
-/// to avoid file I/O and support hover/completion.
-pub fn analyze_str(
-    path: Option<&Path>,
-    yaml: &str,
-) -> (Option<rite_model::Ceremony>, SpanMap, Vec<Diagnostic>) {
-    let (ceremony_opt, span_map, mut diags) = lower::lower_ceremony(path, yaml);
-
-    let Some(ceremony) = ceremony_opt else {
-        return (None, span_map, diags);
-    };
-    let refused = has_errors(&diags);
-
-    let result = resolve::resolve_ceremony(ceremony, None);
-
-    for e in &result.errors {
-        diags.push(span_map.to_diagnostic(path, e));
-    }
-    for w in &result.warnings {
-        diags.push(span_map.warning_to_diagnostic(path, w));
-    }
-
-    let resolved = result.into_result().ok().filter(|_| !refused);
-    (resolved, span_map, diags)
+/// Returns the resolved ceremony, span map, and diagnostics. It does not
+/// check material paths, which need a directory: a definition named by a path
+/// goes through [`analyze_text_with_spans`] instead.
+pub fn analyze_str(yaml: &str) -> (Option<rite_model::Ceremony>, SpanMap, Vec<Diagnostic>) {
+    analyze_text(None, yaml, |ceremony| {
+        resolve::resolve_ceremony(ceremony, None)
+    })
 }
 
 /// Parse and validate a ceremony file, returning both the resolved ceremony and diagnostics.
@@ -289,20 +272,31 @@ pub fn analyze_text_with_spans(
     yaml: &str,
     inputs: Option<&CeremonyInputs>,
 ) -> (Option<rite_model::Ceremony>, SpanMap, Vec<Diagnostic>) {
-    let (ceremony_opt, span_map, mut diags) = lower::lower_ceremony(Some(ceremony_path), yaml);
+    analyze_text(Some(ceremony_path), yaml, |ceremony| {
+        resolve_with_material_paths(ceremony, ceremony_path, inputs)
+    })
+}
+
+/// Lower `yaml`, resolve it with `resolve`, and gather every diagnostic.
+fn analyze_text(
+    path: Option<&Path>,
+    yaml: &str,
+    resolve: impl FnOnce(schema::Ceremony) -> ResolveResult<rite_model::Ceremony>,
+) -> (Option<rite_model::Ceremony>, SpanMap, Vec<Diagnostic>) {
+    let (ceremony_opt, span_map, mut diags) = lower::lower_ceremony(path, yaml);
 
     let Some(ceremony) = ceremony_opt else {
         return (None, span_map, diags);
     };
     let refused = has_errors(&diags);
 
-    let result = resolve_with_material_paths(ceremony, ceremony_path, inputs);
+    let result = resolve(ceremony);
 
     for e in &result.errors {
-        diags.push(span_map.to_diagnostic(Some(ceremony_path), e));
+        diags.push(span_map.to_diagnostic(path, e));
     }
     for w in &result.warnings {
-        diags.push(span_map.warning_to_diagnostic(Some(ceremony_path), w));
+        diags.push(span_map.warning_to_diagnostic(path, w));
     }
 
     let resolved = result.into_result().ok().filter(|_| !refused);
@@ -395,6 +389,33 @@ materials:
             "expected UnsafeMaterialPath, got {:?}",
             result.errors
         );
+    }
+
+    /// An editor's buffer is refused like the file, and the error points at
+    /// the material.
+    #[test]
+    fn text_rejects_material_path_escaping_its_dir_at_the_material() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let named = dir.path().join("c.rite.yaml");
+        let yaml = r#"
+version: "0.3"
+name: "Test"
+roles: {}
+sections: {}
+materials:
+  leaked:
+    type: bytes
+    path: "../outside.txt"
+"#;
+        let (resolved, _, diags) = analyze_text_with_spans(&named, yaml, None);
+        assert!(resolved.is_none());
+        let error = diags
+            .iter()
+            .find(|d| d.message.contains("'leaked'"))
+            .unwrap_or_else(|| panic!("an error on the material: {diags:?}"));
+        assert_eq!(error.severity, Severity::Error);
+        let span = error.span.expect("a position");
+        assert_eq!(span_text(yaml, span), "leaked");
     }
 
     #[test]
@@ -580,7 +601,7 @@ sections:
         action: confirm
         role: "${xxxx}"
 "#;
-        let (_, _, diags) = analyze_str(None, yaml);
+        let (_, _, diags) = analyze_str(yaml);
         let diag = diags
             .iter()
             .find(|d| d.message.contains("Invalid reference '${xxxx}'"))
@@ -611,7 +632,7 @@ sections:
         role: "${role.alice}"
         description: "Hélène signe pour ${role.alice}, é"
 "#;
-        let (_, span_map, _) = analyze_str(None, yaml);
+        let (_, span_map, _) = analyze_str(yaml);
         let spans: Vec<_> = span_map
             .references
             .iter()
@@ -637,7 +658,7 @@ sections:
         action: confirm
         role: "${role.ghost}"
 "#;
-        let (_, _, diags) = analyze_str(None, yaml);
+        let (_, _, diags) = analyze_str(yaml);
         let span = diags
             .iter()
             .find(|d| d.message.contains("Unknown role"))
@@ -662,7 +683,7 @@ sections:
         action: confirm
         role: "${role.ghost}"
 "#;
-        let (_, _, diags) = analyze_str(None, yaml);
+        let (_, _, diags) = analyze_str(yaml);
         let diag = diags
             .iter()
             .find(|d| d.message.contains("Unknown role") && d.message.contains("ghost"))
@@ -712,7 +733,7 @@ sections:
       missing_block:
         action: enter_value
 "#;
-        let (_, _, diags) = analyze_str(None, yaml);
+        let (_, _, diags) = analyze_str(yaml);
         let found: Vec<(String, String)> = diags
             .iter()
             .filter(|d| d.message.contains("'with") || d.message.contains("parameter"))
@@ -797,7 +818,7 @@ sections:
 backends:
   soft: { provider: openssl }
 "#;
-        let (_, _, diags) = analyze_str(None, yaml);
+        let (_, _, diags) = analyze_str(yaml);
         let schema: Vec<&str> = diags
             .iter()
             .map(|d| d.message.as_str())
@@ -862,7 +883,7 @@ sections:
         with:
           validity_days: "${param.s"
 "#;
-        let (_, _, diags) = analyze_str(None, yaml);
+        let (_, _, diags) = analyze_str(yaml);
         let messages: Vec<&str> = diags
             .iter()
             .map(|d| d.message.as_str())
@@ -949,7 +970,7 @@ sections: {}
               sections, version"
             ]
         );
-        let (resolved, _, _) = analyze_str(None, yaml);
+        let (resolved, _, _) = analyze_str(yaml);
         assert!(resolved.is_none());
     }
 
@@ -964,7 +985,7 @@ sections: {}
                  backends: {{ ssl: {{ provider: openssl }} }}\n\
                  sections:\n  main:\n    steps:\n{steps}"
             );
-            let (_, _, diags) = analyze_str(None, &yaml);
+            let (_, _, diags) = analyze_str(&yaml);
             diags
                 .into_iter()
                 .filter(|d| d.severity == Severity::Error)
@@ -1014,7 +1035,7 @@ sections:
       my_step:
         description: "hello"
 "#;
-        let (_, _, diags) = analyze_str(None, yaml);
+        let (_, _, diags) = analyze_str(yaml);
         let diag = diags
             .iter()
             .find(|d| d.message == "step 'my_step' requires 'action'")
@@ -1041,7 +1062,7 @@ sections:
       gen:
         action: generate_key
 "#;
-        let (_, _, diags) = analyze_str(None, yaml);
+        let (_, _, diags) = analyze_str(yaml);
         let diag = diags
             .iter()
             .find(|d| d.message.contains("requires a backend"))
@@ -1067,7 +1088,7 @@ sections:
         action: confirm
         reads: "${role.alice}"
 "#;
-        let (_, _, diags) = analyze_str(None, yaml);
+        let (_, _, diags) = analyze_str(yaml);
         let diag = diags
             .iter()
             .find(|d| d.message.contains("Reference type mismatch"))
@@ -1090,7 +1111,7 @@ sections:
     use rite_model::{ActId, ArtifactId, MaterialId, OutputId, SectionId, StepId};
 
     fn span_map_for(yaml: &str) -> SpanMap {
-        let (_, span_map, _) = analyze_str(None, yaml);
+        let (_, span_map, _) = analyze_str(yaml);
         span_map
     }
 
@@ -1494,7 +1515,7 @@ backends:
         with:
           message: "write to ${paramm.outdir} now""#,
             );
-            let (_, _, diags) = analyze_str(None, &yaml);
+            let (_, _, diags) = analyze_str(&yaml);
             let diag = diags
                 .iter()
                 .find(|d| d.message.contains("Invalid reference"))
@@ -2660,7 +2681,7 @@ sections:
         #[test]
         fn each_refusal_underlines_its_declaration() {
             let underlined = |yaml: &str, says: &str| {
-                let (_, _, diags) = analyze_str(None, yaml);
+                let (_, _, diags) = analyze_str(yaml);
                 let diag = diags
                     .iter()
                     .find(|d| d.message.contains(says))

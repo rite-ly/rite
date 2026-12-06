@@ -173,7 +173,7 @@ sections:
           algorithm: RSA-9999
         creates: key
 "#;
-        let (_resolved, _spans, diags) = rite_resolver::analyze_str(None, yaml);
+        let (_resolved, _spans, diags) = rite_resolver::analyze_str(yaml);
         let lines = LineIndex::new(yaml);
         let published: Vec<_> = diags.iter().map(|d| lines.diagnostic(d)).collect();
         let found = published

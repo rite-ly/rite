@@ -48,11 +48,12 @@ pub use backend::{
 
 pub use types::{
     AccessAxis, AccessPolicy, AccessWhen, AgreedSecret, BackendConfig, CertRef,
-    CertificateFingerprint, DataKey, DeviceInfo, EncryptedData, FromCmsError, IncoherentContainer,
-    KeyAlgorithm, KeyCheckValue, KeyFingerprint, KeyId, KeyMetadata, KeyPolicy, KeyProtection,
-    KeySecurityAttributes, KeySpec, KeyUsages, ManagementKey, ManagementKeyAlgorithm,
-    ManagementSession, Oid, ParseError, PcrValue, PinDefaults, PivDeviceInfo, PivKeyOrigin,
-    PivPinPolicy, PivSlot, PivSlotInfo, PivTouchPolicy, Pkcs11Mechanism, Pkcs11TokenFlags,
-    Pkcs11TokenInfo, Provider, RecipientInfoKind, Rfc5280KeyId, Rfc7093KeyId, SecretKeyValue,
-    SignAlgorithm, TpmInfo, WrapDescription, WrapScheme, WrappedKey, YubikeySlotMetadata, oid,
+    CertificateFingerprint, DataKey, DeviceInfo, DeviceSerial, EncryptedData, FromCmsError,
+    IncoherentContainer, InvalidSerial, KeyAlgorithm, KeyCheckValue, KeyFingerprint, KeyId,
+    KeyMetadata, KeyPolicy, KeyProtection, KeySecurityAttributes, KeySpec, KeyUsages,
+    ManagementKey, ManagementKeyAlgorithm, ManagementSession, Oid, ParseError, PcrValue,
+    PinDefaults, PivDeviceInfo, PivKeyOrigin, PivPinPolicy, PivSlot, PivSlotInfo, PivTouchPolicy,
+    Pkcs11Mechanism, Pkcs11TokenFlags, Pkcs11TokenInfo, Provider, RecipientInfoKind, Rfc5280KeyId,
+    Rfc7093KeyId, SecretKeyValue, SignAlgorithm, TpmInfo, UnkeptOnPiv, WrapDescription, WrapScheme,
+    WrappedKey, YubikeySlotMetadata, oid,
 };

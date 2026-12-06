@@ -2064,6 +2064,107 @@ sections:
             );
         }
 
+        /// A key made on a PIV device has the card's attributes, so a
+        /// declared value the card cannot keep is refused rather than
+        /// recorded as the key's. A software key may have any of them.
+        #[test]
+        fn a_key_policy_a_piv_key_cannot_have_is_refused() {
+            assert_eq!(messages(MADE_ON_CARD), Vec::<String>::new());
+            for policy in [
+                "            extractable: true\n",
+                "            extractable: false\n",
+                "            extractable: ${param.ext}\n",
+                "            sensitive: false\n",
+                "            persistent: true\n",
+                "            wrap_with_trusted_only: true\n",
+                "            usages: [sign, verify]\n",
+            ] {
+                let field = policy.trim().split(':').next().unwrap_or_default();
+                let found = messages(&made_with_policy(policy));
+                assert!(
+                    found.iter().any(|m| m.starts_with(&format!(
+                        "Step 'make' sets '{field}' in its key policy, but a key on backend \
+                         'token' (provider 'yubikey')"
+                    ))),
+                    "{policy}: {found:?}"
+                );
+            }
+            let every = messages(&made_with_policy(
+                "            extractable: true\n            sensitive: false\n            usages: [sign]\n",
+            ));
+            assert_eq!(
+                every
+                    .iter()
+                    .filter(|m| m.contains("in its key policy"))
+                    .count(),
+                3,
+                "{every:?}"
+            );
+            let on_piv = replaced(
+                &made_with_policy("            extractable: true\n"),
+                "    provider: yubikey\n",
+                "    provider: piv\n",
+            );
+            assert!(
+                messages(&on_piv)
+                    .iter()
+                    .any(|m| m.contains("sets 'extractable'") && m.contains("(provider 'piv')")),
+                "{:?}",
+                messages(&on_piv)
+            );
+            let software = replaced(
+                &made_with_policy("            extractable: true\n            usages: [sign]\n"),
+                "        action: generate_key\n        backend: token\n",
+                "        action: generate_key\n        backend: software\n",
+            );
+            let software = replaced(
+                &software,
+                "backends:\n",
+                "backends:\n  software:\n    provider: openssl\n",
+            );
+            let found = messages(&software);
+            assert!(
+                !found.iter().any(|m| m.contains("in its key policy")),
+                "{found:?}"
+            );
+        }
+
+        /// A `serial` is a number or a string of digits; anything else is
+        /// refused before the run, not by opening the first card found.
+        #[test]
+        fn a_serial_that_is_not_a_serial_number_is_refused() {
+            for serial in ["32456360", "\"32456360\""] {
+                let named = replaced(
+                    MADE_ON_CARD,
+                    "    provider: yubikey\n",
+                    &format!("    provider: yubikey\n    serial: {serial}\n"),
+                );
+                assert_eq!(messages(&named), Vec::<String>::new(), "{serial}");
+            }
+            for serial in ["\"YK-32456360\"", "true", "-1", "4294967296", "\"\""] {
+                let named = replaced(
+                    MADE_ON_CARD,
+                    "    provider: yubikey\n",
+                    &format!("    provider: yubikey\n    serial: {serial}\n"),
+                );
+                let found = messages(&named);
+                assert!(
+                    found
+                        .iter()
+                        .any(|m| m.starts_with("Backend 'token': 'serial' must be")
+                            && m.ends_with(&format!("and is '{}'", serial.trim_matches('"')))),
+                    "{serial}: {found:?}"
+                );
+            }
+            let software = replaced(
+                MADE_ON_CARD,
+                "backends:\n",
+                "backends:\n  software:\n    provider: openssl\n    serial: \"A1B2C3\"\n",
+            );
+            let found = messages(&software);
+            assert!(!found.iter().any(|m| m.contains("'serial'")), "{found:?}");
+        }
+
         /// Only `generate_key` sets a key's access policy, and to a value
         /// `rite check` can hold to what the backend enforces.
         #[test]

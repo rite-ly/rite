@@ -391,6 +391,7 @@ impl SpanMap {
             | ResolveError::AdminSessionRequired { step, .. }
             | ResolveError::AdminSessionUnavailable { step, .. }
             | ResolveError::UnenforceableAccess { step, .. }
+            | ResolveError::UnkeptKeyPolicy { step, .. }
             | ResolveError::AccessByExpression { step, .. }
             | ResolveError::BackendCannotAttest { step, .. }
             | ResolveError::ArtifactNamesMaterial { step, .. }
@@ -407,6 +408,7 @@ impl SpanMap {
             } => self
                 .with_field_span(step, field, *anchor)
                 .or_else(|| self.steps.get(step).copied()),
+            ResolveError::InvalidSerial { backend, .. } => self.backends.get(backend).copied(),
             ResolveError::UndeclaredBackend { step, backend } => self
                 .span_for_reference(
                     &ReferenceTarget::Backend(backend.clone()),

@@ -12,8 +12,8 @@ backends:
     serial: "32456360"
 ```
 
-`serial` selects the card by its serial number. Write the serial as a quoted string. Without it,
-Rite opens the first card it finds.
+`serial` selects the card by its serial number, written as a number or a quoted string.
+`rite check` rejects any other value. Without `serial`, Rite opens the first card it finds.
 
 ## Operations
 

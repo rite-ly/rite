@@ -58,6 +58,7 @@ pub(crate) fn resolve_ceremony(
     ctx.register_parameters(&ceremony.parameters);
     ctx.register_materials(&ceremony.materials);
     ctx.validate_held_key_backends(&ceremony.backends);
+    ctx.check_backend_serials(&ceremony.backends);
     ctx.register_credentials(&ceremony.credentials, &ceremony.backends);
     ctx.register_outputs(&ceremony.output);
 
@@ -79,6 +80,7 @@ pub(crate) fn resolve_ceremony(
     ctx.check_pin_steps(&execution_plan, &ceremony.backends);
     ctx.check_admin_steps(&execution_plan, &ceremony.backends);
     ctx.check_access_policies(&execution_plan, &ceremony.backends);
+    ctx.check_piv_key_policies(&execution_plan, &ceremony.backends);
     ctx.check_attesting_backends(&execution_plan, &ceremony.backends);
     ctx.check_attestations_verified(&execution_plan);
     ctx.validate_output_kinds(&execution_plan);
@@ -1601,6 +1603,74 @@ impl ResolveContext {
         }
     }
 
+    /// A PIV backend opens the device its `serial` names. A value that is
+    /// not a serial number would otherwise surface when the backend is first
+    /// used, mid-ceremony. Other providers read no `serial`, and one that
+    /// does may give it another form, so only PIV backends are checked.
+    fn check_backend_serials(&mut self, backends: &HashMap<String, rite_sdk::BackendConfig>) {
+        let mut names: Vec<&String> = backends
+            .iter()
+            .filter(|(_, config)| {
+                matches!(
+                    config.provider,
+                    rite_sdk::Provider::Piv | rite_sdk::Provider::Yubikey
+                )
+            })
+            .map(|(name, _)| name)
+            .collect();
+        names.sort();
+        for name in names {
+            if let Err(error) = backends[name].serial() {
+                self.errors.push(ResolveError::InvalidSerial {
+                    backend: name.clone(),
+                    error,
+                });
+            }
+        }
+    }
+
+    /// A key generated on a PIV device has the card's attributes, whatever
+    /// the step declares: refuse every key policy field the slot fixes, so the
+    /// transcript never records a declared value as the key's. A field set by
+    /// an expression is refused too, as the card allows one value only.
+    fn check_piv_key_policies(
+        &mut self,
+        execution_plan: &[Step],
+        backends: &HashMap<String, rite_sdk::BackendConfig>,
+    ) {
+        for step in execution_plan {
+            if step.action != ActionType::GenerateKey {
+                continue;
+            }
+            let Some((backend, provider)) = step
+                .backend
+                .as_deref()
+                .and_then(|name| backends.get(name).map(|config| (name, config.provider)))
+            else {
+                continue;
+            };
+            if !matches!(
+                provider,
+                rite_sdk::Provider::Piv | rite_sdk::Provider::Yubikey
+            ) {
+                continue;
+            }
+            let Some(policy) = step.with.get("policy") else {
+                continue;
+            };
+            for field in PIV_FIXED_POLICY_FIELDS {
+                if policy.get(field).is_some() {
+                    self.errors.push(ResolveError::UnkeptKeyPolicy {
+                        step: step.id.clone(),
+                        field,
+                        backend: backend.to_string(),
+                        provider,
+                    });
+                }
+            }
+        }
+    }
+
     // Phase 4: Artifact Ordering Validation
     fn validate_artifact_ordering(
         &mut self,
@@ -1874,6 +1944,17 @@ fn through_property(
         None
     }
 }
+
+/// The key policy fields a PIV slot fixes: its key never leaves the card,
+/// the card never reveals it, it stays in its slot, and the slot decides what
+/// it may do.
+const PIV_FIXED_POLICY_FIELDS: [&str; 5] = [
+    "extractable",
+    "sensitive",
+    "persistent",
+    "wrap_with_trusted_only",
+    "usages",
+];
 
 /// The access policy a step's `with.policy` writes, from the values written
 /// as literals.

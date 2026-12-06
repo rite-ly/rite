@@ -120,9 +120,12 @@ These are PKCS#11 attributes. They state what the backend permits and differ fro
 
 Enforcement depends on the backend. OpenSSL enforces `extractable` for key wrapping and `usages`
 for signing, wrapping, unwrapping, and key agreement. It records `persistent`, `sensitive`, and
-`wrap_with_trusted_only` in the transcript without enforcing them. PIV slots do not support these
-policy attributes. A YubiKey key never leaves the card, and `extractable` has no effect on it; the
-slot determines which operations it can perform.
+`wrap_with_trusted_only` in the transcript without enforcing them.
+
+A PIV slot has none of these attributes. A key on a YubiKey never leaves the card, the card never
+reveals it, and it stays in its slot. Its slot decides which operations it can perform.
+On a YubiKey, `rite check` rejects `extractable`, `sensitive`, `persistent`,
+`wrap_with_trusted_only`, and `usages`, whatever their value. Leave these fields out.
 
 `authentication` and `presence` set a YubiKey's PIN and touch policies (see
 [Access policy](../backends/yubikey.md#access-policy)). `rite check` refuses these fields on

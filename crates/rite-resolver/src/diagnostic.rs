@@ -367,14 +367,16 @@ impl SpanMap {
             | ResolveError::UnsupportedVersion { .. }
             | ResolveError::DutyUnknownRole { .. }
             | ResolveError::CustomDutyMissingDescription { .. }
-            | ResolveError::UnsafeArtifactId { .. }
-            | ResolveError::UnsafeMaterialPath { .. } => None,
+            | ResolveError::UnsafeArtifactId { .. } => None,
             ResolveError::DuplicateRole(id) => self.roles.get(id).copied(),
             ResolveError::DuplicateStep(id) => self.steps.get(id).copied(),
             ResolveError::DuplicateSection(id) => self.sections.get(id).copied(),
             ResolveError::DuplicateAct(id) => self.acts.get(id).copied(),
             ResolveError::DuplicateParam(id) => self.params.get(id).copied(),
-            ResolveError::DuplicateMaterial(id) => self.materials.get(id).copied(),
+            ResolveError::DuplicateMaterial(id)
+            | ResolveError::UnsafeMaterialPath { material: id, .. } => {
+                self.materials.get(id).copied()
+            }
             ResolveError::DuplicateOutput(id)
             | ResolveError::UnsafeOutputId { id, .. }
             | ResolveError::OutputKindMismatch { output: id, .. }

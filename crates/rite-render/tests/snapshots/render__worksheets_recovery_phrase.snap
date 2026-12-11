@@ -408,11 +408,21 @@ ul.duty-items li {
   font-size: 0.7rem;
   color: var(--muted);
 }
+/* Each line is two halves of 16 boxes. They sit side by side when they fit,
+   and stack on a narrow page, such as an editor's preview, rather than
+   overflow it. Side by side, space-around and equal gaps space all eight
+   groups evenly. */
 .fingerprint-line {
   display: flex;
-  flex-wrap: nowrap;
-  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px;
   margin: 9px 0;
+}
+.fp-half {
+  display: flex;
+  flex: 1 0 auto;
+  justify-content: space-around;
+  gap: 6px;
 }
 .fingerprint-remainder .ws-box {
   border-color: var(--muted);

@@ -159,8 +159,10 @@
     <div class="fingerprint-record">
       <p class="fp-label">sha256</p>
       <div class="fingerprint-grid">
-        <div class="fingerprint-line fingerprint-prefix">{% for i in range(8) %}<span class="ws-group"><span class="ws-box"></span><span class="ws-box"></span><span class="ws-box"></span><span class="ws-box"></span></span>{% endfor %}</div>
-        <div class="fingerprint-line fingerprint-remainder">{% for i in range(8) %}<span class="ws-group"><span class="ws-box"></span><span class="ws-box"></span><span class="ws-box"></span><span class="ws-box"></span></span>{% endfor %}</div>
+        {#- Each line is 32 boxes: two halves of four groups of four. #}
+        {%- for line in ["fingerprint-prefix", "fingerprint-remainder"] %}
+        <div class="fingerprint-line {{ line }}">{% for h in range(2) %}<span class="fp-half">{% for i in range(4) %}<span class="ws-group"><span class="ws-box"></span><span class="ws-box"></span><span class="ws-box"></span><span class="ws-box"></span></span>{% endfor %}</span>{% endfor %}</div>
+        {%- endfor %}
       </div>
     </div>
   </section>

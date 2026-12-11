@@ -66,7 +66,7 @@ mod tests {
     use tower_lsp_server::ls_types::InlayHintLabel;
 
     fn labels_in_source_order(text: &str) -> Vec<String> {
-        let (ceremony, span_map, _) = analyze_str(None, text);
+        let (ceremony, span_map, _) = analyze_str(text);
         let mut hints = hints_for(&LineIndex::new(text), &span_map, ceremony.as_ref());
         hints.sort_by_key(|h| (h.position.line, h.position.character));
         hints
@@ -158,7 +158,7 @@ sections:
         with:
           message: "hi"
 "#;
-        let (ceremony, span_map, _) = analyze_str(None, text);
+        let (ceremony, span_map, _) = analyze_str(text);
         let hints = hints_for(&LineIndex::new(text), &span_map, ceremony.as_ref());
         let hint = hints.first().expect("expected one hint");
         assert_eq!(hint.position.character, 12);
@@ -166,7 +166,7 @@ sections:
 
     #[test]
     fn unresolved_document_emits_no_hints() {
-        let (_, span_map, _) = analyze_str(None, "not a ceremony");
+        let (_, span_map, _) = analyze_str("not a ceremony");
         assert!(hints_for(&LineIndex::new(""), &span_map, None).is_empty());
     }
 }

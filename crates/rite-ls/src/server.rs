@@ -46,12 +46,14 @@ impl RiteLanguageServer {
         };
         let path = path.into_owned();
 
-        let (resolved, span_map, diags) = rite_resolver::analyze_str(Some(&path), &text);
+        // The same analysis as `rite check --stdin`, material paths included.
+        let (resolved, span_map, diags) =
+            rite_resolver::analyze_text_with_spans(&path, &text, None);
         let lines = LineIndex::new(&text);
         let lsp_diags: Vec<_> = diags.iter().map(|d| lines.diagnostic(d)).collect();
 
         // Cache the analysis for hover/completion/goto. `text` can be moved: the borrow above
-        // ends after `analyze_str` returns, and `path` borrows from `uri`, not from `text`.
+        // ends after the analysis returns, and `path` borrows from `uri`, not from `text`.
         self.analyses.insert(
             uri.clone(),
             DocumentAnalysis {

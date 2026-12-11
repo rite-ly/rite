@@ -247,7 +247,7 @@ impl Session {
         self.steps.push((id.clone(), declared));
 
         let ceremony = self.ceremony();
-        let (resolved, _, diagnostics) = rite_resolver::analyze_str(None, &ceremony.to_string());
+        let (resolved, _, diagnostics) = rite_resolver::analyze_str(&ceremony.to_string());
         let errors: Vec<String> = diagnostics
             .into_iter()
             .filter(|d| d.severity == Severity::Error)

@@ -17,8 +17,8 @@ Writing it means adding the file there and moving the path into the link.
 
 # Writing ceremonies
 
-- [Ceremony structure]() <!-- writing/ceremony-structure.md -->
-- [Materials, artifacts, and credentials]() <!-- writing/artifacts-and-credentials.md -->
+- [Ceremony structure](writing/ceremony-structure.md)
+- [Materials, artifacts, and credentials](writing/artifacts-and-credentials.md)
 - [Expressions and conventions](writing/dsl-conventions.md)
 - [Errors and retries](writing/error-handling.md)
 

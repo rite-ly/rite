@@ -19,8 +19,7 @@ use rite_runtime::{
     Action, ActionError, ArtifactValue, HandlerContext, Icon, Reporter, StepInfo, StepResult,
     parse_params, resolve_artifact_bytes, resolve_backend_key,
 };
-use rite_sdk::{Backend, CertificateDer, PublicKeyDer};
-use serde_json::json;
+use rite_sdk::{Backend, CertificateDer, CertificateFingerprint, PublicKeyDer};
 use x509_cert::der::{
     self, Decode, DecodePem, Encode,
     asn1::{BitString, ObjectIdentifier, OctetString},
@@ -43,18 +42,18 @@ use x509_cert::{
 
 use rite_model::params::IssueCertificateParams;
 
+use x509_cert::attr::AttributeTypeAndValue;
+use x509_cert::der::oid::db::rfc4519::COMMON_NAME;
+use x509_cert::der::oid::db::rfc5280::{ID_KP_CODE_SIGNING, ID_KP_SERVER_AUTH};
 use x509_cert::der::oid::db::rfc5912::RSA_ENCRYPTION;
+use x509_cert::der::{Any, asn1::Utf8StringRef};
+use x509_cert::name::{RdnSequence, RelativeDistinguishedName};
 
 use super::issuing_key::BackendIssuingKey;
 use super::oids::{
     sig_profile_for_algorithm, verifiable_algorithm_names, verifiable_sign_algorithm,
 };
-
-/// id-kp-serverAuth OID (1.3.6.1.5.5.7.3.1)
-const ID_KP_SERVER_AUTH: ObjectIdentifier = ObjectIdentifier::new_unwrap("1.3.6.1.5.5.7.3.1");
-
-/// id-kp-codeSigning OID (1.3.6.1.5.5.7.3.3)
-const ID_KP_CODE_SIGNING: ObjectIdentifier = ObjectIdentifier::new_unwrap("1.3.6.1.5.5.7.3.3");
+use super::record;
 
 /// Adapts a [`CertProfile`] to the `x509_cert` builder's profile interface,
 /// carrying the run-specific values the extensions are derived from.
@@ -124,6 +123,13 @@ impl Action for IssueCertificateAction {
         let signing_key_ref = step.required_named_input("signing_key", "issue_certificate")?;
         let csr_ref = step.required_named_input("csr", "issue_certificate")?;
         let issuer_cert_ref = step.named_input("issuer_cert");
+        if issuer_cert_ref.is_some() && typed.issuer_cn.is_some() {
+            return Err(ActionError::Failed(
+                "issue_certificate takes the issuer name from issuer_cert or from issuer_cn, \
+                 not both"
+                    .to_string(),
+            ));
+        }
 
         let signing_key_id = signing_key_ref.artifact_id();
         let signing_key = resolve_backend_key(ctx.artifacts, &signing_key_id).map_err(|e| {
@@ -175,9 +181,13 @@ impl Action for IssueCertificateAction {
         let issuer_name: Name = if let Some(ref ic) = issuer_cert_opt {
             ic.tbs_certificate().subject().clone()
         } else if let Some(cn) = typed.issuer_cn.as_deref() {
-            format!("CN={cn}")
-                .parse()
-                .map_err(|e| ActionError::Failed(format!("Invalid issuer CN: {e}")))?
+            if cn.is_empty() {
+                return Err(ActionError::Failed(
+                    "issuer_cn must not be empty".to_string(),
+                ));
+            }
+            common_name_only(cn)
+                .map_err(|e| ActionError::Failed(format!("Invalid issuer CN '{cn}': {e}")))?
         } else {
             // Self-signed issuance: the issuer is the CSR subject, so the
             // certificate chains to itself (RFC 5280 self-issued).
@@ -271,18 +281,49 @@ impl Action for IssueCertificateAction {
 
         reporter.log(Icon::Checkmark, "Certificate signed")?;
 
+        let fingerprint = CertificateFingerprint::of_der(&cert_der).to_string();
+        // The key has signed, so the operation is recorded even when the
+        // certificate does not read back. The step then fails.
+        let (outputs, read_back_error) = match record::record(&cert_der) {
+            Ok(outputs) => (outputs, None),
+            Err(error) => (
+                serde_json::json!({
+                    "certificate_fingerprint": fingerprint,
+                    "read_back_error": error,
+                }),
+                Some(error),
+            ),
+        };
+        reporter.log(
+            Icon::Info,
+            format!("Certificate fingerprint: {fingerprint}"),
+        )?;
+
+        let mut inputs = serde_json::Map::new();
+        inputs.insert("algorithm".to_string(), evidence_algorithm.into());
+        inputs.insert("profile".to_string(), profile_name.into());
+        inputs.insert("validity_days".to_string(), validity_days.into());
+        inputs.insert(
+            "signing_key".to_string(),
+            signing_key_ref.display_name().into(),
+        );
+        inputs.insert("csr".to_string(), csr_ref.display_name().into());
+        if let Some(issuer_ref) = issuer_cert_ref {
+            inputs.insert("issuer_cert".to_string(), issuer_ref.display_name().into());
+        } else if let Some(cn) = &typed.issuer_cn {
+            inputs.insert("issuer_cn".to_string(), cn.as_str().into());
+        }
         reporter.backend_operation(
             "issue_certificate",
-            json!({
-                "algorithm": evidence_algorithm,
-                "profile": profile_name,
-                "validity_days": validity_days,
-                "signing_key": signing_key_ref.display_name(),
-                "csr": csr_ref.display_name(),
-            }),
-            json!({}),
-            None,
+            inputs.into(),
+            outputs,
+            Some(fingerprint),
         )?;
+        if let Some(error) = read_back_error {
+            return Err(ActionError::Failed(format!(
+                "Issued certificate cannot be read back: {error}"
+            )));
+        }
 
         let artifact = ArtifactValue::Certificate(CertificateDer::new(cert_der).map_err(|e| {
             ActionError::Failed(format!("Issued certificate does not parse back: {e}"))
@@ -368,6 +409,21 @@ fn build_extensions(
     exts.push(build_ski(subject_spki)?);
 
     Ok(exts)
+}
+
+/// A name with one attribute, the common name `cn`.
+///
+/// Built from its parts rather than parsed from `CN=...`: a comma or a plus
+/// sign in `cn` is part of the name, not the start of another attribute.
+fn common_name_only(cn: &str) -> Result<Name, der::Error> {
+    let common_name = AttributeTypeAndValue {
+        oid: COMMON_NAME,
+        value: Any::encode_from(&Utf8StringRef::new(cn)?)?,
+    };
+    let mut rdns = RdnSequence::default();
+    rdns.push(RelativeDistinguishedName::try_from(vec![common_name])?);
+    // `Name` is built only by parsing, from a string or from DER.
+    Name::from_der(&rdns.to_der()?)
 }
 
 /// What a TLS server certificate permits, given its subject's public key type.

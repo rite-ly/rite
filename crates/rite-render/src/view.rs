@@ -1172,6 +1172,20 @@ fn abbrev_of(name: &str) -> String {
 pub struct ReportView {
     /// Ceremony name.
     pub ceremony_name: String,
+    /// SHA-256 digest of the ceremony YAML definition (`CeremonyStarted.template`), if seen.
+    pub definition_digest: Option<String>,
+    /// Short `sha256:<16 hex>` prefix of `definition_digest`.
+    pub definition_digest_short: Option<String>,
+    /// CSS-escaped running footer text for `@page { @bottom-left }`.
+    pub page_footer_css: String,
+    /// Program and version that ran the ceremony (`TranscriptHeader.producer`), if known.
+    pub producer: Option<String>,
+    /// Run identifier (`TranscriptHeader.run_id`), if known.
+    pub run_id: Option<String>,
+    /// Whether the transcript is a dry run (rehearsal).
+    pub dry_run: bool,
+    /// Renderer version note shown only when it differs from `producer` (or when `producer` is absent).
+    pub renderer_note: Option<String>,
     /// Lowercase status slug (drives the status CSS class).
     pub status_slug: String,
     /// Title-cased status label.
@@ -1186,6 +1200,8 @@ pub struct ReportView {
     pub transcript_fingerprint: String,
     /// What a disclosed transcript withholds, when it is one.
     pub withheld: Option<String>,
+    /// Withheld lines outside any step (run-level metadata / closing), grouped by level.
+    pub run_withheld: Vec<WithheldBadgeView>,
     /// Where the run happened, in one line, when the transcript holds it.
     pub platform: Option<String>,
     /// The network measurements, in the order they were recorded.
@@ -1193,20 +1209,102 @@ pub struct ReportView {
     /// What each interface that is not virtual did between the opening and
     /// the closing measurement.
     pub traffic: Vec<TrafficView>,
+    /// Summary of the entropy seed, if recorded.
+    pub entropy_seed: Option<String>,
     /// Failure summary, when the ceremony failed.
     pub failure: Option<FailureView>,
     /// Failed step attempts (retries), across all steps.
     pub attempts: Vec<AttemptView>,
     /// Recorded deviations.
     pub deviations: Vec<DeviationView>,
+    /// Cryptographic backends and hardware devices bound during the run.
+    pub backends: Vec<ReportBackendView>,
+    /// Key inventory (generated, imported, unwrapped, or pre-existing keys).
+    pub keys: Vec<ReportKeyView>,
+    /// Parameters bound at run start.
+    pub parameters: Vec<ParamView>,
+    /// Materials loaded at run start.
+    pub materials: Vec<ReportMaterialView>,
     /// Produced artifacts.
     pub artifacts: Vec<ArtifactView>,
-    /// Distinct roles seen in the log, with abbreviations (legend).
+    /// Declared roles (with assigned people when disclosed) and abbreviations.
     pub roles: Vec<ReportRoleView>,
-    /// Per-step execution log.
-    pub steps: Vec<ExecStepView>,
+    /// Whether the execution log has named acts.
+    pub has_acts: bool,
+    /// Per-step execution log, grouped by act.
+    pub acts: Vec<ReportActView>,
     /// The `rite` version that produced the report.
     pub rite_version: String,
+}
+
+/// A compact inline badge representing one or more withheld transcript lines.
+#[derive(Debug, Clone, Serialize)]
+pub struct WithheldBadgeView {
+    /// Confidentiality level name (`restricted`, `confidential`, …).
+    pub level: String,
+    /// Number of consecutive withheld lines at this level.
+    pub count: usize,
+}
+
+/// A bound backend or hardware device in a report.
+#[derive(Debug, Clone, Serialize)]
+pub struct ReportBackendView {
+    /// Backend name in the ceremony.
+    pub name: String,
+    /// Provider kind.
+    pub provider: String,
+    /// Device or software identity string.
+    pub identity: String,
+}
+
+/// One entry in the report's key inventory.
+#[derive(Debug, Clone, Serialize)]
+pub struct ReportKeyView {
+    /// How this key entered the ceremony.
+    pub origin: crate::report::KeyOrigin,
+    /// Step label where the key was created or bound, if any.
+    pub step_label: Option<String>,
+    /// Backend holding the key.
+    pub backend: String,
+    /// Backend key id or slot, if recorded.
+    pub key_id: Option<String>,
+    /// Key algorithm, if recorded.
+    pub algorithm: Option<String>,
+    /// SPKI SHA-256 fingerprint, if recorded.
+    pub fingerprint: Option<String>,
+    /// Flattened key generation / policy settings.
+    pub settings: Vec<KeyValueView>,
+    /// Hardware attestation note, if corroborated by `KeyAttested`.
+    pub attested: Option<String>,
+}
+
+/// A loaded material in the run-inputs section of a report.
+#[derive(Debug, Clone, Serialize)]
+pub struct ReportMaterialView {
+    /// Material id.
+    pub name: String,
+    /// Physical / pre-provisioned identifier, if any.
+    pub identifier: Option<String>,
+    /// File SHA-256 digest, if disclosed.
+    pub digest: Option<String>,
+}
+
+/// A key-value row used in report operations and key settings.
+#[derive(Debug, Clone, Serialize)]
+pub struct KeyValueView {
+    /// Field key.
+    pub key: String,
+    /// Display value.
+    pub value: String,
+}
+
+/// An act grouping steps in the report execution log.
+#[derive(Debug, Clone, Serialize)]
+pub struct ReportActView {
+    /// Act label, if named acts were recorded.
+    pub label: Option<String>,
+    /// Steps executed in this act.
+    pub steps: Vec<ExecStepView>,
 }
 
 /// The line a report of a disclosed transcript carries on its face.
@@ -1347,6 +1445,8 @@ pub struct FailureView {
 /// A failed step attempt (a retry) in a report.
 #[derive(Debug, Clone, Serialize)]
 pub struct AttemptView {
+    /// Step label, when known.
+    pub step_label: String,
     /// Step that failed.
     pub step_id: String,
     /// 1-based attempt number within the step.
@@ -1366,6 +1466,8 @@ pub struct AttemptView {
 pub struct DeviationView {
     /// Formatted timestamp.
     pub recorded: String,
+    /// Step label, when recorded inside a step.
+    pub step_label: Option<String>,
     /// Step id (may be empty).
     pub step_id: String,
     /// Verbatim deviation text.
@@ -1377,6 +1479,10 @@ pub struct DeviationView {
 pub struct ArtifactView {
     /// Artifact name.
     pub name: String,
+    /// Declared file kind, if recorded.
+    pub kind: Option<String>,
+    /// Producing step label, when known.
+    pub step_label: Option<String>,
     /// Producing step id.
     pub step_id: String,
     /// File name under the run's `artifacts/` directory.
@@ -1392,6 +1498,56 @@ pub struct ReportRoleView {
     pub name: String,
     /// Short abbreviation, unique within the report.
     pub abbrev: String,
+    /// Assigned person, when disclosed.
+    pub person: Option<String>,
+}
+
+/// Visual discriminator for an evidence item inside a step in the execution log.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum StepEventKind {
+    /// A human attestation statement.
+    Attestation,
+    /// A substantive human prompt response.
+    Prompt,
+    /// A backend cryptographic operation.
+    Operation,
+    /// A verified hardware key attestation.
+    KeyAttested,
+    /// A CMS/key-wrapping recipient record.
+    WrapRecipient,
+    /// Deterministic entropy drawn during the step.
+    Entropy,
+    /// Recorded machine/environment details.
+    MachineInfo,
+    /// One or more withheld transcript lines.
+    Withheld,
+}
+
+/// One evidence item inside a step in the execution log.
+#[derive(Debug, Clone, Serialize)]
+pub struct StepEventView {
+    /// Discriminator for template rendering.
+    pub kind: StepEventKind,
+    /// Primary title/label (e.g. operation kind, prompt question, attestation role).
+    pub title: String,
+    /// Secondary detail (e.g. statement text, prompt answer, backend name).
+    pub detail: Option<String>,
+    /// Optional badge (e.g. `"secret"`, `"pinned"`, `"trusted root"`, level name).
+    pub badge: Option<String>,
+    /// Optional structured key-value rows.
+    pub rows: Vec<KeyValueView>,
+    /// Optional requirement checks (`label`, `met`).
+    pub checks: Vec<CheckView>,
+}
+
+/// A pass/fail check item inside a `KeyAttested` event.
+#[derive(Debug, Clone, Serialize)]
+pub struct CheckView {
+    /// Requirement label and observed value.
+    pub label: String,
+    /// Whether the requirement passed.
+    pub met: bool,
 }
 
 /// A per-step row in the report execution log.
@@ -1405,17 +1561,20 @@ pub struct ExecStepView {
     pub role: String,
     /// Role abbreviation, matching the roles legend.
     pub role_abbrev: String,
-    /// Formatted start timestamp.
-    pub started: String,
-    /// Formatted completion timestamp, if any.
-    pub completed: Option<String>,
-    /// Outcome summary.
+    /// Compact UTC time range (`HH:MM:SS` or `HH:MM:SS–HH:MM:SS`).
+    pub time_range: String,
+    /// Status slug (`completed`, `in_progress`, …).
+    pub status_slug: String,
+    /// Human-readable outcome text.
     pub outcome: String,
+    /// Evidence items recorded during this step.
+    pub events: Vec<StepEventView>,
 }
 
 impl ReportView {
     /// Build a report view from extracted report data.
     #[must_use]
+    #[allow(clippy::too_many_lines)]
     pub fn from_data(data: &crate::report::ReportData) -> Self {
         let status_slug = status_slug(data.status).to_string();
         let status_display = capitalize_words(&status_slug.replace('_', " "));
@@ -1424,6 +1583,7 @@ impl ReportView {
             .iter()
             .map(|d| DeviationView {
                 recorded: format_datetime(&d.recorded_at),
+                step_label: d.step_label.clone(),
                 step_id: d.step_id.clone(),
                 text: d.text.clone(),
             })
@@ -1433,6 +1593,8 @@ impl ReportView {
             .iter()
             .map(|a| ArtifactView {
                 name: a.name.clone(),
+                kind: a.kind.clone(),
+                step_label: a.step_label.clone(),
                 step_id: a.step_id.clone(),
                 file: a.file.clone(),
                 digest: a.digest.clone(),
@@ -1443,6 +1605,7 @@ impl ReportView {
             .iter()
             .flat_map(|s| {
                 s.attempts.iter().map(move |a| AttemptView {
+                    step_label: s.label.clone(),
                     step_id: s.step_id.clone(),
                     attempt: a.attempt,
                     class: error_class_label(a.class).to_string(),
@@ -1452,11 +1615,19 @@ impl ReportView {
                 })
             })
             .collect();
-        // The report is transcript-only, so roles come from the names recorded
-        // in the log. Abbreviate them with the same helpers the script uses, so
-        // a run's report and its script agree on `CO`, `Wi`, and so on.
+
+        // Build roles from `RoleDeclared`/`RoleAssigned` first (preserving declaration
+        // order and assigned people), then append any role names seen only on steps.
         let mut used = HashSet::new();
-        let mut roles: Vec<ReportRoleView> = Vec::new();
+        let mut roles: Vec<ReportRoleView> = data
+            .roles
+            .iter()
+            .map(|r| ReportRoleView {
+                name: r.name.clone(),
+                abbrev: unique_abbrev(&abbrev_of(&r.name), &mut used),
+                person: r.person.clone(),
+            })
+            .collect();
         for name in data.steps.iter().map(|s| &s.role) {
             if roles.iter().any(|r| &r.name == name) {
                 continue;
@@ -1464,6 +1635,7 @@ impl ReportView {
             roles.push(ReportRoleView {
                 name: name.clone(),
                 abbrev: unique_abbrev(&abbrev_of(name), &mut used),
+                person: None,
             });
         }
         let abbrev_by_name: HashMap<&str, &str> = roles
@@ -1471,32 +1643,135 @@ impl ReportView {
             .map(|r| (r.name.as_str(), r.abbrev.as_str()))
             .collect();
 
-        let steps = data
-            .steps
+        let backends = data
+            .backends
             .iter()
-            .map(|s| {
-                let outcome = match &s.outcome_message {
-                    Some(msg) => format!("{}, {msg}", s.outcome_status),
-                    None => s.outcome_status.clone(),
-                };
-                ExecStepView {
-                    step_id: s.step_id.clone(),
-                    label: s.label.clone(),
-                    role_abbrev: abbrev_by_name
-                        .get(s.role.as_str())
-                        .copied()
-                        .unwrap_or_default()
-                        .to_string(),
-                    role: s.role.clone(),
-                    started: format_datetime(&s.started_at),
-                    completed: s.completed_at.as_ref().map(format_datetime),
-                    outcome,
+            .map(|b| ReportBackendView {
+                name: b.name.clone(),
+                provider: b.provider.clone(),
+                identity: b.identity.clone(),
+            })
+            .collect();
+
+        let keys = data
+            .keys
+            .iter()
+            .map(|k| ReportKeyView {
+                origin: k.origin,
+                step_label: k.step_label.clone(),
+                backend: k.backend.clone(),
+                key_id: k.key_id.clone(),
+                algorithm: k.algorithm.clone(),
+                fingerprint: k.fingerprint.clone(),
+                settings: k
+                    .settings
+                    .iter()
+                    .map(|(key, value)| KeyValueView {
+                        key: key.clone(),
+                        value: value.clone(),
+                    })
+                    .collect(),
+                attested: k.attested.clone(),
+            })
+            .collect();
+
+        let parameters = data
+            .parameters
+            .iter()
+            .map(|p| {
+                let is_digest = is_sha256_digest(&p.value);
+                ParamView {
+                    label: capitalize_words(&p.name.replace('_', " ")),
+                    value: p.value.clone(),
+                    is_digest,
                 }
             })
             .collect();
 
+        let materials = data
+            .materials
+            .iter()
+            .map(|m| ReportMaterialView {
+                name: m.name.clone(),
+                identifier: m.identifier.clone(),
+                digest: m.digest.clone(),
+            })
+            .collect();
+
+        let run_withheld = data
+            .run_withheld
+            .iter()
+            .map(|w| WithheldBadgeView {
+                level: w.level.clone(),
+                count: w.count,
+            })
+            .collect();
+
+        let has_acts = data.steps.iter().any(|s| s.act_label.is_some());
+        let mut acts: Vec<ReportActView> = Vec::new();
+        let mut last_act_id: Option<&str> = None;
+        for s in &data.steps {
+            let outcome = s
+                .outcome_message
+                .clone()
+                .unwrap_or_else(|| capitalize_words(&s.outcome_status.replace('_', " ")));
+            let step_view = ExecStepView {
+                step_id: s.step_id.clone(),
+                label: s.label.clone(),
+                role_abbrev: abbrev_by_name
+                    .get(s.role.as_str())
+                    .copied()
+                    .unwrap_or_default()
+                    .to_string(),
+                role: s.role.clone(),
+                time_range: format_time_range(&s.started_at, s.completed_at.as_ref()),
+                status_slug: s.outcome_status.clone(),
+                outcome,
+                events: s.events.iter().map(step_event_view).collect(),
+            };
+            let current_act_id = s.act_id.as_deref();
+            if let Some(last) = acts.last_mut()
+                && last_act_id == current_act_id
+                && last.label == s.act_label
+            {
+                last.steps.push(step_view);
+            } else {
+                last_act_id = current_act_id;
+                acts.push(ReportActView {
+                    label: s.act_label.clone(),
+                    steps: vec![step_view],
+                });
+            }
+        }
+
+        let definition_digest_short = data.definition_digest.as_deref().map(short_digest);
+        let fp_short = short_digest(&data.transcript_fingerprint);
+        let title_for_footer = if data.ceremony_name.is_empty() {
+            "Ceremony Report"
+        } else {
+            data.ceremony_name.as_str()
+        };
+        let page_footer_css = css_string_escape(&format!(
+            "{} \u{00b7} {fp_short}",
+            truncate_chars(title_for_footer, 48)
+        ));
+
+        let rite_version = env!("CARGO_PKG_VERSION").to_string();
+        let expected_producer = format!("rite {rite_version}");
+        let renderer_note = match data.run_meta.producer.as_deref() {
+            Some(p) if p == expected_producer => None,
+            _ => Some(expected_producer),
+        };
+
         Self {
             ceremony_name: data.ceremony_name.clone(),
+            definition_digest: data.definition_digest.clone(),
+            definition_digest_short,
+            page_footer_css,
+            producer: data.run_meta.producer.clone(),
+            run_id: data.run_meta.run_id.clone(),
+            dry_run: data.run_meta.dry_run,
+            renderer_note,
             status_slug,
             status_display,
             started: format_datetime(&data.started_at),
@@ -1506,9 +1781,11 @@ impl ReportView {
                 .map(crate::report::data::format_duration),
             transcript_fingerprint: data.transcript_fingerprint.clone(),
             withheld: data.withheld.as_ref().map(withheld_notice),
+            run_withheld,
             platform: data.platform.as_ref().map(ToString::to_string),
             network: data.network.iter().map(MeasurementView::from).collect(),
             traffic: traffic(&data.network),
+            entropy_seed: data.entropy_seed.clone(),
             failure: data.failure.as_ref().map(|f| FailureView {
                 class: error_class_label(f.class).to_string(),
                 kind: f.kind.clone(),
@@ -1516,11 +1793,179 @@ impl ReportView {
             }),
             attempts,
             deviations,
+            backends,
+            keys,
+            parameters,
+            materials,
             artifacts,
             roles,
-            steps,
-            rite_version: env!("CARGO_PKG_VERSION").to_string(),
+            has_acts,
+            acts,
+            rite_version,
         }
+    }
+}
+
+#[allow(clippy::too_many_lines)]
+fn step_event_view(ev: &crate::report::ReportStepEvent) -> StepEventView {
+    use crate::report::ReportStepEvent;
+    match ev {
+        ReportStepEvent::Attestation { role, statement } => StepEventView {
+            kind: StepEventKind::Attestation,
+            title: role.clone(),
+            detail: Some(statement.clone()),
+            badge: None,
+            rows: Vec::new(),
+            checks: Vec::new(),
+        },
+        ReportStepEvent::Prompt {
+            label,
+            answer,
+            secret,
+        } => StepEventView {
+            kind: StepEventKind::Prompt,
+            title: label.clone(),
+            detail: Some(answer.clone()),
+            badge: secret.then(|| "not recorded".to_string()),
+            rows: Vec::new(),
+            checks: Vec::new(),
+        },
+        ReportStepEvent::Operation {
+            kind,
+            backend,
+            inputs,
+            outputs,
+            fingerprint,
+        } => {
+            let mut rows: Vec<KeyValueView> = inputs
+                .iter()
+                .map(|(k, v)| KeyValueView {
+                    key: k.clone(),
+                    value: v.clone(),
+                })
+                .collect();
+            for (k, v) in outputs {
+                // Avoid duplicating the fingerprint when already shown via `fingerprint`.
+                if fingerprint.as_deref() == Some(v.as_str()) {
+                    continue;
+                }
+                rows.push(KeyValueView {
+                    key: format!("out.{k}"),
+                    value: v.clone(),
+                });
+            }
+            if let Some(fp) = fingerprint {
+                rows.push(KeyValueView {
+                    key: "fingerprint".to_string(),
+                    value: fp.clone(),
+                });
+            }
+            StepEventView {
+                kind: StepEventKind::Operation,
+                title: kind.clone(),
+                detail: backend.clone(),
+                badge: None,
+                rows,
+                checks: Vec::new(),
+            }
+        }
+        ReportStepEvent::KeyAttested {
+            format,
+            anchor,
+            key,
+            claims,
+            requirements,
+        } => {
+            let mut rows = vec![KeyValueView {
+                key: "key".to_string(),
+                value: key.clone(),
+            }];
+            for (k, v) in claims {
+                rows.push(KeyValueView {
+                    key: k.clone(),
+                    value: v.clone(),
+                });
+            }
+            StepEventView {
+                kind: StepEventKind::KeyAttested,
+                title: format.clone(),
+                detail: None,
+                badge: Some(anchor.clone()),
+                rows,
+                checks: requirements
+                    .iter()
+                    .map(|(label, met)| CheckView {
+                        label: label.clone(),
+                        met: *met,
+                    })
+                    .collect(),
+            }
+        }
+        ReportStepEvent::WrapRecipient {
+            source,
+            fingerprint,
+            declared,
+        } => StepEventView {
+            kind: StepEventKind::WrapRecipient,
+            title: source.clone(),
+            detail: Some(fingerprint.clone()),
+            badge: Some(if *declared { "pinned" } else { "recorded" }.to_string()),
+            rows: Vec::new(),
+            checks: Vec::new(),
+        },
+        ReportStepEvent::EntropyDrawn { path, value } => StepEventView {
+            kind: StepEventKind::Entropy,
+            title: path.clone(),
+            detail: Some(value.clone()),
+            badge: None,
+            rows: Vec::new(),
+            checks: Vec::new(),
+        },
+        ReportStepEvent::MachineInfo { fields } => StepEventView {
+            kind: StepEventKind::MachineInfo,
+            title: "machine_info".to_string(),
+            detail: None,
+            badge: None,
+            rows: fields
+                .iter()
+                .map(|(k, v)| KeyValueView {
+                    key: k.clone(),
+                    value: v.clone(),
+                })
+                .collect(),
+            checks: Vec::new(),
+        },
+        ReportStepEvent::Withheld { level, count } => StepEventView {
+            kind: StepEventKind::Withheld,
+            title: if *count == 1 {
+                format!("redacted \u{00b7} {level}")
+            } else {
+                format!("{count} redacted \u{00b7} {level}")
+            },
+            detail: None,
+            badge: Some(level.clone()),
+            rows: Vec::new(),
+            checks: Vec::new(),
+        },
+    }
+}
+
+fn format_time_range(start: &EventTime, end: Option<&EventTime>) -> String {
+    let s_ts = start.timestamp();
+    let s = s_ts.strftime("%H:%M:%S").to_string();
+    match end {
+        Some(e) => {
+            let e_ts = e.timestamp();
+            if s_ts.as_second() == e_ts.as_second() {
+                s
+            } else if s_ts.strftime("%Y-%m-%d").to_string() == e_ts.strftime("%Y-%m-%d").to_string()
+            {
+                format!("{s}\u{2013}{}", e_ts.strftime("%H:%M:%S"))
+            } else {
+                format!("{s}\u{2013}{}", e_ts.strftime("%Y-%m-%d %H:%M:%S"))
+            }
+        }
+        None => format!("{s}\u{2013}\u{2026}"),
     }
 }
 
@@ -1554,8 +1999,8 @@ fn format_datetime(dt: &EventTime) -> String {
 mod tests {
     use super::{
         ScriptView, SpecParamKind, StepPromptKind, abbrev_of, css_string_escape,
-        flatten_spec_param, render_digest_html, render_expr_text, render_prose_html, short_digest,
-        traffic, truncate_chars,
+        flatten_spec_param, format_time_range, render_digest_html, render_expr_text,
+        render_prose_html, short_digest, traffic, truncate_chars,
     };
     use rite_model::expression::{ExprValue, Expression, Literal, RefType, Reference, StringPart};
 
@@ -1847,5 +2292,32 @@ sections:
         let (prose, prompt) = super::step_prose_and_prompt(&bare_attest, &ceremony);
         assert!(!prose.is_empty());
         assert!(prompt.is_none());
+    }
+
+    #[test]
+    fn format_time_range_handles_same_second_span_midnight_and_open_step() {
+        let t0: rite_model::EventTime = "2026-12-10T14:00:05.000000Z".parse().unwrap();
+        let t1: rite_model::EventTime = "2026-12-10T14:00:05.900000Z".parse().unwrap();
+        let t2: rite_model::EventTime = "2026-12-10T14:01:12.000000Z".parse().unwrap();
+        let t_next_day_same_clock: rite_model::EventTime =
+            "2026-12-11T14:00:05.000000Z".parse().unwrap();
+        let t_late: rite_model::EventTime = "2026-12-10T23:59:50.000000Z".parse().unwrap();
+        let t_after_midnight: rite_model::EventTime =
+            "2026-12-11T00:00:10.000000Z".parse().unwrap();
+
+        assert_eq!(format_time_range(&t0, Some(&t1)), "14:00:05");
+        assert_eq!(
+            format_time_range(&t0, Some(&t2)),
+            "14:00:05\u{2013}14:01:12"
+        );
+        assert_eq!(
+            format_time_range(&t0, Some(&t_next_day_same_clock)),
+            "14:00:05\u{2013}2026-12-11 14:00:05"
+        );
+        assert_eq!(
+            format_time_range(&t_late, Some(&t_after_midnight)),
+            "23:59:50\u{2013}2026-12-11 00:00:10"
+        );
+        assert_eq!(format_time_range(&t0, None), "14:00:05\u{2013}\u{2026}");
     }
 }

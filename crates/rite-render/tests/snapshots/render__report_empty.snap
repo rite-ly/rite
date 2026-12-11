@@ -769,6 +769,129 @@ ul.duty-items li {
 .summary-box p {
   margin: 4px 0;
 }
+.disclosure-notice {
+  margin: 9px 0 0 !important;
+  padding-top: 7px;
+  border-top: 1px solid var(--hair);
+  font-size: 0.86rem;
+  color: #6b4b00;
+}
+.dry-run-notice {
+  margin: 0 0 9px !important;
+  padding-bottom: 7px;
+  border-bottom: 1px solid var(--hair);
+  font-size: 0.86rem;
+  color: #6b4b00;
+}
+.failure-notice {
+  margin: 9px 0 0 !important;
+  padding-top: 7px;
+  border-top: 1px solid var(--hair);
+  font-size: 0.86rem;
+  color: #9a1f1f;
+}
+.where-it-ran p {
+  break-inside: avoid;
+}
+table.artifacts .item-kind {
+  display: block;
+  font-size: 0.86em;
+}
+.key-inventory {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin: 10px 0 16px;
+}
+.key-card {
+  border: 1px solid var(--hair);
+  border-left: 3px solid var(--accent);
+  padding: 9px 13px 10px;
+  background: var(--paper);
+  page-break-inside: avoid;
+}
+.key-card-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 9px;
+  margin-bottom: 4px;
+}
+.key-algo {
+  font-family: "SF Mono", "DejaVu Sans Mono", Menlo, Consolas, monospace;
+  font-weight: 700;
+  font-size: 0.84rem;
+  color: var(--accent);
+}
+.key-origin {
+  font-family: "SF Mono", "DejaVu Sans Mono", Menlo, Consolas, monospace;
+  font-size: 0.68rem;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--muted);
+  border: 1px solid var(--hair);
+  border-radius: 2px;
+  padding: 0 5px;
+}
+.key-attested-badge {
+  font-family: "SF Mono", "DejaVu Sans Mono", Menlo, Consolas, monospace;
+  font-size: 0.68rem;
+  color: #1f6b2e;
+  border: 1px solid #1f6b2e;
+  border-radius: 2px;
+  padding: 0 5px;
+}
+.report-kv {
+  margin: 6px 0 12px !important;
+}
+.exec-time {
+  width: 72px;
+  font-family: "SF Mono", "DejaVu Sans Mono", Menlo, Consolas, monospace;
+  font-size: 0.72rem;
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
+  white-space: nowrap;
+}
+.exec-outcome {
+  margin-bottom: 3px;
+}
+.report-human {
+  margin: 4px 0 0;
+  font-size: 0.86rem;
+  color: #333;
+}
+.req-checks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  margin-top: 4px;
+  padding-left: 8px;
+  font-family: "SF Mono", "DejaVu Sans Mono", Menlo, Consolas, monospace;
+  font-size: 0.72rem;
+}
+.req-met {
+  color: #1f6b2e;
+}
+.req-failed {
+  color: #9a1f1f;
+  font-weight: 700;
+}
+.redacted-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 6px;
+}
+.redacted-pill {
+  display: inline-block;
+  font-family: "SF Mono", "DejaVu Sans Mono", Menlo, Consolas, monospace;
+  font-size: 0.7rem;
+  color: var(--muted);
+  background: var(--tint);
+  border: 1px dashed var(--muted);
+  border-radius: 2px;
+  padding: 1px 6px;
+}
 .deviations,
 .attempts {
   border-left: 3px solid #9a1f1f;
@@ -776,6 +899,14 @@ ul.duty-items li {
 .deviations thead th,
 .attempts thead th {
   border-bottom-color: #9a1f1f;
+}
+.deviations td:first-child,
+.attempts td:first-child {
+  font-family: "SF Mono", "DejaVu Sans Mono", Menlo, Consolas, monospace;
+  font-size: 0.76rem;
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
+  white-space: nowrap;
 }
 code, .hash {
   font-family: "SF Mono", "DejaVu Sans Mono", Menlo, Consolas, monospace;
@@ -808,19 +939,7 @@ code, .hash {
   letter-spacing: 0.06em;
 }
 
-/* === Print === */
-@page {
-  margin: 14mm 14mm 16mm;
-  /* Page numbers via @page margin boxes. Rendered by WeasyPrint/Prince;
-     Chromium ignores these, where page numbers come from the browser's
-     own print headers/footers instead. */
-  @bottom-right {
-    content: counter(page) " / " counter(pages);
-    font-family: Georgia, "Times New Roman", serif;
-    font-size: 9pt;
-    color: #5b5b5b;
-  }
-}
+/* === Narrow screen (IDE live preview pane) === */
 @media screen and (max-width: 540px) {
   body {
     padding: 18px 16px 28px;
@@ -853,6 +972,10 @@ code, .hash {
     margin-bottom: 4px;
   }
   .val-origin {
+    white-space: normal;
+  }
+  .deviations td:first-child,
+  .attempts td:first-child {
     white-space: normal;
   }
 }
@@ -922,6 +1045,16 @@ code, .hash {
 }
 
   </style>
+  <style>
+@page {
+  @bottom-left {
+    content: "Ceremony Report · sha256:deadbeef";
+    font-family: Georgia, "Times New Roman", serif;
+    font-size: 8.5pt;
+    color: #5b5b5b;
+  }
+}
+  </style>
 </head>
 <body class="theme-formal report">
   <header class="doc-header">
@@ -930,11 +1063,18 @@ code, .hash {
   </header>
 
   <div class="summary-box">
-    <p><strong>Status:</strong> <span class="status-in_progress">In Progress</span></p>
-    <p><strong>Started:</strong> [DATETIME]</p>
-    <p><strong>Transcript fingerprint:</strong> <code>sha256:deadbeef</code></p>
+    <dl class="meta-grid">
+      <dt>Status</dt>
+      <dd><span class="status-in_progress">In Progress</span></dd>
+      <dt>Started</dt>
+      <dd>[DATETIME]</dd>
+      <dt>Transcript</dt>
+      <dd><code class="digest">sha256:deadbeef</code></dd>
+    </dl>
   </div>
-
-  <div class="report-footer">Generated by Rite v[VERSION]</div>
+  <section class="where-it-ran">
+    <h2>Where It Ran</h2>
+    <p><strong>Rite:</strong> report rendered by rite [VERSION]</p>
+  </section>
 </body>
 </html>

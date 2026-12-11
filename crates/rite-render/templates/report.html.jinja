@@ -9,6 +9,16 @@
 {%- if branding.accent %}
   <style>:root { --accent: {{ branding.accent }}; }</style>
 {%- endif %}
+  <style>
+@page {
+  @bottom-left {
+    content: "{{ report.page_footer_css | safe }}";
+    font-family: Georgia, "Times New Roman", serif;
+    font-size: 8.5pt;
+    color: #5b5b5b;
+  }
+}
+  </style>
 </head>
 <body class="theme-{{ theme }} report">
   <header class="doc-header">
@@ -23,100 +33,298 @@
   </header>
 
   <div class="summary-box">
-    <p><strong>Status:</strong> <span class="status-{{ report.status_slug }}">{{ report.status_display }}</span></p>
-    <p><strong>Started:</strong> {{ report.started }}</p>
+{%- if report.dry_run %}
+    <p class="dry-run-notice"><strong>Rehearsal (dry run):</strong> This record was produced by a dry run and is not evidence of a ceremony.</p>
+{%- endif %}
+    <dl class="meta-grid">
+      <dt>Status</dt>
+      <dd><span class="status-{{ report.status_slug }}">{{ report.status_display }}</span></dd>
+      <dt>Started</dt>
+      <dd>{{ report.started }}</dd>
 {%- if report.completed %}
-    <p><strong>Completed:</strong> {{ report.completed }}</p>
+      <dt>Completed</dt>
+      <dd>{{ report.completed }}{% if report.duration %} <span class="meta-muted">({{ report.duration }})</span>{% endif %}</dd>
 {%- endif %}
-{%- if report.duration %}
-    <p><strong>Duration:</strong> {{ report.duration }}</p>
+{%- if report.definition_digest %}
+      <dt>Definition</dt>
+      <dd><code class="digest">{{ report.definition_digest | digest }}</code></dd>
 {%- endif %}
-    <p><strong>Transcript fingerprint:</strong> <code>{{ report.transcript_fingerprint }}</code></p>
+      <dt>Transcript</dt>
+      <dd><code class="digest">{{ report.transcript_fingerprint | digest }}</code></dd>
+    </dl>
 {%- if report.withheld %}
-    <p><strong>Disclosure:</strong> {{ report.withheld }}</p>
+    <p class="disclosure-notice"><strong>Disclosure:</strong> {{ report.withheld }}</p>
 {%- endif %}
 {%- if report.failure %}
-    <p><strong>Failure:</strong> {{ report.failure.message }} ({{ report.failure.kind }}, {{ report.failure.class }})</p>
+    <p class="failure-notice"><strong>Failure:</strong> {{ report.failure.message }} (<code>{{ report.failure.kind }}</code>, {{ report.failure.class }})</p>
 {%- endif %}
   </div>
 
-{%- if report.platform or report.network %}
-  <h2>Where It Ran</h2>
+{%- if report.roles %}
+  <section>
+    <h2>Roles</h2>
+    <ul class="roles">
+{%- for r in report.roles %}
+      <li><span class="role-abbrev">{{ r.abbrev }}</span> <strong>{{ r.name }}</strong>{% if r.person %} <span class="role-person">{{ r.person }}</span>{% endif %}</li>
+{%- endfor %}
+    </ul>
+{%- if report.run_withheld %}
+    <div class="redacted-row">
+{%- for w in report.run_withheld %}
+      <span class="redacted-pill">{% if w.count == 1 %}redacted &middot; {{ w.level }}{% else %}{{ w.count }} redacted &middot; {{ w.level }}{% endif %}</span>
+{%- endfor %}
+    </div>
+{%- endif %}
+  </section>
+{%- endif %}
+
+{%- if report.backends %}
+  <section>
+    <h2>Devices &amp; Backends</h2>
+    <table class="backends">
+      <thead><tr><th>Backend</th><th>Provider</th><th>Reported Identity</th></tr></thead>
+      <tbody>
+{%- for b in report.backends %}
+        <tr><td><strong>{{ b.name }}</strong></td><td><span class="item-kind">{{ b.provider }}</span></td><td><code class="digest">{{ b.identity }}</code></td></tr>
+{%- endfor %}
+      </tbody>
+    </table>
+  </section>
+{%- endif %}
+
+{%- if report.keys %}
+  <section>
+    <h2>Key Inventory</h2>
+    <div class="key-inventory">
+{%- for k in report.keys %}
+      <div class="key-card">
+        <div class="key-card-head">
+          <span class="key-algo">{{ k.algorithm if k.algorithm else "Key" }}</span>
+          <span class="key-origin">{{ k.origin }}</span>
+          <span class="spec-meta">on <code>{{ k.backend }}</code></span>
+{%- if k.step_label %}
+          <span class="spec-meta">step {{ k.step_label }}</span>
+{%- endif %}
+{%- if k.attested %}
+          <span class="key-attested-badge">attested: {{ k.attested }}</span>
+{%- endif %}
+        </div>
+        <dl class="spec-params">
+{%- if k.key_id %}
+          <dt>key_id</dt><dd><code class="val-literal">{{ k.key_id }}</code></dd>
+{%- endif %}
+{%- if k.fingerprint %}
+          <dt>spki_sha256</dt><dd><code class="digest val-literal">{{ k.fingerprint | digest }}</code></dd>
+{%- endif %}
+{%- for s in k.settings %}
+          <dt>{{ s.key }}</dt><dd><code class="val-literal">{{ s.value | digest }}</code></dd>
+{%- endfor %}
+        </dl>
+      </div>
+{%- endfor %}
+    </div>
+  </section>
+{%- endif %}
+
+{%- if report.parameters or report.materials %}
+  <section>
+    <h2>Run Inputs</h2>
+{%- if report.parameters %}
+    <h3>Parameters</h3>
+    <dl class="spec-params report-kv">
+{%- for p in report.parameters %}
+      <dt>{{ p.label }}</dt><dd>{% if p.is_digest %}<code class="digest val-literal">{{ p.value | digest }}</code>{% else %}<code class="val-literal">{{ p.value }}</code>{% endif %}</dd>
+{%- endfor %}
+    </dl>
+{%- endif %}
+{%- if report.materials %}
+    <h3>Materials</h3>
+    <ul class="outputs">
+{%- for m in report.materials %}
+      <li><strong>{{ m.name }}</strong>{% if m.identifier %} <span class="item-id">{{ m.identifier }}</span>{% endif %}{% if m.digest %}<span class="item-desc"><code class="digest">{{ m.digest | digest }}</code></span>{% endif %}</li>
+{%- endfor %}
+    </ul>
+{%- endif %}
+  </section>
+{%- endif %}
+
+{%- if report.producer or report.renderer_note or report.platform or report.network or report.entropy_seed %}
+  <section class="where-it-ran">
+    <h2>Where It Ran</h2>
+{%- if report.producer or report.renderer_note %}
+    <p><strong>Rite:</strong> {% if report.producer %}<code>{{ report.producer }}</code>{% if report.run_id %} <span class="meta-muted">(run <code>{{ report.run_id }}</code>)</span>{% endif %}{% if report.renderer_note %} &middot; <span class="meta-muted">report rendered by {{ report.renderer_note }}</span>{% endif %}{% else %}report rendered by {{ report.renderer_note }}{% endif %}</p>
+{%- endif %}
 {%- if report.platform %}
-  <p><strong>Platform:</strong> {{ report.platform }}</p>
+    <p><strong>Platform:</strong> {{ report.platform }}</p>
+{%- endif %}
+{%- if report.entropy_seed %}
+    <p><strong>Entropy:</strong> <code>{{ report.entropy_seed }}</code></p>
 {%- endif %}
 {%- for m in report.network %}
-  <p><strong>Network at {{ m.moment }}</strong> ({{ m.recorded }}): {{ m.summary }}</p>
+    <p><strong>Network at {{ m.moment }}</strong> ({{ m.recorded }}): {{ m.summary }}</p>
 {%- endfor %}
 {%- if report.traffic %}
-  <table class="traffic">
-    <thead><tr><th>Interface</th><th>Kind</th><th>At opening</th><th>At closing</th><th>Between the two</th></tr></thead>
-    <tbody>
+    <table class="traffic">
+      <thead><tr><th>Interface</th><th>Kind</th><th>At opening</th><th>At closing</th><th>Between the two</th></tr></thead>
+      <tbody>
 {%- for t in report.traffic %}
-      <tr><td><code>{{ t.name }}</code></td><td>{{ t.kind }}</td><td>{{ t.opening }}</td><td>{{ t.closing }}</td><td>{{ t.moved }}</td></tr>
+        <tr><td><code>{{ t.name }}</code></td><td>{{ t.kind }}</td><td>{{ t.opening }}</td><td>{{ t.closing }}</td><td>{{ t.moved }}</td></tr>
 {%- endfor %}
-    </tbody>
-  </table>
+      </tbody>
+    </table>
 {%- endif %}
+  </section>
 {%- endif %}
 
 {%- if report.attempts %}
-  <h2>Failed Attempts</h2>
-  <table class="attempts">
-    <thead><tr><th>Recorded</th><th>Step</th><th>Attempt</th><th>Class</th><th>Error</th></tr></thead>
-    <tbody>
+  <section>
+    <h2>Failed Attempts</h2>
+    <table class="attempts">
+      <thead><tr><th>Recorded</th><th class="step-num">Step</th><th>Attempt</th><th>Class</th><th>Error</th></tr></thead>
+      <tbody>
 {%- for a in report.attempts %}
-      <tr><td>{{ a.recorded }}</td><td><code>{{ a.step_id }}</code></td><td>{{ a.attempt }}</td><td>{{ a.class }}</td><td>{{ a.message }} ({{ a.kind }})</td></tr>
+        <tr><td>{{ a.recorded }}</td><td class="step-num">{{ a.step_label }}</td><td>{{ a.attempt }}</td><td>{{ a.class }}</td><td>{{ a.message }} (<code>{{ a.kind }}</code>)</td></tr>
 {%- endfor %}
-    </tbody>
-  </table>
+      </tbody>
+    </table>
+  </section>
 {%- endif %}
 
 {%- if report.deviations %}
-  <h2>Deviations</h2>
-  <table class="deviations">
-    <thead><tr><th>Recorded</th><th>Step</th><th>Note</th></tr></thead>
-    <tbody>
+  <section>
+    <h2>Deviations</h2>
+    <table class="deviations">
+      <thead><tr><th>Recorded</th><th class="step-num">Step</th><th>Note</th></tr></thead>
+      <tbody>
 {%- for d in report.deviations %}
-      <tr><td>{{ d.recorded }}</td><td><code>{{ d.step_id }}</code></td><td>{{ d.text }}</td></tr>
+        <tr><td>{{ d.recorded }}</td><td class="step-num">{% if d.step_label %}{{ d.step_label }}{% else %}&ndash;{% endif %}</td><td>{{ d.text }}</td></tr>
 {%- endfor %}
-    </tbody>
-  </table>
+      </tbody>
+    </table>
+  </section>
 {%- endif %}
 
 {%- if report.artifacts %}
-  <h2>Artifacts</h2>
-  <table class="artifacts">
-    <thead><tr><th>Name</th><th>Step</th><th>File</th><th>Fingerprint</th></tr></thead>
-    <tbody>
+  <section>
+    <h2>Artifacts</h2>
+    <table class="artifacts">
+      <thead><tr><th>Name</th><th class="step-num">Step</th><th>File</th><th>Fingerprint</th></tr></thead>
+      <tbody>
 {%- for a in report.artifacts %}
-      <tr><td>{{ a.name }}</td><td><code>{{ a.step_id }}</code></td><td><code>{{ a.file }}</code></td><td>{% if a.digest %}<code class="hash">{{ a.digest }}</code>{% else %}not recorded (opened content){% endif %}</td></tr>
+        <tr><td><strong>{{ a.name }}</strong>{% if a.kind %} <span class="item-kind">{{ a.kind }}</span>{% endif %}</td><td class="step-num">{{ a.step_label if a.step_label else a.step_id }}</td><td><code>{{ a.file }}</code></td><td>{% if a.digest %}<code class="digest">{{ a.digest | digest }}</code>{% else %}not recorded (opened content){% endif %}</td></tr>
 {%- endfor %}
-    </tbody>
-  </table>
+      </tbody>
+    </table>
+  </section>
 {%- endif %}
 
-{%- if report.roles %}
-  <h2>Roles</h2>
-  <ul class="roles">
-{%- for r in report.roles %}
-    <li><span class="role-abbrev">{{ r.abbrev }}</span> <strong>{{ r.name }}</strong></li>
-{%- endfor %}
-  </ul>
+{%- if report.acts %}
+  <section>
+    <h2>Execution Log</h2>
+{%- for act in report.acts %}
+{%- if act.label %}
+    <div class="act-header">{{ act.label }}</div>
 {%- endif %}
-
-{%- if report.steps %}
-  <h2>Execution Log</h2>
-  <table class="execution-log">
-    <thead><tr><th class="step-num">Label</th><th>Step</th><th class="role">Role</th><th>Started</th><th>Completed</th><th>Outcome</th></tr></thead>
-    <tbody>
-{%- for s in report.steps %}
-      <tr><td class="step-num">{{ s.label }}</td><td><code>{{ s.step_id }}</code></td><td class="role">{% if s.role_abbrev %}<abbr title="{{ s.role }}">{{ s.role_abbrev }}</abbr>{% else %}{{ s.role }}{% endif %}</td><td>{{ s.started }}</td><td>{{ s.completed if s.completed else "&ndash;" | safe }}</td><td>{{ s.outcome }}</td></tr>
-{%- endfor %}
-    </tbody>
-  </table>
+    <table class="execution-log">
+      <thead><tr><th class="step-num">Step</th><th>Execution &amp; Evidence</th><th class="role">Role</th><th class="exec-time">Time (UTC)</th></tr></thead>
+      <tbody>
+{%- for s in act.steps %}
+        <tr>
+          <td class="step-num">{{ s.label }}</td>
+          <td class="step-action">
+            <div class="exec-outcome"><span class="status-{{ s.status_slug }}">{{ s.outcome }}</span></div>
+{%- for ev in s.events %}
+{%- if ev.kind == "attestation" %}
+            <blockquote class="step-statement"><span class="prompt-label">Attested ({{ ev.title }}):</span> &ldquo;{{ ev.detail }}&rdquo;</blockquote>
+{%- elif ev.kind == "prompt" %}
+            <div class="report-human"><span class="prompt-label">Human:</span> {{ ev.title }} &rarr; {% if ev.badge %}<em>{{ ev.detail }}</em>{% else %}<strong>{{ ev.detail }}</strong>{% endif %}</div>
+{%- elif ev.kind == "operation" %}
+            <div class="step-spec">
+              <div class="spec-head">
+                <span class="spec-action">{{ ev.title }}</span>
+{%- if ev.detail %}
+                <span class="spec-meta">on <code>{{ ev.detail }}</code></span>
 {%- endif %}
-
-  <div class="report-footer">Generated by Rite v{{ report.rite_version }}</div>
+              </div>
+{%- if ev.rows %}
+              <dl class="spec-params">
+{%- for r in ev.rows %}
+                <dt>{{ r.key }}</dt><dd><code class="digest val-literal">{{ r.value | digest }}</code></dd>
+{%- endfor %}
+              </dl>
+{%- endif %}
+            </div>
+{%- elif ev.kind == "key_attested" %}
+            <div class="step-spec">
+              <div class="spec-head">
+                <span class="spec-action">key_attested</span>
+                <span class="spec-meta">{{ ev.title }}</span>
+{%- if ev.badge %}
+                <span class="key-attested-badge">{{ ev.badge }}</span>
+{%- endif %}
+              </div>
+{%- if ev.rows %}
+              <dl class="spec-params">
+{%- for r in ev.rows %}
+                <dt>{{ r.key }}</dt><dd><code class="digest val-literal">{{ r.value | digest }}</code></dd>
+{%- endfor %}
+              </dl>
+{%- endif %}
+{%- if ev.checks %}
+              <div class="req-checks">
+{%- for c in ev.checks %}
+                <span class="req-check {% if c.met %}req-met{% else %}req-failed{% endif %}">{% if c.met %}&#10003;{% else %}&#10007;{% endif %} {{ c.label }}</span>
+{%- endfor %}
+              </div>
+{%- endif %}
+            </div>
+{%- elif ev.kind == "wrap_recipient" %}
+            <div class="step-spec">
+              <div class="spec-head">
+                <span class="spec-action">wrap_recipient</span>
+                <span class="spec-meta"><code>{{ ev.title }}</code></span>
+{%- if ev.badge %}
+                <span class="key-origin">{{ ev.badge }}</span>
+{%- endif %}
+              </div>
+              <dl class="spec-params">
+                <dt>spki_sha256</dt><dd><code class="digest val-literal">{{ ev.detail | digest }}</code></dd>
+              </dl>
+            </div>
+{%- elif ev.kind == "entropy" %}
+            <div class="step-spec">
+              <div class="spec-head">
+                <span class="spec-action">entropy_drawn</span>
+                <span class="spec-meta"><code>{{ ev.title }}</code></span>
+              </div>
+              <dl class="spec-params">
+                <dt>value</dt><dd><code class="digest val-literal">{{ ev.detail | digest }}</code></dd>
+              </dl>
+            </div>
+{%- elif ev.kind == "machine_info" %}
+            <div class="step-spec">
+              <div class="spec-head"><span class="spec-action">machine_info</span></div>
+{%- if ev.rows %}
+              <dl class="spec-params">
+{%- for r in ev.rows %}
+                <dt>{{ r.key }}</dt><dd><code class="val-literal">{{ r.value }}</code></dd>
+{%- endfor %}
+              </dl>
+{%- endif %}
+            </div>
+{%- elif ev.kind == "withheld" %}
+            <div class="redacted-row"><span class="redacted-pill">{{ ev.title }}</span></div>
+{%- endif %}
+{%- endfor %}
+          </td>
+          <td class="role">{% if s.role_abbrev %}<abbr title="{{ s.role }}">{{ s.role_abbrev }}</abbr>{% else %}{{ s.role }}{% endif %}</td>
+          <td class="exec-time">{{ s.time_range }}</td>
+        </tr>
+{%- endfor %}
+      </tbody>
+    </table>
+{%- endfor %}
+  </section>
+{%- endif %}
 </body>
 </html>

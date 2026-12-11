@@ -21,7 +21,7 @@ fn resolve(rel: &str) -> rite_model::Ceremony {
 fn assert_html_snapshot(name: &str, html: &str) {
     insta::with_settings!({filters => vec![
         (r"\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2} UTC", "[DATETIME]"),
-        (r"Rite v\d+\.\d+\.\d+(-[0-9A-Za-z.]+)?", "Rite v[VERSION]"),
+        (r"rite \d+\.\d+\.\d+(-[0-9A-Za-z.]+)?", "rite [VERSION]"),
     ]}, {
         insta::assert_snapshot!(name, html);
     });
@@ -210,4 +210,144 @@ fn script_preserves_message_or_statement_alongside_description() {
     let ceremony = resolve("examples/showcase/offline_backup.rite.yaml");
     let html = render_script(&ceremony, &Branding::default(), Theme::Formal).unwrap();
     assert!(html.contains("class=\"step-prompt\"") || html.contains("class=\"step-statement\""));
+}
+
+#[test]
+#[allow(clippy::too_many_lines)]
+fn report_renders_key_inventory_where_it_ran_and_redaction_marks() {
+    use rite_model::{
+        EventTime, FileKind, KeyFingerprint, RoleId, Sha256Digest, StepId,
+        transcript::{Prompt, ResponseRecord, StepFact, StepOutcome},
+    };
+    use rite_render::report::{
+        ReportEntry, ReportRunMeta, ReportWithheld, build_report_data_from_entries,
+    };
+
+    let t: EventTime = "2026-12-10T14:00:00.000000Z".parse().unwrap();
+    let fp: KeyFingerprint =
+        "sha256:1dfea15e7b29e7199e27206b377565538acea75c7d5b3925c5921247044ec908"
+            .parse()
+            .unwrap();
+    let tpl = Sha256Digest::parse(
+        "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    )
+    .unwrap();
+
+    let started = StepFact::CeremonyStarted {
+        name: "Hardware Signing".to_string(),
+        template: tpl,
+    };
+    let role_decl = StepFact::RoleDeclared {
+        role: RoleId::new("officer"),
+        name: "Crypto Officer".to_string(),
+    };
+    let backend = StepFact::BackendBound {
+        name: "token".to_string(),
+        provider: "yubikey".to_string(),
+        identity: "YubiKey 5C serial 99887766".to_string(),
+    };
+    let step_start = StepFact::StepStarted {
+        id: StepId::new("gen"),
+        label: "1".to_string(),
+        role: RoleId::new("officer"),
+    };
+    let prompt = StepFact::PromptAnswered {
+        step: Some(StepId::new("gen")),
+        prompt: Prompt::Confirm {
+            question: "Proceed?".to_string(),
+            default: None,
+        },
+        response: ResponseRecord::Bool { value: true },
+    };
+    let op = StepFact::BackendOperation {
+        step: StepId::new("gen"),
+        backend: Some("token".to_string()),
+        kind: "generate_key".to_string(),
+        inputs: serde_json::json!({ "algorithm": "ECDSA-P256" }),
+        outputs: serde_json::json!({ "key_id": "piv:9c" }),
+        fingerprint: Some(fp.to_string()),
+    };
+    let art = StepFact::ArtifactWritten {
+        step: StepId::new("gen"),
+        name: "pub_key".to_string(),
+        file: "pub.pem".to_string(),
+        kind: Some(FileKind::PublicKey),
+        digest: Some(
+            Sha256Digest::parse(
+                "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+            )
+            .unwrap(),
+        ),
+    };
+    let step_done = StepFact::StepCompleted {
+        id: StepId::new("gen"),
+        outcome: StepOutcome::Completed {
+            message: "Key generated".to_string(),
+        },
+    };
+    let done = StepFact::CeremonyCompleted {};
+
+    let entries = vec![
+        ReportEntry::Fact {
+            at: t,
+            fact: &started,
+        },
+        ReportEntry::Fact {
+            at: t,
+            fact: &role_decl,
+        },
+        ReportEntry::Withheld {
+            level: "confidential".to_string(),
+        },
+        ReportEntry::Fact {
+            at: t,
+            fact: &backend,
+        },
+        ReportEntry::Fact {
+            at: t,
+            fact: &step_start,
+        },
+        ReportEntry::Fact {
+            at: t,
+            fact: &prompt,
+        },
+        ReportEntry::Fact { at: t, fact: &op },
+        ReportEntry::Withheld {
+            level: "restricted".to_string(),
+        },
+        ReportEntry::Fact { at: t, fact: &art },
+        ReportEntry::Fact {
+            at: t,
+            fact: &step_done,
+        },
+        ReportEntry::Fact { at: t, fact: &done },
+    ];
+
+    let mut data = build_report_data_from_entries(
+        entries,
+        "sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+    );
+    data.run_meta = ReportRunMeta {
+        producer: Some("rite 0.10.0".to_string()),
+        run_id: Some("run-123".to_string()),
+        dry_run: true,
+    };
+    data.withheld = Some(ReportWithheld {
+        facts: 2,
+        levels: vec!["confidential".to_string(), "restricted".to_string()],
+    });
+
+    let html = render_report(&data, &Branding::default(), Theme::Formal).unwrap();
+    assert!(html.contains("<h2>Devices &amp; Backends</h2>"));
+    assert!(html.contains("YubiKey 5C serial 99887766"));
+    assert!(html.contains("<h2>Key Inventory</h2>"));
+    assert!(html.contains("ECDSA-P256"));
+    assert!(html.contains("<h2>Where It Ran</h2>"));
+    assert!(html.contains("rite 0.10.0"));
+    assert!(html.contains("run-123"));
+    assert!(html.contains("Rehearsal (dry run):"));
+    assert!(html.contains("redacted &middot; confidential"));
+    assert!(html.contains("redacted · restricted"));
+    assert!(html.contains("<span class=\"item-kind\">public_key</span>"));
+    assert!(!html.contains("Generated by Rite"));
 }

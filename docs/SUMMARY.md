@@ -34,7 +34,7 @@ Writing it means adding the file there and moving the path into the link.
 - [Certificates]() <!-- actions/certificates.md -->
 - [Secret sharing](actions/secret-sharing.md)
 - [Authentication](actions/authentication.md)
-- [Key attestation]() <!-- actions/key-attestation.md -->
+- [Key attestation](actions/key-attestation.md)
 
 # Backends
 

@@ -41,7 +41,7 @@ p { margin: 0.45em 0; }
 /* === Header / title block === */
 .doc-header {
   text-align: center;
-  margin-bottom: 26px;
+  margin-bottom: 18px;
 }
 .doc-header .brand-logo {
   display: block;
@@ -75,20 +75,40 @@ h1 {
   border-bottom: 3px double var(--accent);
   color: var(--accent);
 }
-.metadata {
-  margin: 14px auto 0;
-  color: var(--muted);
-  font-size: 0.86rem;
+/* === Left-aligned top metadata grid (shared by scripts and reports) === */
+dl.meta-grid {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 3px 14px;
+  margin: 0;
+  font-size: 0.88rem;
+  align-items: baseline;
 }
-.metadata p {
-  margin: 2px 0;
-}
-.metadata strong {
+dl.meta-grid dt {
   font-weight: 400;
-  letter-spacing: 0.12em;
+  letter-spacing: 0.1em;
   text-transform: uppercase;
-  font-size: 0.72rem;
+  font-size: 0.7rem;
+  color: var(--muted);
+  white-space: nowrap;
+}
+dl.meta-grid dd {
+  margin: 0;
   color: var(--ink);
+  overflow-wrap: anywhere;
+}
+.meta-muted {
+  color: var(--muted);
+  font-size: 0.92em;
+}
+.digest {
+  font-family: "SF Mono", "DejaVu Sans Mono", Menlo, Consolas, monospace;
+  font-size: 0.72rem;
+  letter-spacing: -0.015em;
+  overflow-wrap: anywhere;
+}
+.meta-box {
+  margin: 0 0 20px !important;
 }
 
 /* === Section headings === */
@@ -126,7 +146,7 @@ h3 {
   font-style: normal;
 }
 
-/* === Roles === */
+/* === Roles & outputs === */
 ul.roles, ul.outputs {
   list-style: none;
   padding-left: 0;
@@ -138,6 +158,25 @@ ul.roles li, ul.outputs li {
 }
 ul.roles li:last-child, ul.outputs li:last-child {
   border-bottom: none;
+}
+ul.prep-list {
+  list-style: none;
+  padding-left: 0;
+  margin: 6px 0 10px;
+}
+ul.prep-list li {
+  position: relative;
+  padding: 5px 0 5px 1.15em;
+  border-bottom: 1px solid var(--hair);
+}
+ul.prep-list li:last-child {
+  border-bottom: none;
+}
+ul.prep-list li::before {
+  content: "\2022";
+  position: absolute;
+  left: 0.2em;
+  color: var(--muted);
 }
 .role-abbrev {
   display: inline-block;
@@ -162,6 +201,50 @@ ul.roles li:last-child, ul.outputs li:last-child {
 }
 .role-person::after {
   content: ")";
+}
+.role-unassigned {
+  display: inline-block;
+  margin-left: 10px;
+  min-width: 160px;
+  width: 42%;
+  max-width: 240px;
+  vertical-align: baseline;
+}
+.role-inline-rule {
+  display: inline-block;
+  width: 100%;
+  border-bottom: 1px solid var(--muted);
+  height: 0.9em;
+}
+
+/* === Pre-ceremony authorization (quiet, optional single line) === */
+.approval-quiet {
+  margin: 12px 0 4px;
+  padding-top: 10px;
+  border-top: 1px solid var(--hair);
+  page-break-inside: avoid;
+}
+.approval-caption {
+  margin: 0;
+  font-size: 0.78rem;
+  font-style: italic;
+  color: var(--muted);
+}
+.approval-caption code {
+  font-style: normal;
+  font-size: 0.9em;
+}
+.approval-line {
+  margin-top: 14px !important;
+  gap: 10px 24px !important;
+  flex-wrap: wrap;
+}
+.approval-line .sig-rule {
+  height: 1.15em;
+  border-bottom-color: var(--muted);
+}
+.sig-cell-authorizer {
+  flex: 1.3 1 160px;
 }
 
 /* === Acts & sections === */
@@ -220,7 +303,7 @@ tbody td {
   vertical-align: top;
 }
 .step-num {
-  width: 48px;
+  width: 42px;
   text-align: center;
   font-variant-numeric: tabular-nums;
   font-weight: 700;
@@ -228,7 +311,8 @@ tbody td {
   white-space: nowrap;
 }
 .role {
-  width: 66px;
+  width: 52px;
+  white-space: nowrap;
 }
 td.role abbr {
   text-decoration: none;
@@ -237,13 +321,159 @@ td.role abbr {
   color: var(--accent);
   cursor: help;
 }
+.step-check {
+  width: 56px;
+  white-space: nowrap;
+}
+.check-box {
+  display: inline-block;
+  flex: 0 0 13px;
+  width: 13px;
+  height: 13px;
+  border: 1.4px solid var(--ink);
+  border-radius: 1.5px;
+  background: var(--paper);
+  box-sizing: border-box;
+  vertical-align: -2px;
+}
 
-/* === Rich step instructions (paragraphs + bullet lists) === */
+/* === Rich step instructions & technical spec strip === */
+.spec-legend {
+  margin: 4px 0 12px;
+  font-size: 0.8rem;
+  font-style: italic;
+  color: var(--muted);
+}
+.step-action {
+  overflow-wrap: anywhere;
+}
 .step-action p {
   margin: 0 0 0.45em;
 }
 .step-action p:last-child {
   margin-bottom: 0;
+}
+.step-statement,
+.step-prompt {
+  margin: 5px 0 0;
+  padding: 4px 10px;
+  border-left: 2px solid var(--hair);
+  color: #333;
+  font-size: 0.94em;
+}
+.step-statement {
+  font-style: italic;
+}
+.prompt-label {
+  font-style: normal;
+  font-weight: 700;
+  font-size: 0.72rem;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--muted);
+  margin-right: 4px;
+}
+.step-prompt p {
+  display: inline;
+}
+.step-prompt p + p {
+  display: block;
+  margin-top: 0.35em;
+}
+.step-note {
+  margin: 5px 0 0;
+  font-size: 0.86em;
+  color: var(--muted);
+}
+.step-spec {
+  margin-top: 7px;
+  padding-top: 5px;
+  border-top: 1px dotted var(--hair);
+  font-size: 0.76rem;
+  line-height: 1.35;
+  color: var(--muted);
+}
+.spec-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 9px;
+}
+.spec-action {
+  font-family: "SF Mono", "DejaVu Sans Mono", Menlo, Consolas, monospace;
+  font-weight: 700;
+  font-size: 0.73rem;
+  color: var(--accent);
+}
+.spec-meta code {
+  color: var(--ink);
+  font-size: 0.95em;
+}
+.spec-badge {
+  font-family: "SF Mono", "DejaVu Sans Mono", Menlo, Consolas, monospace;
+  font-size: 0.68rem;
+  padding: 0 4px;
+  border: 1px solid #9a1f1f;
+  border-radius: 2px;
+  color: #9a1f1f;
+}
+dl.spec-params {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 2px 12px;
+  margin: 4px 0 0;
+  padding: 4px 0 0 8px;
+  border-left: 2px solid var(--hair);
+}
+dl.spec-params dt {
+  font-family: "SF Mono", "DejaVu Sans Mono", Menlo, Consolas, monospace;
+  font-size: 0.72rem;
+  color: var(--muted);
+  white-space: nowrap;
+}
+dl.spec-params dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.val-literal {
+  color: var(--ink);
+  font-size: 0.95em;
+}
+code.digest {
+  font-family: "SF Mono", "DejaVu Sans Mono", Menlo, Consolas, monospace;
+  font-size: 0.7rem;
+  letter-spacing: -0.015em;
+  overflow-wrap: anywhere;
+}
+.val-ref {
+  color: var(--accent);
+  font-size: 0.95em;
+}
+.val-expr {
+  display: inline-block;
+  padding: 0 4px;
+  background: var(--tint);
+  border: 1px dashed var(--muted);
+  border-radius: 2px;
+  color: #444;
+  font-size: 0.92em;
+}
+.val-origin {
+  font-family: "SF Mono", "DejaVu Sans Mono", Menlo, Consolas, monospace;
+  font-size: 0.68rem;
+  color: #777;
+  white-space: nowrap;
+}
+.step-preconditions {
+  margin: 0 0 7px !important;
+  padding: 6px 10px !important;
+  font-size: 0.86rem;
+}
+.step-preconditions ul.checklist {
+  margin: 3px 0 0;
+}
+.step-preconditions ul.checklist li {
+  padding: 2px 0;
 }
 ul.prose-list {
   list-style: disc;
@@ -255,13 +485,16 @@ ul.prose-list li {
   border: none;
 }
 
-/* === Checklist & preconditions === */
+/* === Pen-marked checklists & preconditions === */
 ul.checklist {
   list-style: none;
   padding-left: 0;
   margin: 6px 0;
 }
 ul.checklist li {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.65em;
   padding: 5px 0;
   border-bottom: 1px solid var(--hair);
 }
@@ -269,9 +502,15 @@ ul.checklist li:last-child {
   border-bottom: none;
 }
 ul.checklist li::before {
-  content: "\2610";
-  color: var(--accent);
-  margin-right: 0.55em;
+  content: "";
+  flex: 0 0 13px;
+  width: 13px;
+  height: 13px;
+  margin-top: 0.28em;
+  border: 1.4px solid var(--ink);
+  border-radius: 1.5px;
+  background: var(--paper);
+  box-sizing: border-box;
 }
 
 /* === Inline item metadata (materials, outputs) === */
@@ -284,6 +523,12 @@ ul.checklist li::before {
   font-size: 0.78em;
   letter-spacing: 0.02em;
   color: var(--accent);
+  overflow-wrap: anywhere;
+}
+.checklist-note {
+  margin: 2px 0 4px;
+  font-size: 0.86rem;
+  color: var(--muted);
 }
 .item-kind {
   color: var(--muted);
@@ -294,10 +539,6 @@ ul.checklist li::before {
   color: var(--muted);
   font-size: 0.92em;
   margin-top: 1px;
-}
-/* The checkbox marker sits on the first line; keep the description aligned with the name. */
-ul.checklist li .item-desc {
-  margin-left: 1.6em;
 }
 .preconditions {
   background: var(--tint);
@@ -424,22 +665,59 @@ ul.duty-items li {
   justify-content: space-around;
   gap: 6px;
 }
+.fingerprint-prefix .ws-box {
+  border-width: 1.5px;
+  border-color: var(--ink);
+}
 .fingerprint-remainder .ws-box {
   border-color: var(--muted);
 }
 
+/* === Deviations log (paper fallback) === */
+.deviations-section {
+  page-break-inside: avoid;
+}
+.deviations-intro {
+  font-size: 0.88rem;
+  color: var(--muted);
+  margin: 4px 0 8px;
+}
+.deviation-summary {
+  margin: 4px 0 10px;
+}
+.deviation-box {
+  border: 1px solid var(--hair);
+  padding: 8px 14px 12px;
+  margin: 6px 0 14px;
+  background: var(--paper);
+}
+.deviation-box-hint {
+  margin: 0 0 6px;
+  font-size: 0.72rem;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: #888;
+}
+.deviation-rule {
+  height: 24px;
+  border-bottom: 1px solid var(--hair);
+}
+.deviation-rule:last-child {
+  border-bottom: none;
+}
+
 /* === Signatures === */
 .signatures {
-  margin-top: 14px;
+  margin-top: 12px;
 }
 .signature-block {
-  margin: 20px 0;
-  padding: 14px 16px 18px;
+  margin: 14px 0;
+  padding: 11px 15px 14px;
   border: 1px solid var(--hair);
   page-break-inside: avoid;
 }
 .sig-role {
-  margin: 0 0 6px 0;
+  margin: 0 0 5px 0;
   font-weight: 700;
   color: var(--accent);
   letter-spacing: 0.04em;
@@ -454,18 +732,20 @@ ul.duty-items li {
 }
 .sig-line {
   display: flex;
-  gap: 36px;
-  margin-top: 30px;
+  flex-wrap: wrap;
+  gap: 14px 32px;
+  margin-top: 22px;
 }
 .sig-cell {
   display: flex;
   flex-direction: column;
 }
 .sig-cell-sign {
-  flex: 1 1 auto;
+  flex: 1 1 140px;
 }
 .sig-cell-date {
-  flex: 0 0 150px;
+  flex: 0 1 140px;
+  min-width: 110px;
 }
 .sig-rule {
   border-bottom: 1px solid var(--ink);
@@ -541,10 +821,57 @@ code, .hash {
     color: #5b5b5b;
   }
 }
+@media screen and (max-width: 540px) {
+  body {
+    padding: 18px 16px 28px;
+  }
+  dl.meta-grid {
+    grid-template-columns: 1fr;
+    gap: 1px;
+  }
+  dl.meta-grid dd {
+    margin-bottom: 6px;
+  }
+  table.steps {
+    table-layout: fixed;
+  }
+  .step-num {
+    width: 36px;
+  }
+  .role {
+    width: 44px;
+  }
+  th.step-check,
+  td.step-check {
+    display: none;
+  }
+  dl.spec-params {
+    grid-template-columns: 1fr;
+    gap: 1px;
+  }
+  dl.spec-params dd {
+    margin-bottom: 4px;
+  }
+  .val-origin {
+    white-space: normal;
+  }
+}
+
+/* === Print === */
+@page {
+  margin: 14mm 14mm 16mm;
+  /* Page numbers via @page margin boxes (supported by Chromium, WeasyPrint, Prince). */
+  @bottom-right {
+    content: counter(page) " / " counter(pages);
+    font-family: Georgia, "Times New Roman", serif;
+    font-size: 8.5pt;
+    color: #5b5b5b;
+  }
+}
 @media print {
   body {
     padding: 0;
-    font-size: 10.5pt;
+    font-size: 10.2pt;
   }
   .act-break {
     break-before: page;
@@ -554,21 +881,32 @@ code, .hash {
   }
   h1, h2, .act-header, .step-num, td.role abbr, .role-abbrev,
   .fingerprint-prefix, .duty-heading, .summary-box, .preconditions,
-  .fingerprint-record {
+  .fingerprint-record, .approval-block, .val-expr, .spec-action, .spec-badge,
+  .key-card, .key-attested-badge, .redacted-pill {
     -webkit-print-color-adjust: exact;
     print-color-adjust: exact;
   }
-  .signature-block, .duty, .fingerprint-record {
+  .signature-block, .duty, .fingerprint-record, .deviation-box, .check-box, ul.checklist li::before {
     border-color: #000 !important;
   }
   /* Pagination control */
+  p {
+    orphans: 3;
+    widows: 3;
+  }
   thead {
     display: table-header-group; /* repeat column headers on each page */
   }
   tr,
+  ul.prep-list li,
+  ul.outputs li,
   .duty,
+  .key-card,
   .signature-block,
   .fingerprint-record,
+  .fingerprint-section,
+  .approval-quiet,
+  .deviations-section,
   .preconditions,
   .worksheet,
   .sheet {
@@ -578,11 +916,21 @@ code, .hash {
      block that follows, so a title (Signatures, Post-Ceremony Duties, etc.)
      never sits orphaned at the foot of a page. */
   h2, h3, .section-header, .act-header,
-  h2 + p {
+  h2 + p, .spec-legend {
     break-after: avoid;
   }
 }
 
+  </style>
+  <style>
+@page {
+  @bottom-left {
+    content: "Demo: Root Signing Key Ceremony · sha256:c61593fdde23e9f1";
+    font-family: Georgia, "Times New Roman", serif;
+    font-size: 8.5pt;
+    color: #5b5b5b;
+  }
+}
   </style>
 </head>
 <body class="theme-formal">
@@ -590,6 +938,15 @@ code, .hash {
     <p class="doc-eyebrow">Ceremony Protocol</p>
     <h1>Demo: Root Signing Key Ceremony</h1>
   </header>
+
+  <div class="summary-box meta-box">
+    <dl class="meta-grid">
+      <dt>Definition</dt>
+      <dd><code class="digest">sha256:c61593fdde23e9f1c85f803d31ec3af8<wbr>06c9ef34c3e0341b818eb71fe94cb757</code></dd>
+      <dt>Backends</dt>
+      <dd><strong>openssl</strong></dd>
+    </dl>
+  </div>
   <section>
     <h2>Overview</h2>
     <div class="overview"><p>Generate an offline root key on an air-gapped workstation, issue its self-signed certificate, and export the public key. The crypto officer and witness attest to the ceremony.</p></div>
@@ -601,72 +958,171 @@ code, .hash {
       <li><span class="role-abbrev">CO</span> <strong>Crypto Officer</strong> <span class="role-person">Alice Rivera</span></li>
       <li><span class="role-abbrev">Wi</span> <strong>Witness</strong> <span class="role-person">Bob Tanaka</span></li>
     </ul>
+    <div class="approval-quiet">
+      <p class="approval-caption">Pre-ceremony authorization (optional):</p>
+      <div class="sig-line approval-line">
+        <div class="sig-cell sig-cell-authorizer"><span class="sig-rule"></span><span class="sig-cap">Authorized by (Name &amp; Role)</span></div>
+        <div class="sig-cell sig-cell-sign"><span class="sig-rule"></span><span class="sig-cap">Signature</span></div>
+        <div class="sig-cell sig-cell-date"><span class="sig-rule"></span><span class="sig-cap">Date</span></div>
+      </div>
+    </div>
   </section>
   <section>
-    <h2>Preparation Checklist</h2>
+    <h2>Preparation</h2>
     <h3>Prerequisites</h3>
-    <ul class="checklist">
+    <ul class="prep-list">
       <li>The air-gapped workstation is powered on with all network interfaces physically disconnected.</li>
       <li>Both participants have verified each other&#x27;s identity against photo ID.</li>
     </ul>
   </section>
   <section class="act">
+    <h2>Procedure</h2>
+    <p class="spec-legend">Step specifications list parameters declared in the definition; values resolved at runtime appear in dashed boxes.</p>
     <h3 class="section-header">Environment Verification</h3>
     <table class="steps">
       <thead>
-        <tr><th class="step-num">Step</th><th>Action</th><th class="role">Role</th></tr>
+        <tr><th class="step-num">Step</th><th>Action</th><th class="role">Role</th><th class="step-check">Done</th></tr>
       </thead>
       <tbody>
         <tr>
           <td class="step-num">1</td>
-          <td class="step-action"><p>Confirm and witness the air gap before any key material exists.</p></td>
+          <td class="step-action">
+            <p>Confirm and witness the air gap before any key material exists.</p>
+            <div class="step-prompt"><span class="prompt-label">Prompt:</span> <p>Confirm all network interfaces are disconnected, Wi-Fi and Bluetooth are disabled, and no storage is attached except the ceremony media. Verify each item aloud and have the witness confirm.</p></div>
+            <div class="step-spec">
+              <div class="spec-head">
+                <span class="spec-action">confirm</span>
+              </div>
+            </div>
+          </td>
           <td class="role"><abbr title="Crypto Officer">CO</abbr></td>
+          <td class="step-check"><span class="check-box" aria-hidden="true"></span></td>
         </tr>
       </tbody>
     </table>
     <h3 class="section-header">Key Generation</h3>
     <table class="steps">
       <thead>
-        <tr><th class="step-num">Step</th><th>Action</th><th class="role">Role</th></tr>
+        <tr><th class="step-num">Step</th><th>Action</th><th class="role">Role</th><th class="step-check">Done</th></tr>
       </thead>
       <tbody>
         <tr>
           <td class="step-num">2</td>
-          <td class="step-action"><p>Generate the RSA-4096 root keypair.</p></td>
+          <td class="step-action">
+            <p>Generate the RSA-4096 root keypair.</p>
+            <div class="step-spec">
+              <div class="spec-head">
+                <span class="spec-action">generate_key</span>
+                <span class="spec-meta">on <code>openssl</code></span>
+                <span class="spec-meta">&rarr; <code>root_keypair</code></span>
+              </div>
+              <dl class="spec-params">
+                <dt>algorithm</dt>
+                <dd><code class="val-literal">RSA-4096</code></dd>
+              </dl>
+            </div>
+          </td>
           <td class="role"><abbr title="Crypto Officer">CO</abbr></td>
+          <td class="step-check"><span class="check-box" aria-hidden="true"></span></td>
         </tr>
         <tr>
           <td class="step-num">3</td>
-          <td class="step-action"><p>Create a certificate signing request for the root key.</p></td>
+          <td class="step-action">
+            <p>Create a certificate signing request for the root key.</p>
+            <div class="step-spec">
+              <div class="spec-head">
+                <span class="spec-action">generate_csr</span>
+                <span class="spec-meta">on <code>openssl</code></span>
+                <span class="spec-meta">&rarr; <code>root_csr</code></span>
+              </div>
+              <dl class="spec-params">
+                <dt>reads.signing_key</dt>
+                <dd><code class="val-ref">root_keypair</code></dd>
+                <dt>subject</dt>
+                <dd><code class="val-literal">CN=Example Root CA,O=Example Org</code></dd>
+              </dl>
+            </div>
+          </td>
           <td class="role"><abbr title="Crypto Officer">CO</abbr></td>
+          <td class="step-check"><span class="check-box" aria-hidden="true"></span></td>
         </tr>
         <tr>
           <td class="step-num">4</td>
-          <td class="step-action"><p>Issue the self-signed root certificate, valid for 20 years.</p></td>
+          <td class="step-action">
+            <p>Issue the self-signed root certificate, valid for 20 years.</p>
+            <div class="step-spec">
+              <div class="spec-head">
+                <span class="spec-action">issue_certificate</span>
+                <span class="spec-meta">on <code>openssl</code></span>
+                <span class="spec-meta">&rarr; <code>root_cert</code></span>
+              </div>
+              <dl class="spec-params">
+                <dt>reads.csr</dt>
+                <dd><code class="val-ref">root_csr</code></dd>
+                <dt>reads.signing_key</dt>
+                <dd><code class="val-ref">root_keypair</code></dd>
+                <dt>profile</dt>
+                <dd><code class="val-literal">root_ca</code></dd>
+                <dt>validity_days</dt>
+                <dd><code class="val-literal">7300</code></dd>
+              </dl>
+            </div>
+          </td>
           <td class="role"><abbr title="Crypto Officer">CO</abbr></td>
+          <td class="step-check"><span class="check-box" aria-hidden="true"></span></td>
         </tr>
         <tr>
           <td class="step-num">5</td>
-          <td class="step-action"><p>Export the public key for distribution as the trust anchor.</p></td>
+          <td class="step-action">
+            <p>Export the public key for distribution as the trust anchor.</p>
+            <div class="step-spec">
+              <div class="spec-head">
+                <span class="spec-action">export_public</span>
+                <span class="spec-meta">on <code>openssl</code></span>
+                <span class="spec-meta">&rarr; <code>root_public_key</code></span>
+              </div>
+              <dl class="spec-params">
+                <dt>reads</dt>
+                <dd><code class="val-ref">root_keypair</code></dd>
+              </dl>
+            </div>
+          </td>
           <td class="role"><abbr title="Crypto Officer">CO</abbr></td>
+          <td class="step-check"><span class="check-box" aria-hidden="true"></span></td>
         </tr>
       </tbody>
     </table>
     <h3 class="section-header">Witness Attestation</h3>
     <table class="steps">
       <thead>
-        <tr><th class="step-num">Step</th><th>Action</th><th class="role">Role</th></tr>
+        <tr><th class="step-num">Step</th><th>Action</th><th class="role">Role</th><th class="step-check">Done</th></tr>
       </thead>
       <tbody>
         <tr>
           <td class="step-num">6</td>
-          <td class="step-action"><p>Attest: &quot;I witnessed the generation of the root signing key and the issuance of its certificate.&quot;</p></td>
+          <td class="step-action">
+            <blockquote class="step-statement"><span class="prompt-label">Attest:</span> &ldquo;I witnessed the generation of the root signing key and the issuance of its certificate.&rdquo;</blockquote>
+            <div class="step-spec">
+              <div class="spec-head">
+                <span class="spec-action">attest</span>
+              </div>
+            </div>
+          </td>
           <td class="role"><abbr title="Witness">Wi</abbr></td>
+          <td class="step-check"><span class="check-box" aria-hidden="true"></span></td>
         </tr>
         <tr>
           <td class="step-num">7</td>
-          <td class="step-action"><p>Attest: &quot;I generated the root signing key, issued its self-signed certificate, and exported the public key.&quot;</p></td>
+          <td class="step-action">
+            <blockquote class="step-statement"><span class="prompt-label">Attest:</span> &ldquo;I generated the root signing key, issued its self-signed certificate, and exported the public key.&rdquo;</blockquote>
+            <div class="step-spec">
+              <div class="spec-head">
+                <span class="spec-action">attest</span>
+              </div>
+            </div>
+          </td>
           <td class="role"><abbr title="Crypto Officer">CO</abbr></td>
+          <td class="step-check"><span class="check-box" aria-hidden="true"></span></td>
         </tr>
       </tbody>
     </table>
@@ -679,9 +1135,9 @@ code, .hash {
     </ul>
   </section>
 
-  <section>
+  <section class="fingerprint-section">
     <h2>Transcript Fingerprint</h2>
-    <p>At the end of the ceremony, the transcript fingerprint is displayed. Copy at least the first line (32 characters, shown in bold) into the field below before closing the terminal, while all participants are still present.</p>
+    <p>At the end of the ceremony, the transcript fingerprint is displayed. Copy the first line (32 characters) before closing the terminal, or all 64 characters to also guard against pre-computed collisions. Each witness should record the fingerprint on their own copy while all participants are still present.</p>
     <div class="fingerprint-record">
       <p class="fp-label">sha256</p>
       <div class="fingerprint-grid">
@@ -691,9 +1147,29 @@ code, .hash {
     </div>
   </section>
 
+  <section class="deviations-section">
+    <h2>Deviations &amp; Exceptions</h2>
+    <p class="deviations-intro">Record deviations in the Rite runtime whenever possible (press <code>d</code> during the run). Use the space below if a deviation cannot be recorded in the runtime, or for handwritten notes.</p>
+    <ul class="checklist deviation-summary">
+      <li>None &mdash; ceremony was performed in accordance with this script as written.</li>
+      <li>Deviations occurred &mdash; recorded in the ceremony transcript and/or below:</li>
+    </ul>
+    <div class="deviation-box">
+      <p class="deviation-box-hint">Note step, time, what occurred, and resolution</p>
+      <div class="deviation-rule"></div>
+      <div class="deviation-rule"></div>
+      <div class="deviation-rule"></div>
+      <div class="deviation-rule"></div>
+      <div class="deviation-rule"></div>
+      <div class="deviation-rule"></div>
+      <div class="deviation-rule"></div>
+      <div class="deviation-rule"></div>
+    </div>
+  </section>
+
   <section class="signatures-section">
     <h2>Signatures</h2>
-    <p>By signing below, each participant attests to the accuracy and completeness of this ceremony.</p>
+    <p>By signing below, each participant attests that this ceremony was performed in accordance with this script, except for any deviations noted above or in the transcript.</p>
     <div class="signatures">
       <div class="signature-block">
         <p class="sig-role">Crypto Officer</p>

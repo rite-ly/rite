@@ -17,8 +17,11 @@ use crate::structure::build_script_structure;
 use base64ct::{Base64, Encoding};
 use minijinja::HtmlEscape;
 use rite_model::EventTime;
-use rite_model::expression::ExprValue;
-use rite_model::{ActionType, Ceremony, MaterialKind, ParamId, RevealFormat, RoleId, Step};
+use rite_model::expression::{ExprValue, Expression, Literal, RefType, StringPart};
+use rite_model::{
+    ActionType, Ceremony, MaterialKind, MaterialSource, ParamId, RetryPolicy, RevealFormat, RoleId,
+    Step, StepInputs,
+};
 use serde::Serialize;
 use std::collections::{HashMap, HashSet};
 
@@ -104,12 +107,22 @@ pub struct ScriptView {
     pub title: String,
     /// Overview prose, if present.
     pub description: Option<String>,
-    /// The `ceremony_date` parameter value, if declared.
+    /// Full SHA-256 digest of the ceremony YAML (`sha256:<64 hex>`).
+    pub source_digest: String,
+    /// Short prefix of the definition digest (`sha256:<16 hex>`) for compact labels.
+    pub source_digest_short: String,
+    /// CSS-escaped running footer text for `@page { @bottom-left }`.
+    pub page_footer_css: String,
+    /// The `rite` version that rendered the script.
+    pub rite_version: String,
+    /// The `ceremony_date` parameter value, if declared (used by worksheets).
     pub ceremony_date: Option<String>,
-    /// Remaining parameters (excluding `ceremony_date`), sorted by name.
+    /// All parameters, sorted by name.
     pub parameters: Vec<ParamView>,
     /// Roles in declaration order, with abbreviations.
     pub roles: Vec<RoleView>,
+    /// Cryptographic backends and hardware devices declared by the ceremony.
+    pub backends: Vec<BackendView>,
     /// Physical materials for the preparation checklist.
     pub physical_materials: Vec<MaterialView>,
     /// File materials for the preparation checklist.
@@ -124,7 +137,7 @@ pub struct ScriptView {
     pub credentials: Vec<MaterialView>,
     /// Prose prerequisites for the preparation checklist.
     pub prerequisites: Vec<String>,
-    /// Whether any preparation content exists (materials or prerequisites).
+    /// Whether any preparation content exists (materials, held keys, credentials or prerequisites).
     pub has_preparation: bool,
     /// Whether the ceremony declares named acts (drives act headers).
     pub has_named_acts: bool,
@@ -134,6 +147,17 @@ pub struct ScriptView {
     pub outputs: Vec<OutputView>,
     /// Post-ceremony duties in declaration order.
     pub post_ceremony: Vec<DutyView>,
+}
+
+/// A declared cryptographic backend or device in the script metadata.
+#[derive(Debug, Clone, Serialize)]
+pub struct BackendView {
+    /// Backend name in the ceremony.
+    pub name: String,
+    /// Provider name (`openssl`, `yubikey`, `piv`, `pkcs11`, …).
+    pub provider: String,
+    /// Pinned device serial, when declared.
+    pub serial: Option<String>,
 }
 
 /// A role as displayed in the script.
@@ -154,6 +178,8 @@ pub struct ParamView {
     pub label: String,
     /// Stringified value.
     pub value: String,
+    /// Whether the value is a SHA-256 digest (`sha256:…`) for monospace/midpoint formatting.
+    pub is_digest: bool,
 }
 
 /// A material checklist entry.
@@ -161,9 +187,11 @@ pub struct ParamView {
 pub struct MaterialView {
     /// Display name.
     pub name: String,
+    /// Optional kind label (e.g. `public_key`, `certificates`) for file materials.
+    pub kind: Option<String>,
     /// Optional description.
     pub description: Option<String>,
-    /// Human-readable identifier for a physical item (serial, label, batch code).
+    /// Human-readable identifier (serial, label, filename, or key summary).
     pub identifier: Option<String>,
     /// Quantity to bring, for physical items appearing more than once.
     pub quantity: Option<u32>,
@@ -196,10 +224,26 @@ pub struct SectionView {
 /// A single step row.
 #[derive(Debug, Clone, Serialize)]
 pub struct StepView {
+    /// YAML step identifier (matches `rite report`).
+    pub id: String,
     /// Display label (e.g. `1.2`).
     pub label: String,
-    /// Resolved human-readable instruction.
+    /// Action name (e.g. `generate_key`, `confirm`, `attest`).
+    pub action: String,
+    /// Backend name, when the step targets one.
+    pub backend: Option<String>,
+    /// Artifact ID produced by this step, if any.
+    pub creates: Option<String>,
+    /// Non-default retry policy (`retry: never`, `retry: max 3`), if constrained.
+    pub retry: Option<String>,
+    /// Primary human-readable instruction (may be empty for pure `attest` steps).
     pub prose: String,
+    /// Additional prompt or attestation statement shown beside `prose`.
+    pub prompt: Option<StepPromptView>,
+    /// Optional handling note (e.g. `reveal` `note:`).
+    pub note: Option<String>,
+    /// Inputs and non-prose action parameters declared on the step.
+    pub params: Vec<SpecParamView>,
     /// Role name, or an em-dash when unassigned.
     pub role_name: String,
     /// Role abbreviation, when a role is assigned.
@@ -210,6 +254,52 @@ pub struct StepView {
     pub precondition_label: Option<String>,
     /// The sheet a `reveal` step hands its value over on.
     pub worksheet: Option<WorksheetView>,
+}
+
+/// Visual discriminator for a step's distinct prompt or attestation block.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum StepPromptKind {
+    /// Interactive message/question shown to the operator.
+    Prompt,
+    /// Verbatim attestation statement (`attest` step).
+    Statement,
+}
+
+/// A prompt or attestation statement rendered distinctly beneath step prose.
+#[derive(Debug, Clone, Serialize)]
+pub struct StepPromptView {
+    /// Whether this block is an interactive prompt or an attestation statement.
+    pub kind: StepPromptKind,
+    /// Resolved text to display.
+    pub text: String,
+}
+
+/// Visual treatment for a parameter value in a step's specification strip.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SpecParamKind {
+    /// Static literal value declared in the ceremony definition.
+    Literal,
+    /// Value substituted from a resolved `${param.<name>}` reference.
+    Resolved,
+    /// Expression deferred until runtime (e.g. `${artifact.…}` or mixed unresolved).
+    Expr,
+    /// Declared artifact input (`reads:`).
+    Ref,
+}
+
+/// One technical input or parameter shown in a step's specification strip.
+#[derive(Debug, Clone, Serialize)]
+pub struct SpecParamView {
+    /// Parameter or input key (dotted for nested objects, e.g. `policy.extractable`).
+    pub key: String,
+    /// Display value (literal, resolved parameter value, or runtime expression).
+    pub value: String,
+    /// Visual treatment in the template.
+    pub kind: SpecParamKind,
+    /// Source expression when resolved from a parameter (e.g. `param.escrow_fingerprint`).
+    pub origin: Option<String>,
 }
 
 /// A sheet for a value written by hand: what the step says it is, and
@@ -329,17 +419,18 @@ impl ScriptView {
             .get(&ParamId::new("ceremony_date"))
             .map(|p| json_value_to_string(&p.value));
 
-        let mut params: Vec<_> = resolved
-            .parameters
-            .iter()
-            .filter(|(id, _)| id.as_str() != "ceremony_date")
-            .collect();
+        let mut params: Vec<_> = resolved.parameters.iter().collect();
         params.sort_by(|a, b| a.0.as_str().cmp(b.0.as_str()));
         let parameters = params
             .into_iter()
-            .map(|(id, param)| ParamView {
-                label: capitalize_words(&id.as_str().replace('_', " ")),
-                value: json_value_to_string(&param.value),
+            .map(|(id, param)| {
+                let value = json_value_to_string(&param.value);
+                let is_digest = is_sha256_digest(&value);
+                ParamView {
+                    label: capitalize_words(&id.as_str().replace('_', " ")),
+                    value,
+                    is_digest,
+                }
             })
             .collect();
 
@@ -357,8 +448,21 @@ impl ScriptView {
             })
             .collect();
 
-        let physical_materials = resolved
-            .materials
+        let mut backends: Vec<BackendView> = resolved
+            .backends
+            .iter()
+            .map(|(name, cfg)| BackendView {
+                name: name.clone(),
+                provider: cfg.provider.to_string(),
+                serial: cfg.serial().ok().flatten().map(|s| s.get().to_string()),
+            })
+            .collect();
+        backends.sort_by(|a, b| a.name.cmp(&b.name));
+
+        let mut sorted_materials: Vec<_> = resolved.materials.iter().collect();
+        sorted_materials.sort_by(|a, b| a.0.as_str().cmp(b.0.as_str()));
+
+        let physical_materials = sorted_materials
             .iter()
             .filter(|(_, m)| m.is_physical())
             .map(|(_, m)| {
@@ -371,30 +475,43 @@ impl ScriptView {
                 };
                 MaterialView {
                     name: m.display_name().to_string(),
-                    description: m.description.clone(),
+                    kind: None,
+                    description: m.description.as_deref().map(|d| d.trim().to_string()),
                     identifier,
                     quantity,
                 }
             })
             .collect::<Vec<_>>();
-        let digital_materials = resolved
-            .materials
+        let digital_materials = sorted_materials
             .iter()
-            .filter(|(_, m)| m.is_file())
-            .map(|(_, m)| MaterialView {
-                name: m.display_name().to_string(),
-                description: m.description.clone(),
-                identifier: None,
-                quantity: None,
+            .filter_map(|(_, m)| match &m.kind {
+                MaterialKind::File { kind, source } => {
+                    let identifier = match source {
+                        Some(MaterialSource::File { file }) => file
+                            .file_name()
+                            .and_then(|n| n.to_str())
+                            .map(ToString::to_string),
+                        Some(MaterialSource::Identifier { identifier }) => Some(identifier.clone()),
+                        None => None,
+                    };
+                    Some(MaterialView {
+                        name: m.display_name().to_string(),
+                        kind: Some(kind.to_string()),
+                        description: m.description.as_deref().map(|d| d.trim().to_string()),
+                        identifier,
+                        quantity: None,
+                    })
+                }
+                MaterialKind::Physical { .. } | MaterialKind::BackendKey(_) => None,
             })
             .collect::<Vec<_>>();
-        let held_keys = resolved
-            .materials
+        let held_keys = sorted_materials
             .iter()
             .filter_map(|(_, m)| match &m.kind {
                 MaterialKind::BackendKey(key) => Some(MaterialView {
                     name: m.display_name().to_string(),
-                    description: m.description.clone(),
+                    kind: None,
+                    description: m.description.as_deref().map(|d| d.trim().to_string()),
                     identifier: Some(match &key.fingerprint {
                         Some(fingerprint) => format!(
                             "{} on {}, {}, {fingerprint}",
@@ -407,12 +524,17 @@ impl ScriptView {
                 MaterialKind::File { .. } | MaterialKind::Physical { .. } => None,
             })
             .collect::<Vec<_>>();
-        let credentials = resolved
-            .credentials
-            .iter()
+        let mut sorted_credentials: Vec<_> = resolved.credentials.iter().collect();
+        sorted_credentials.sort_by(|a, b| a.0.as_str().cmp(b.0.as_str()));
+        let credentials = sorted_credentials
+            .into_iter()
             .map(|(_, credential)| MaterialView {
                 name: credential.display_name().to_string(),
-                description: credential.description.clone(),
+                kind: None,
+                description: credential
+                    .description
+                    .as_deref()
+                    .map(|d| d.trim().to_string()),
                 identifier: Some(credential.to_string()),
                 quantity: None,
             })
@@ -487,12 +609,28 @@ impl ScriptView {
             })
             .collect();
 
+        let source_digest = resolved.source_digest.as_str().to_string();
+        let source_digest_short = short_digest(&source_digest);
+        let page_footer_css = css_string_escape(&format!(
+            "{} \u{00b7} {source_digest_short}",
+            truncate_chars(&resolved.metadata.name, 48)
+        ));
+
         Self {
             title: resolved.metadata.name.clone(),
-            description: resolved.metadata.description.clone(),
+            description: resolved
+                .metadata
+                .description
+                .as_deref()
+                .map(|d| d.trim().to_string()),
+            source_digest,
+            source_digest_short,
+            page_footer_css,
+            rite_version: env!("CARGO_PKG_VERSION").to_string(),
             ceremony_date,
             parameters,
             roles,
+            backends,
             physical_materials,
             digital_materials,
             held_keys,
@@ -519,12 +657,33 @@ fn step_view(step: &Step, resolved: &Ceremony, abbrevs: &HashMap<RoleId, String>
         None => ("\u{2013}".to_string(), None),
     };
 
-    let precondition_label = (!step.preconditions.is_empty())
-        .then(|| format!("Before step {} ({}):", step.step_label, step.id.as_str()));
+    let precondition_label =
+        (!step.preconditions.is_empty()).then(|| format!("Before step {}:", step.step_label));
+
+    let (prose, prompt) = step_prose_and_prompt(step, resolved);
+    let note = step
+        .with
+        .get("note")
+        .map(|v| render_expr_text(v, resolved).trim().to_string())
+        .filter(|s| !s.is_empty());
+
+    let retry = match step.retry {
+        RetryPolicy::Prompt => None,
+        RetryPolicy::Never => Some("retry: never".to_string()),
+        RetryPolicy::MaxAttempts(n) => Some(format!("retry: max {n}")),
+    };
 
     StepView {
+        id: step.id.as_str().to_string(),
         label: step.step_label.clone(),
-        prose: step_prose(step),
+        action: step.action.to_string(),
+        backend: step.backend.clone(),
+        creates: step.creates.as_ref().map(|c| c.as_str().to_string()),
+        retry,
+        prose,
+        prompt,
+        note,
+        params: step_spec_params(step, resolved),
         role_name,
         role_abbrev,
         preconditions: step.preconditions.clone(),
@@ -603,29 +762,307 @@ fn worksheet_view(step: &Step) -> Option<WorksheetView> {
     })
 }
 
-/// Resolve the human-readable instruction for a step.
-///
-/// Precedence: explicit description, then a `message`/`statement` parameter,
-/// then the action's built-in description.
-fn step_prose(step: &Step) -> String {
-    if let Some(desc) = &step.description {
-        return desc.to_display_string();
-    }
-    if let Some(msg) = step
+/// Resolve the human-readable instruction and optional distinct prompt/statement
+/// for a step, substituting `${param.…}` values already known at script time.
+fn step_prose_and_prompt(step: &Step, resolved: &Ceremony) -> (String, Option<StepPromptView>) {
+    let desc = step
+        .description
+        .as_ref()
+        .map(|d| render_expr_text(d, resolved).trim().to_string())
+        .filter(|s| !s.is_empty());
+    let msg = step
         .with
         .get("message")
-        .and_then(ExprValue::as_literal_string)
-    {
-        return msg.to_string();
-    }
-    if let Some(stmt) = step
+        .map(|v| render_expr_text(v, resolved).trim().to_string())
+        .filter(|s| !s.is_empty());
+    let stmt = step
         .with
         .get("statement")
-        .and_then(ExprValue::as_literal_string)
-    {
-        return format!("Attest: \"{stmt}\"");
+        .map(|v| render_expr_text(v, resolved).trim().to_string())
+        .filter(|s| !s.is_empty());
+
+    if step.action == ActionType::Attest {
+        let prompt = stmt.map(|text| StepPromptView {
+            kind: StepPromptKind::Statement,
+            text,
+        });
+        let prose = desc.unwrap_or_else(|| {
+            if prompt.is_some() {
+                String::new()
+            } else {
+                step.action.summary().to_string()
+            }
+        });
+        return (prose, prompt);
     }
-    step.action.summary().to_string()
+
+    match (desc, msg) {
+        (Some(desc), Some(msg)) if msg != desc => (
+            desc,
+            Some(StepPromptView {
+                kind: StepPromptKind::Prompt,
+                text: msg,
+            }),
+        ),
+        (Some(desc), _) => (desc, None),
+        (None, Some(msg)) => (msg, None),
+        (None, None) => (step.action.summary().to_string(), None),
+    }
+}
+
+/// Collect technical inputs (`reads:`) and non-prose parameters (`with:`) for
+/// a step's specification strip, flattening nested objects with dotted keys.
+fn step_spec_params(step: &Step, resolved: &Ceremony) -> Vec<SpecParamView> {
+    let mut out = Vec::new();
+
+    if let Some(inputs) = &step.reads_resolved {
+        match inputs {
+            StepInputs::Single(r) => out.push(SpecParamView {
+                key: "reads".to_string(),
+                value: r.display_name(),
+                kind: SpecParamKind::Ref,
+                origin: None,
+            }),
+            StepInputs::Named(map) => {
+                let mut entries: Vec<_> = map.iter().collect();
+                entries.sort_by(|a, b| a.0.cmp(b.0));
+                for (name, input) in entries {
+                    let joined = input
+                        .refs()
+                        .iter()
+                        .map(rite_model::ArtifactRef::display_name)
+                        .collect::<Vec<_>>()
+                        .join(", ");
+                    out.push(SpecParamView {
+                        key: format!("reads.{name}"),
+                        value: joined,
+                        kind: SpecParamKind::Ref,
+                        origin: None,
+                    });
+                }
+            }
+        }
+    }
+
+    if let ExprValue::Object(map) = &step.with {
+        let mut entries: Vec<_> = map
+            .iter()
+            .filter(|(k, _)| !matches!(k.as_str(), "message" | "statement" | "note"))
+            .collect();
+        entries.sort_by(|a, b| a.0.cmp(b.0));
+        for (key, value) in entries {
+            flatten_spec_param(key, value, resolved, &mut out);
+        }
+    }
+
+    out
+}
+
+/// Recursively flatten an [`ExprValue`] into specification rows.
+fn flatten_spec_param(
+    prefix: &str,
+    value: &ExprValue,
+    resolved: &Ceremony,
+    out: &mut Vec<SpecParamView>,
+) {
+    match value {
+        ExprValue::Object(map) => {
+            let mut entries: Vec<_> = map.iter().collect();
+            entries.sort_by(|a, b| a.0.cmp(b.0));
+            for (k, v) in entries {
+                flatten_spec_param(&format!("{prefix}.{k}"), v, resolved, out);
+            }
+        }
+        ExprValue::Array(items) => {
+            let mut has_expr = false;
+            let mut rendered = Vec::with_capacity(items.len());
+            for item in items {
+                let (val, kind, _) = render_spec_scalar(item, resolved);
+                if kind == SpecParamKind::Expr {
+                    has_expr = true;
+                }
+                rendered.push(val);
+            }
+            out.push(SpecParamView {
+                key: prefix.to_string(),
+                value: rendered.join(", "),
+                kind: if has_expr {
+                    SpecParamKind::Expr
+                } else {
+                    SpecParamKind::Literal
+                },
+                origin: None,
+            });
+        }
+        other => {
+            let (val, kind, origin) = render_spec_scalar(other, resolved);
+            out.push(SpecParamView {
+                key: prefix.to_string(),
+                value: val,
+                kind,
+                origin,
+            });
+        }
+    }
+}
+
+/// Render a leaf [`ExprValue`] for the specification strip, distinguishing
+/// literals, resolved `${param.…}` references, and runtime expressions.
+fn render_spec_scalar(
+    value: &ExprValue,
+    resolved: &Ceremony,
+) -> (String, SpecParamKind, Option<String>) {
+    match value {
+        ExprValue::Literal(lit) => (literal_to_string(lit), SpecParamKind::Literal, None),
+        ExprValue::Expr(expr) => {
+            if let Some((origin, val)) = resolve_param_expr(expr, resolved) {
+                (val, SpecParamKind::Resolved, Some(origin))
+            } else {
+                (value.to_display_string(), SpecParamKind::Expr, None)
+            }
+        }
+        ExprValue::Interpolated(parts) => {
+            let mut has_unresolved = false;
+            let mut resolved_params = Vec::new();
+            let mut buf = String::new();
+            for part in parts {
+                match part {
+                    StringPart::Literal(s) => buf.push_str(s),
+                    StringPart::Expr(expr) => {
+                        if let Some((origin, val)) = resolve_param_expr(expr, resolved) {
+                            resolved_params.push(origin);
+                            buf.push_str(&val);
+                        } else {
+                            has_unresolved = true;
+                            buf.push_str(&ExprValue::Expr(expr.clone()).to_display_string());
+                        }
+                    }
+                }
+            }
+            if has_unresolved {
+                (buf, SpecParamKind::Expr, None)
+            } else if !resolved_params.is_empty() {
+                (
+                    buf,
+                    SpecParamKind::Resolved,
+                    Some(resolved_params.join(", ")),
+                )
+            } else {
+                (buf, SpecParamKind::Literal, None)
+            }
+        }
+        ExprValue::Object(_) | ExprValue::Array(_) => {
+            (value.to_display_string(), SpecParamKind::Literal, None)
+        }
+    }
+}
+
+/// Render a prose or message [`ExprValue`] with `${param.…}` references
+/// substituted inline, leaving runtime expressions intact.
+fn render_expr_text(value: &ExprValue, resolved: &Ceremony) -> String {
+    match value {
+        ExprValue::Literal(lit) => literal_to_string(lit),
+        ExprValue::Expr(expr) => {
+            resolve_param_expr(expr, resolved).map_or_else(|| value.to_display_string(), |(_, v)| v)
+        }
+        ExprValue::Interpolated(parts) => parts
+            .iter()
+            .map(|p| match p {
+                StringPart::Literal(s) => s.clone(),
+                StringPart::Expr(expr) => resolve_param_expr(expr, resolved).map_or_else(
+                    || ExprValue::Expr(expr.clone()).to_display_string(),
+                    |(_, v)| v,
+                ),
+            })
+            .collect(),
+        ExprValue::Object(_) | ExprValue::Array(_) => value.to_display_string(),
+    }
+}
+
+/// Resolve a bare `${param.<name>}` expression against the ceremony's
+/// resolved parameters.
+fn resolve_param_expr(expr: &Expression, resolved: &Ceremony) -> Option<(String, String)> {
+    let Expression::Reference(r) = expr else {
+        return None;
+    };
+    if r.ref_type != RefType::Param || r.property.is_some() {
+        return None;
+    }
+    let param = resolved.parameters.get(&ParamId::new(&r.name))?;
+    Some((
+        format!("param.{}", r.name),
+        json_value_to_string(&param.value),
+    ))
+}
+
+fn literal_to_string(lit: &Literal) -> String {
+    match lit {
+        Literal::String(s) => s.clone(),
+        Literal::Integer(i) => i.to_string(),
+        Literal::Float(f) => f.to_string(),
+        Literal::Boolean(b) => b.to_string(),
+        Literal::Null => "\u{2013}".to_string(),
+    }
+}
+
+/// Short `sha256:<16 hex>` form of a `sha256:<64 hex>` digest.
+fn short_digest(full: &str) -> String {
+    match full.strip_prefix("sha256:") {
+        Some(hex) => {
+            let prefix: String = hex.chars().take(16).collect();
+            format!("sha256:{prefix}")
+        }
+        None => full.chars().take(23).collect(),
+    }
+}
+
+/// Truncate text to at most `max_chars` Unicode scalar values, adding an ellipsis.
+fn truncate_chars(s: &str, max_chars: usize) -> String {
+    let mut chars = s.chars();
+    let taken: String = chars.by_ref().take(max_chars).collect();
+    if chars.next().is_some() {
+        format!("{taken}\u{2026}")
+    } else {
+        taken
+    }
+}
+
+/// Escape text for safe inclusion inside a double-quoted CSS `content: "..."`
+/// string inside an inline `<style>` element.
+fn css_string_escape(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for ch in s.chars() {
+        match ch {
+            '\\' => out.push_str("\\\\"),
+            '"' => out.push_str("\\\""),
+            '<' => out.push_str("\\3c "),
+            '\n' | '\r' | '\0' => out.push(' '),
+            c if c.is_control() => {}
+            c => out.push(c),
+        }
+    }
+    out
+}
+
+/// Format a `sha256:<64 hex>` digest with a `<wbr>` breakpoint at the
+/// 32-character midpoint, so it stays on one line when space allows and splits
+/// cleanly into `sha256:<32 hex>` + `<32 hex>` when constrained without
+/// altering copy-paste. Any other string is simply HTML-escaped.
+#[must_use]
+pub(crate) fn render_digest_html(text: &str) -> String {
+    if let Some(hex) = text.strip_prefix("sha256:")
+        && hex.len() == 64
+        && hex.bytes().all(|b| b.is_ascii_hexdigit())
+        && let (Some(first), Some(second)) = (hex.get(..32), hex.get(32..))
+    {
+        return format!("sha256:{first}<wbr>{second}");
+    }
+    HtmlEscape(text).to_string()
+}
+
+fn is_sha256_digest(text: &str) -> bool {
+    text.strip_prefix("sha256:")
+        .is_some_and(|hex| hex.len() == 64 && hex.bytes().all(|b| b.is_ascii_hexdigit()))
 }
 
 /// Render a multi-line instruction string as safe HTML.
@@ -1115,7 +1552,12 @@ fn format_datetime(dt: &EventTime) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{abbrev_of, render_prose_html, traffic};
+    use super::{
+        ScriptView, SpecParamKind, StepPromptKind, abbrev_of, css_string_escape,
+        flatten_spec_param, render_digest_html, render_expr_text, render_prose_html, short_digest,
+        traffic, truncate_chars,
+    };
+    use rite_model::expression::{ExprValue, Expression, Literal, RefType, Reference, StringPart};
 
     #[test]
     fn traffic_between_opening_and_closing_skips_virtual_links() {
@@ -1219,5 +1661,191 @@ mod tests {
     fn abbrev_multi_word_uses_initials() {
         assert_eq!(abbrev_of("Crypto Officer"), "CO");
         assert_eq!(abbrev_of("Witness"), "Wi");
+    }
+
+    #[test]
+    fn digest_html_inserts_midpoint_wbr_and_escapes_other_strings() {
+        let valid = "sha256:0123456789abcdef0123456789abcdefdeadbeefdeadbeefdeadbeefdeadbeef";
+        assert_eq!(
+            render_digest_html(valid),
+            "sha256:0123456789abcdef0123456789abcdef<wbr>deadbeefdeadbeefdeadbeefdeadbeef"
+        );
+        assert_eq!(render_digest_html("sha256:short"), "sha256:short");
+        assert_eq!(render_digest_html("<script>"), "&lt;script&gt;");
+    }
+
+    #[test]
+    fn css_string_escape_handles_quotes_backslashes_and_tags() {
+        assert_eq!(
+            css_string_escape("A \"B\" \\ </style>\nC"),
+            r#"A \"B\" \\ \3c /style> C"#
+        );
+    }
+
+    #[test]
+    fn short_digest_and_truncate_chars_handle_unicode() {
+        assert_eq!(
+            short_digest("sha256:0123456789abcdef9999"),
+            "sha256:0123456789abcdef"
+        );
+        assert_eq!(truncate_chars("éàüö", 3), "éàü\u{2026}");
+        assert_eq!(truncate_chars("abc", 3), "abc");
+    }
+
+    #[test]
+    fn spec_param_flattening_handles_nested_objects_mixed_interpolation_properties_and_arrays() {
+        let yaml = r#"
+version: "0.3"
+name: "Param Helper Test"
+parameters:
+  region:
+    type: string
+    default: "eu-west"
+roles: {}
+sections: {}
+"#;
+        let ceremony = rite_resolver::resolve(yaml, None)
+            .value
+            .expect("valid ceremony");
+
+        // Mixed resolved + unresolved interpolation becomes `Expr` with `origin: None`.
+        let mixed = ExprValue::Interpolated(vec![
+            StringPart::Literal("out/".to_string()),
+            StringPart::Expr(Expression::Reference(Reference {
+                ref_type: RefType::Param,
+                name: "region".to_string(),
+                property: None,
+            })),
+            StringPart::Literal("-".to_string()),
+            StringPart::Expr(Expression::Reference(Reference {
+                ref_type: RefType::Artifact,
+                name: "cert".to_string(),
+                property: None,
+            })),
+        ]);
+        let mut out = Vec::new();
+        flatten_spec_param("path", &mixed, &ceremony, &mut out);
+        let [row] = out.as_slice() else {
+            panic!("expected 1 row");
+        };
+        assert_eq!(row.value, "out/eu-west-${artifact.cert}");
+        assert_eq!(row.kind, SpecParamKind::Expr);
+        assert_eq!(row.origin, None);
+
+        // `${param.region.prop}` (with a property) is not substituted.
+        let param_prop = ExprValue::Expr(Expression::Reference(Reference {
+            ref_type: RefType::Param,
+            name: "region".to_string(),
+            property: Some("prop".to_string()),
+        }));
+        assert_eq!(
+            render_expr_text(&param_prop, &ceremony),
+            "${param.region.prop}"
+        );
+        out.clear();
+        flatten_spec_param("p", &param_prop, &ceremony, &mut out);
+        assert_eq!(out.first().expect("row").kind, SpecParamKind::Expr);
+
+        // Nested `with:` object flattens to dotted keys (`policy.extractable`).
+        let policy = ExprValue::Object(
+            [(
+                "extractable".to_string(),
+                ExprValue::Literal(Literal::Boolean(false)),
+            )]
+            .into_iter()
+            .collect(),
+        );
+        out.clear();
+        flatten_spec_param("policy", &policy, &ceremony, &mut out);
+        let [flat] = out.as_slice() else {
+            panic!("expected 1 row");
+        };
+        assert_eq!(flat.key, "policy.extractable");
+        assert_eq!(flat.value, "false");
+        assert_eq!(flat.kind, SpecParamKind::Literal);
+
+        // Array containing a runtime expression marks the whole row as `Expr`.
+        let arr = ExprValue::Array(vec![
+            ExprValue::Literal(Literal::String("static".to_string())),
+            ExprValue::Expr(Expression::Reference(Reference {
+                ref_type: RefType::Artifact,
+                name: "share_1".to_string(),
+                property: None,
+            })),
+        ]);
+        out.clear();
+        flatten_spec_param("items", &arr, &ceremony, &mut out);
+        let [arr_row] = out.as_slice() else {
+            panic!("expected 1 row");
+        };
+        assert_eq!(arr_row.value, "static, ${artifact.share_1}");
+        assert_eq!(arr_row.kind, SpecParamKind::Expr);
+    }
+
+    #[test]
+    fn step_prose_handles_attest_variants_and_duplicate_message() {
+        let yaml = r#"
+version: "0.3"
+name: "Prose Test"
+roles:
+  officer:
+    name: "Officer"
+sections:
+  main:
+    name: "Main"
+    role: ${role.officer}
+    steps:
+      dup:
+        description: "Verify room is clear."
+        action: confirm
+        with:
+          message: "Verify room is clear."
+      attest_both:
+        description: "Officer attests to the room."
+        action: attest
+        with:
+          statement: "I verified the room."
+      attest_stmt_only:
+        action: attest
+        with:
+          statement: "Statement only."
+"#;
+        let ceremony = rite_resolver::resolve(yaml, None)
+            .value
+            .expect("valid ceremony");
+        let view = ScriptView::from_ceremony(&ceremony);
+        let steps = &view
+            .acts
+            .first()
+            .expect("act")
+            .sections
+            .first()
+            .expect("section")
+            .steps;
+        let [dup, attest_both, attest_stmt] = steps.as_slice() else {
+            panic!("expected 3 steps");
+        };
+
+        assert_eq!(dup.prose, "Verify room is clear.");
+        assert!(dup.prompt.is_none(), "duplicate message must be dropped");
+
+        assert_eq!(attest_both.prose, "Officer attests to the room.");
+        let p = attest_both.prompt.as_ref().expect("attest statement");
+        assert_eq!(p.kind, StepPromptKind::Statement);
+        assert_eq!(p.text, "I verified the room.");
+
+        assert!(attest_stmt.prose.is_empty());
+        let p2 = attest_stmt.prompt.as_ref().expect("attest statement");
+        assert_eq!(p2.kind, StepPromptKind::Statement);
+        assert_eq!(p2.text, "Statement only.");
+
+        // An `attest` step with neither description nor statement falls back to the action summary.
+        let mut bare_attest = ceremony.execution_plan.first().expect("step").clone();
+        bare_attest.action = rite_model::ActionType::Attest;
+        bare_attest.description = None;
+        bare_attest.with = ExprValue::Object(std::iter::empty().collect());
+        let (prose, prompt) = super::step_prose_and_prompt(&bare_attest, &ceremony);
+        assert!(!prose.is_empty());
+        assert!(prompt.is_none());
     }
 }

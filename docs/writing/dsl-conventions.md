@@ -30,8 +30,8 @@ ID, never its value.
 
 | Field | Holds | What happens to it |
 |---|---|---|
-| Step `with` values | Any expression | Evaluated when the step runs |
-| Step `description` | Any expression | Printed as written by `rite script` |
+| Step `with` values | Any expression | Evaluated when the step runs (see below) |
+| Step `description` | Any expression | Resolved `${param.<name>}` filled in `rite script` (see below) |
 | `role`, `reads`, `creates`, `act` | One reference | Resolved by `rite check` |
 | A credential's `protected_by` | One reference | Resolved by `rite check` |
 | Everything else | Prose | Rendered as written, never parsed |
@@ -41,8 +41,10 @@ many as the ceremony supplies. For example, `combine_shares` takes its `shares` 
 action determines the input shape, and `rite check` reports a mismatch.
 
 Before `rite script` writes the printed script, it fills the parameter and role tables with
-values supplied through `--param`, `--role`, the environment, or defaults. Step descriptions
-are printed as written. For example, `${param.region}` in a description stays as written.
+values supplied through `--param`, `--role`, the environment, or defaults. Resolved
+`${param.<name>}` references are also substituted in step descriptions, prompts, attestation
+statements, and action parameters; unresolved expressions such as `${artifact.<id>}` stay as
+written so reviewers can see what will be resolved at runtime.
 
 Prose fields include ceremony, section, and act descriptions; role names; `preconditions` and
 `prerequisites`; material titles and paths; and parameter, output, and duty descriptions.

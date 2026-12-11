@@ -5,7 +5,9 @@
 //! report cannot drift apart visually.
 
 use crate::report::ReportData;
-use crate::view::{Branding, ReportView, ScriptView, WorksheetsView, render_prose_html};
+use crate::view::{
+    Branding, ReportView, ScriptView, WorksheetsView, render_digest_html, render_prose_html,
+};
 use minijinja::value::{Serde, Value};
 use minijinja::{Environment, context};
 use rite_model::Ceremony;
@@ -67,6 +69,12 @@ fn environment() -> Result<Environment<'static>, minijinja::Error> {
     // It returns pre-escaped, safe HTML, so autoescape leaves it untouched.
     env.add_filter("prose", |text: String| {
         Value::from_safe_string(render_prose_html(&text))
+    });
+    // `digest` inserts zero-width `<wbr>` breakpoints into `sha256:<64 hex>`
+    // strings so they stay on one line when space allows and split cleanly
+    // into 32/32 halves when constrained, without altering copy-paste.
+    env.add_filter("digest", |text: String| {
+        Value::from_safe_string(render_digest_html(&text))
     });
     env.add_template("script.html", SCRIPT_TEMPLATE)?;
     env.add_template("report.html", REPORT_TEMPLATE)?;

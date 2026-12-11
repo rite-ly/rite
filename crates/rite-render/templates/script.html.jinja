@@ -9,6 +9,16 @@
 {%- if branding.accent %}
   <style>:root { --accent: {{ branding.accent }}; }</style>
 {%- endif %}
+  <style>
+@page {
+  @bottom-left {
+    content: "{{ script.page_footer_css | safe }}";
+    font-family: Georgia, "Times New Roman", serif;
+    font-size: 8.5pt;
+    color: #5b5b5b;
+  }
+}
+  </style>
 </head>
 <body class="theme-{{ theme }}">
   <header class="doc-header">
@@ -20,17 +30,22 @@
 {%- endif %}
     <p class="doc-eyebrow">Ceremony Protocol</p>
     <h1>{{ script.title }}</h1>
-{%- if script.ceremony_date or script.parameters %}
-    <div class="metadata">
-{%- if script.ceremony_date %}
-      <p><strong>Ceremony Date:</strong> {{ script.ceremony_date }}</p>
+  </header>
+
+  <div class="summary-box meta-box">
+    <dl class="meta-grid">
+      <dt>Definition</dt>
+      <dd><code class="digest">{{ script.source_digest | digest }}</code></dd>
+{%- if script.backends %}
+      <dt>Backends</dt>
+      <dd>{% for b in script.backends %}{% if not loop.first %}, {% endif %}<strong>{{ b.name }}</strong>{% if b.name != b.provider or b.serial %} ({% if b.name != b.provider %}{{ b.provider }}{% if b.serial %}, {% endif %}{% endif %}{% if b.serial %}serial <code>{{ b.serial }}</code>{% endif %}){% endif %}{% endfor %}</dd>
 {%- endif %}
 {%- for p in script.parameters %}
-      <p><strong>{{ p.label }}:</strong> {{ p.value }}</p>
+      <dt>{{ p.label }}</dt>
+      <dd>{% if p.is_digest %}<code class="digest">{{ p.value | digest }}</code>{% else %}{{ p.value }}{% endif %}</dd>
 {%- endfor %}
-    </div>
-{%- endif %}
-  </header>
+    </dl>
+  </div>
 
 {%- if script.description %}
   <section>
@@ -43,17 +58,25 @@
     <h2>Roles</h2>
     <ul class="roles">
 {%- for r in script.roles %}
-      <li><span class="role-abbrev">{{ r.abbrev }}</span> <strong>{{ r.name }}</strong>{% if r.person %} <span class="role-person">{{ r.person }}</span>{% endif %}</li>
+      <li><span class="role-abbrev">{{ r.abbrev }}</span> <strong>{{ r.name }}</strong>{% if r.person %} <span class="role-person">{{ r.person }}</span>{% else %} <span class="role-unassigned"><span class="role-inline-rule"></span></span>{% endif %}</li>
 {%- endfor %}
     </ul>
+    <div class="approval-quiet">
+      <p class="approval-caption">Pre-ceremony authorization (optional):</p>
+      <div class="sig-line approval-line">
+        <div class="sig-cell sig-cell-authorizer"><span class="sig-rule"></span><span class="sig-cap">Authorized by (Name &amp; Role)</span></div>
+        <div class="sig-cell sig-cell-sign"><span class="sig-rule"></span><span class="sig-cap">Signature</span></div>
+        <div class="sig-cell sig-cell-date"><span class="sig-rule"></span><span class="sig-cap">Date</span></div>
+      </div>
+    </div>
   </section>
 
 {%- if script.has_preparation %}
   <section>
-    <h2>Preparation Checklist</h2>
+    <h2>Preparation</h2>
 {%- if script.physical_materials %}
     <h3>Physical Materials</h3>
-    <ul class="checklist">
+    <ul class="prep-list">
 {%- for m in script.physical_materials %}
       <li><strong>{{ m.name }}</strong>{% if m.quantity %} <span class="item-qty">&times;{{ m.quantity }}</span>{% endif %}{% if m.identifier %} <span class="item-id">{{ m.identifier }}</span>{% endif %}{% if m.description %}<span class="item-desc">{{ m.description }}</span>{% endif %}</li>
 {%- endfor %}
@@ -61,7 +84,7 @@
 {%- endif %}
 {%- if script.prerequisites %}
     <h3>Prerequisites</h3>
-    <ul class="checklist">
+    <ul class="prep-list">
 {%- for p in script.prerequisites %}
       <li>{{ p }}</li>
 {%- endfor %}
@@ -69,17 +92,15 @@
 {%- endif %}
 {%- if script.digital_materials %}
     <h3>Digital Materials</h3>
-    <p><em>Verify digital material sources before ceremony</em></p>
-    <ul class="checklist">
+    <ul class="prep-list">
 {%- for m in script.digital_materials %}
-      <li><strong>{{ m.name }}</strong>{% if m.description %}<span class="item-desc">{{ m.description }}</span>{% endif %}</li>
+      <li><strong>{{ m.name }}</strong>{% if m.kind %} <span class="item-kind">{{ m.kind }}</span>{% endif %}{% if m.identifier %} <span class="item-id">{{ m.identifier }}</span>{% endif %}{% if m.description %}<span class="item-desc">{{ m.description }}</span>{% endif %}</li>
 {%- endfor %}
     </ul>
 {%- endif %}
 {%- if script.held_keys %}
     <h3>Keys on Devices</h3>
-    <p><em>Verify each device holds its key before the ceremony</em></p>
-    <ul class="checklist">
+    <ul class="prep-list">
 {%- for m in script.held_keys %}
       <li><strong>{{ m.name }}</strong> <span class="item-id">{{ m.identifier }}</span>{% if m.description %}<span class="item-desc">{{ m.description }}</span>{% endif %}</li>
 {%- endfor %}
@@ -87,8 +108,7 @@
 {%- endif %}
 {%- if script.credentials %}
     <h3>Credentials</h3>
-    <p><em>Verify each holder knows their credential before the ceremony</em></p>
-    <ul class="checklist">
+    <ul class="prep-list">
 {%- for m in script.credentials %}
       <li><strong>{{ m.name }}</strong> <span class="item-id">{{ m.identifier }}</span>{% if m.description %}<span class="item-desc">{{ m.description }}</span>{% endif %}</li>
 {%- endfor %}
@@ -104,35 +124,75 @@
 {%- if act.description %}
     <p class="act-preamble">{{ act.description }}</p>
 {%- endif %}
+{%- elif loop.first %}
+    <h2>Procedure</h2>
+{%- endif %}
+{%- if loop.first %}
+    <p class="spec-legend">Step specifications list parameters declared in the definition; values resolved at runtime appear in dashed boxes.</p>
 {%- endif %}
 {%- for sec in act.sections %}
     <h3 class="section-header">{{ sec.name }}</h3>
 {%- if sec.description %}
     <p class="section-description">{{ sec.description }}</p>
 {%- endif %}
-{%- for step in sec.steps %}
-{%- if step.preconditions %}
-    <div class="preconditions">
-      <p><em>{{ step.precondition_label }}</em></p>
-      <ul class="checklist">
-{%- for c in step.preconditions %}
-        <li>{{ c }}</li>
-{%- endfor %}
-      </ul>
-    </div>
-{%- endif %}
-{%- endfor %}
 {%- if sec.steps %}
     <table class="steps">
       <thead>
-        <tr><th class="step-num">Step</th><th>Action</th><th class="role">Role</th></tr>
+        <tr><th class="step-num">Step</th><th>Action</th><th class="role">Role</th><th class="step-check">Done</th></tr>
       </thead>
       <tbody>
 {%- for step in sec.steps %}
         <tr>
           <td class="step-num">{{ step.label }}</td>
-          <td class="step-action">{{ step.prose | prose }}</td>
+          <td class="step-action">
+{%- if step.preconditions %}
+            <div class="preconditions step-preconditions">
+              <p><em>{{ step.precondition_label }}</em></p>
+              <ul class="prose-list">
+{%- for c in step.preconditions %}
+                <li>{{ c }}</li>
+{%- endfor %}
+              </ul>
+            </div>
+{%- endif %}
+{%- if step.prose %}
+            {{ step.prose | prose }}
+{%- endif %}
+{%- if step.prompt %}
+{%- if step.prompt.kind == "statement" %}
+            <blockquote class="step-statement"><span class="prompt-label">Attest:</span> &ldquo;{{ step.prompt.text }}&rdquo;</blockquote>
+{%- else %}
+            <div class="step-prompt"><span class="prompt-label">Prompt:</span> {{ step.prompt.text | prose }}</div>
+{%- endif %}
+{%- endif %}
+{%- if step.note %}
+            <p class="step-note"><strong>Note:</strong> {{ step.note }}</p>
+{%- endif %}
+            <div class="step-spec">
+              <div class="spec-head">
+                <span class="spec-action">{{ step.action }}</span>
+{%- if step.backend %}
+                <span class="spec-meta">on <code>{{ step.backend }}</code></span>
+{%- endif %}
+{%- if step.creates %}
+                <span class="spec-meta">&rarr; <code>{{ step.creates }}</code></span>
+{%- endif %}
+{%- if step.retry %}
+                <span class="spec-badge">{{ step.retry }}</span>
+{%- endif %}
+              </div>
+{%- if step.params %}
+              <dl class="spec-params">
+{%- for p in step.params %}
+                <dt>{{ p.key }}</dt>
+                <dd>{% if p.kind == "expr" %}<code class="val-expr">{{ p.value }}</code>{% elif p.kind == "resolved" %}<code class="val-literal digest">{{ p.value | digest }}</code> <span class="val-origin">&larr; {{ p.origin }}</span>{% elif p.kind == "ref" %}<code class="val-ref">{{ p.value }}</code>{% else %}<code class="val-literal">{{ p.value | digest }}</code>{% endif %}</dd>
+{%- endfor %}
+              </dl>
+{%- endif %}
+            </div>
+          </td>
           <td class="role">{% if step.role_abbrev %}<abbr title="{{ step.role_name }}">{{ step.role_abbrev }}</abbr>{% else %}{{ step.role_name }}{% endif %}</td>
+          <td class="step-check"><span class="check-box" aria-hidden="true"></span></td>
         </tr>
 {%- endfor %}
       </tbody>
@@ -153,9 +213,9 @@
   </section>
 {%- endif %}
 
-  <section>
+  <section class="fingerprint-section">
     <h2>Transcript Fingerprint</h2>
-    <p>At the end of the ceremony, the transcript fingerprint is displayed. Copy at least the first line (32 characters, shown in bold) into the field below before closing the terminal, while all participants are still present.</p>
+    <p>At the end of the ceremony, the transcript fingerprint is displayed. Copy the first line (32 characters) before closing the terminal, or all 64 characters to also guard against pre-computed collisions. Each witness should record the fingerprint on their own copy while all participants are still present.</p>
     <div class="fingerprint-record">
       <p class="fp-label">sha256</p>
       <div class="fingerprint-grid">
@@ -195,9 +255,29 @@
   </section>
 {%- endif %}
 
+  <section class="deviations-section">
+    <h2>Deviations &amp; Exceptions</h2>
+    <p class="deviations-intro">Record deviations in the Rite runtime whenever possible (press <code>d</code> during the run). Use the space below if a deviation cannot be recorded in the runtime, or for handwritten notes.</p>
+    <ul class="checklist deviation-summary">
+      <li>None &mdash; ceremony was performed in accordance with this script as written.</li>
+      <li>Deviations occurred &mdash; recorded in the ceremony transcript and/or below:</li>
+    </ul>
+    <div class="deviation-box">
+      <p class="deviation-box-hint">Note step, time, what occurred, and resolution</p>
+      <div class="deviation-rule"></div>
+      <div class="deviation-rule"></div>
+      <div class="deviation-rule"></div>
+      <div class="deviation-rule"></div>
+      <div class="deviation-rule"></div>
+      <div class="deviation-rule"></div>
+      <div class="deviation-rule"></div>
+      <div class="deviation-rule"></div>
+    </div>
+  </section>
+
   <section class="signatures-section">
     <h2>Signatures</h2>
-    <p>By signing below, each participant attests to the accuracy and completeness of this ceremony.</p>
+    <p>By signing below, each participant attests that this ceremony was performed in accordance with this script, except for any deviations noted above or in the transcript.</p>
     <div class="signatures">
 {%- for r in script.roles %}
       <div class="signature-block">

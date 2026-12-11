@@ -140,15 +140,47 @@ impl Chain {
         profile: &str,
     ) -> Result<X509, String> {
         let params = serde_json::json!({ "profile": profile, "validity_days": 365 });
+        self.try_issue_with(produces, inputs, &params)
+    }
+
+    /// [`Chain::try_issue`] with the step's whole `with` block.
+    fn try_issue_with(
+        &mut self,
+        produces: &str,
+        inputs: &[(&str, &str)],
+        params: &serde_json::Value,
+    ) -> Result<X509, String> {
         let der = self
             .try_run(
                 &IssueCertificateAction,
                 produces,
                 Some(named_inputs(inputs)),
-                &params,
+                params,
             )?
             .expect("issue_certificate must produce a certificate");
         Ok(X509::from_der(&der).expect("certificate must be valid DER"))
+    }
+
+    /// The inputs, outputs and fingerprint the step `step` recorded for its
+    /// `issue_certificate` operation.
+    fn operation(&self, step: &str) -> (serde_json::Value, serde_json::Value, Option<String>) {
+        self.harness
+            .facts()
+            .iter()
+            .find_map(|fact| match fact {
+                rite_model::StepFact::BackendOperation {
+                    step: candidate,
+                    kind,
+                    inputs,
+                    outputs,
+                    fingerprint,
+                    ..
+                } if candidate.as_str() == step && kind == "issue_certificate" => {
+                    Some((inputs.clone(), outputs.clone(), fingerprint.clone()))
+                }
+                _ => None,
+            })
+            .unwrap_or_else(|| panic!("{step} records its operation"))
     }
 
     /// Put a certificate made outside the chain in place as `name`.
@@ -449,4 +481,352 @@ fn an_unreadable_issuer_key_identifier_refuses_the_step() {
         refusal.contains("subjectKeyIdentifier is malformed or repeated"),
         "{refusal}"
     );
+}
+
+/// The record of an issued certificate states what the certificate says, as
+/// OpenSSL reads it, so a reader of the transcript can rely on it without the
+/// file.
+#[test]
+fn the_transcript_records_what_the_issued_certificate_says() {
+    let mut chain = Chain::new();
+    chain.key_and_csr("root", "ECDSA-P384");
+    let root = chain.issue(
+        "root_cert",
+        &[("signing_key", "root"), ("csr", "root_csr")],
+        "root_ca",
+    );
+    chain.run(
+        &GenerateKeyAction,
+        "leaf",
+        None,
+        &serde_json::json!({ "algorithm": "ECDSA-P256" }),
+    );
+    chain.run(
+        &GenerateCsrAction,
+        "leaf_csr",
+        Some(named_inputs(&[("signing_key", "leaf")])),
+        &serde_json::json!({
+            "subject": "CN=leaf.example,O=Example,C=CH",
+            "san": ["DNS:leaf.example", "IP:192.0.2.1", "IP:2001:db8::1"],
+        }),
+    );
+    let leaf = chain.issue(
+        "leaf_cert",
+        &[
+            ("signing_key", "root"),
+            ("csr", "leaf_csr"),
+            ("issuer_cert", "root_cert"),
+        ],
+        "tls_server",
+    );
+
+    let (inputs, outputs, fingerprint) = chain.operation("make_leaf_cert");
+
+    assert_record_matches(&leaf, &outputs, "tls_server leaf");
+    assert_eq!(
+        fingerprint.as_ref(),
+        outputs
+            .get("certificate_fingerprint")
+            .and_then(|v| v.as_str())
+            .map(str::to_string)
+            .as_ref()
+    );
+    assert_eq!(field(&inputs, "issuer_cert"), "root_cert");
+    assert_eq!(field(&outputs, "subject"), "CN=leaf.example,O=Example,C=CH");
+    assert_eq!(field(&outputs, "issuer"), "CN=root");
+
+    assert_eq!(
+        field(&outputs, "extensions"),
+        serde_json::json!([
+            { "name": "basicConstraints", "critical": true,
+              "value": { "ca": false, "path_len": null } },
+            { "name": "keyUsage", "critical": true, "value": ["digitalSignature"] },
+            { "name": "extKeyUsage", "critical": false, "value": ["serverAuth"] },
+            { "name": "subjectAltName", "critical": false,
+              "value": ["DNS:leaf.example", "IP:192.0.2.1", "IP:2001:db8::1"] },
+            { "name": "authorityKeyIdentifier", "critical": false,
+              "value": { "key_identifier": hex(root.subject_key_id().unwrap().as_slice()) } },
+            { "name": "subjectKeyIdentifier", "critical": false,
+              "value": hex(&method_1(&leaf)) },
+        ])
+    );
+}
+
+fn hex(bytes: &[u8]) -> String {
+    base16ct::lower::encode_string(bytes)
+}
+
+/// The field `name` of a record, which must be present.
+fn field(record: &serde_json::Value, name: &str) -> serde_json::Value {
+    record
+        .get(name)
+        .cloned()
+        .unwrap_or_else(|| panic!("the record has no {name}"))
+}
+
+/// The value the record gives the extension `name`, or `None` when the
+/// certificate does not carry it.
+fn recorded_extension<'a>(
+    outputs: &'a serde_json::Value,
+    name: &str,
+) -> Option<&'a serde_json::Value> {
+    outputs
+        .get("extensions")?
+        .as_array()?
+        .iter()
+        .find(|extension| extension.get("name").and_then(|n| n.as_str()) == Some(name))?
+        .get("value")
+}
+
+/// The keyUsage bits OpenSSL reads, by the names the record uses.
+fn openssl_key_usage(cert: &X509) -> Option<serde_json::Value> {
+    cert.key_usage().map(|bits| {
+        serde_json::json!(
+            [
+                (X509KeyUsage::DIGITAL_SIGNATURE, "digitalSignature"),
+                (X509KeyUsage::NON_REPUDIATION, "nonRepudiation"),
+                (X509KeyUsage::KEY_ENCIPHERMENT, "keyEncipherment"),
+                (X509KeyUsage::DATA_ENCIPHERMENT, "dataEncipherment"),
+                (X509KeyUsage::KEY_AGREEMENT, "keyAgreement"),
+                (X509KeyUsage::KEY_CERT_SIGN, "keyCertSign"),
+                (X509KeyUsage::CRL_SIGN, "cRLSign"),
+                (X509KeyUsage::ENCIPHER_ONLY, "encipherOnly"),
+                (X509KeyUsage::DECIPHER_ONLY, "decipherOnly"),
+            ]
+            .into_iter()
+            .filter(|(bit, _)| bits.contains(*bit))
+            .map(|(_, name)| name)
+            .collect::<Vec<_>>()
+        )
+    })
+}
+
+/// The key purposes OpenSSL reads, by the names the record uses, sorted:
+/// OpenSSL gives them as flags, without their order.
+fn openssl_purposes(cert: &X509) -> Option<Vec<&'static str>> {
+    cert.extended_key_usage().map(|bits| {
+        let mut names: Vec<&str> = [
+            (X509ExtendedKeyUsage::SSL_SERVER, "serverAuth"),
+            (X509ExtendedKeyUsage::SSL_CLIENT, "clientAuth"),
+            (X509ExtendedKeyUsage::CODE_SIGN, "codeSigning"),
+            (X509ExtendedKeyUsage::SMIME, "emailProtection"),
+            (X509ExtendedKeyUsage::TIMESTAMP, "timeStamping"),
+            (X509ExtendedKeyUsage::OCSP_SIGN, "OCSPSigning"),
+        ]
+        .into_iter()
+        .filter(|(bit, _)| bits.contains(*bit))
+        .map(|(_, name)| name)
+        .collect();
+        names.sort_unstable();
+        names
+    })
+}
+
+/// Check the record of `cert` against OpenSSL's own reading of it: the
+/// fingerprints, serial, validity, and the extensions OpenSSL decodes.
+fn assert_record_matches(cert: &X509, outputs: &serde_json::Value, context: &str) {
+    let digest = |bytes: &[u8]| rite_model::Sha256Digest::of(bytes).to_string();
+    assert_eq!(
+        field(outputs, "certificate_fingerprint"),
+        digest(&cert.to_der().unwrap()),
+        "{context}"
+    );
+    assert_eq!(
+        field(outputs, "public_key_fingerprint"),
+        digest(&cert.public_key().unwrap().public_key_to_der().unwrap()),
+        "{context}"
+    );
+    assert_eq!(
+        field(outputs, "serial"),
+        hex(&cert.serial_number().to_bn().unwrap().to_vec()),
+        "{context}"
+    );
+    for (name, time) in [
+        ("not_before", cert.not_before()),
+        ("not_after", cert.not_after()),
+    ] {
+        let recorded: String = field(outputs, name)
+            .as_str()
+            .unwrap()
+            .chars()
+            .filter(char::is_ascii_digit)
+            .chain(['Z'])
+            .collect();
+        let recorded = Asn1Time::from_str(&recorded).unwrap();
+        assert_eq!(
+            time.compare(&recorded).unwrap(),
+            std::cmp::Ordering::Equal,
+            "{context}: {name}"
+        );
+    }
+
+    assert_eq!(
+        recorded_extension(outputs, "keyUsage"),
+        openssl_key_usage(cert).as_ref(),
+        "{context}"
+    );
+
+    let recorded_purposes = recorded_extension(outputs, "extKeyUsage").map(|value| {
+        let mut names: Vec<&str> = value
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|name| name.as_str().unwrap())
+            .collect();
+        names.sort_unstable();
+        names
+    });
+    assert_eq!(recorded_purposes, openssl_purposes(cert), "{context}");
+
+    assert_eq!(
+        recorded_extension(outputs, "subjectKeyIdentifier"),
+        cert.subject_key_id()
+            .map(|id| serde_json::json!(hex(id.as_slice())))
+            .as_ref(),
+        "{context}"
+    );
+    assert_eq!(
+        recorded_extension(outputs, "authorityKeyIdentifier"),
+        cert.authority_key_id()
+            .map(|id| serde_json::json!({ "key_identifier": hex(id.as_slice()) }))
+            .as_ref(),
+        "{context}"
+    );
+    assert_eq!(
+        recorded_extension(outputs, "basicConstraints")
+            .and_then(|bc| bc.get("path_len"))
+            .and_then(serde_json::Value::as_u64),
+        cert.pathlen().map(u64::from),
+        "{context}"
+    );
+}
+
+/// Every profile, on every signing algorithm, records what OpenSSL reads.
+/// The certificates end after 2049, where X.509 encodes a time as
+/// `GeneralizedTime` rather than `UTCTime`. Each run draws about twenty-five
+/// serials, so one with its high bit set, which DER prefixes with a zero
+/// octet, is all but certain.
+#[test]
+fn every_profile_records_what_openssl_reads() {
+    const PAST_2049: u32 = 9500;
+    let profiles = [
+        "root_ca",
+        "sub_ca",
+        "tls_server",
+        "code_signing",
+        "end_entity",
+    ];
+
+    for (algorithm, _) in SIGNING_ALGORITHMS {
+        let mut chain = Chain::new();
+        chain.key_and_csr("issuer", "ECDSA-P384");
+        chain.issue(
+            "issuer_cert",
+            &[("signing_key", "issuer"), ("csr", "issuer_csr")],
+            "root_ca",
+        );
+        chain.key_and_csr("subject", algorithm);
+        for profile in profiles {
+            let produces = format!("{profile}_cert");
+            let path_len = (profile == "sub_ca").then_some(2);
+            let params = serde_json::json!({
+                "profile": profile,
+                "validity_days": PAST_2049,
+                "path_len": path_len,
+            });
+            // A root signs itself. Every other profile is issued under the
+            // issuer, so it carries an authority key identifier.
+            let inputs: &[(&str, &str)] = if profile == "root_ca" {
+                &[("signing_key", "subject"), ("csr", "subject_csr")]
+            } else {
+                &[
+                    ("signing_key", "issuer"),
+                    ("csr", "subject_csr"),
+                    ("issuer_cert", "issuer_cert"),
+                ]
+            };
+            let cert = chain
+                .try_issue_with(&produces, inputs, &params)
+                .unwrap_or_else(|e| panic!("{profile} on {algorithm}: {e}"));
+            let (_, outputs, _) = chain.operation(&format!("make_{produces}"));
+            let context = format!("{profile} on {algorithm}");
+            assert_record_matches(&cert, &outputs, &context);
+            assert!(
+                field(&outputs, "not_after").as_str().unwrap() > "2050",
+                "{context}"
+            );
+        }
+    }
+}
+
+/// A value as RFC 4514 section 2.4 writes it in a name string.
+fn rfc4514_value(value: &str) -> String {
+    let mut out = String::new();
+    let last = value.chars().count().saturating_sub(1);
+    for (index, c) in value.chars().enumerate() {
+        let edge_space = c == ' ' && (index == 0 || index == last);
+        if matches!(c, '"' | '+' | ',' | ';' | '<' | '>' | '\\')
+            || edge_space
+            || (c == '#' && index == 0)
+        {
+            out.push('\\');
+        }
+        out.push(c);
+    }
+    out
+}
+
+/// Names whose values need escaping are recorded as RFC 4514 writes them,
+/// and hold the values OpenSSL reads.
+#[test]
+fn a_name_is_recorded_as_rfc_4514_writes_it() {
+    let values = [
+        "Leaf, Sub",
+        "a+b",
+        "say \"hi\"",
+        "semi;colon",
+        "<angle>",
+        "back\\slash",
+        " leading space",
+        "trailing space ",
+        "#hash",
+        "Zürich",
+    ];
+    let mut chain = Chain::new();
+    chain.run(
+        &GenerateKeyAction,
+        "subject",
+        None,
+        &serde_json::json!({ "algorithm": "ECDSA-P256" }),
+    );
+    for (index, value) in values.into_iter().enumerate() {
+        let subject = format!("CN={},O=Example", rfc4514_value(value));
+        let csr = format!("csr_{index}");
+        chain.run(
+            &GenerateCsrAction,
+            &csr,
+            Some(named_inputs(&[("signing_key", "subject")])),
+            &serde_json::json!({ "subject": subject }),
+        );
+        let produces = format!("cert_{index}");
+        let cert = chain.issue(
+            &produces,
+            &[("signing_key", "subject"), ("csr", &csr)],
+            "end_entity",
+        );
+
+        let common_name = cert
+            .subject_name()
+            .entries_by_nid(Nid::COMMONNAME)
+            .next()
+            .unwrap()
+            .data()
+            .to_string()
+            .unwrap();
+        assert_eq!(common_name, value, "OpenSSL reads {value:?}");
+
+        let (_, outputs, _) = chain.operation(&format!("make_{produces}"));
+        assert_eq!(field(&outputs, "subject"), subject, "{value:?}");
+        assert_eq!(field(&outputs, "issuer"), subject, "{value:?}");
+    }
 }

@@ -150,7 +150,9 @@ material's name and the digest of its content, are separate facts. Fact types in
 - `act_started`, `step_started`, `step_attempt_failed`, and `step_completed` record step progress.
 - `prompt_answered` records the prompt and the answer unless it is a secret.
 - `backend_operation` records the operation kind, the backend used by the step, and what went in
-  and came out.
+  and came out. For `issue_certificate`, what came out is read back from the signed certificate:
+  its fingerprint, subject, issuer, serial, validity, public key fingerprint, and every extension
+  with its criticality. An extension Rite does not decode is recorded as DER.
 - `attestation_recorded` records an attestation; `machine_info_recorded` records machine
   information; `wrap_recipient_recorded` records the wrap recipient.
 - `entropy_seeded`, `entropy_contributed`, and `entropy_drawn` record entropy events.

@@ -120,11 +120,11 @@ Three certificates are involved:
   it chains to a Yubico root.
 - **The Yubico root** is the trust anchor the ceremony names.
 
-`attest_key` obtains the attestation certificate and the F9 certificate. `verify_attestation`
-checks the chain from the Yubico root through F9 to the slot key, confirms that the attestation
-describes the key, and checks any required claims. Rite parses the `yubico-piv/v1` format. The
-attestation key signs the certificate, not the slot key, so attestation needs no PIN. A key
-imported into a slot has no attestation, and the card refuses to attest it.
+Rite reads YubiKey attestations in the `yubico-piv/v1` format. `attest_key` returns the attestation
+certificate and the F9 certificate. The attestation key, not the slot key, signs the attestation
+certificate, so attestation needs no PIN. A key imported into a slot has no attestation, and the
+card refuses to attest it. See [Key attestation](../actions/key-attestation.md) for the actions that
+create and verify an attestation.
 
 For firmware before 5.7.4, YubiKey PIV attestations chain to PIV Root CA Serial 263751. Later
 firmware uses Attestation Root 1 and its intermediates. The

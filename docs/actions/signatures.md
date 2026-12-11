@@ -19,7 +19,7 @@
     only. The card needs its PIN first, except for slot 9E. See [PIV](../backends/piv.md).
 - **Transcript:** a public `backend_operation` fact recording:
   - The key and data artifacts by name, the key's algorithm, and the signature algorithm.
-  - The signature's length and fingerprint.
+  - The signature's length and digest.
 
 ```yaml
 sign_manifest:
@@ -31,7 +31,7 @@ sign_manifest:
   creates: manifest_signature
 ```
 
-Without `creates`, the transcript records the signature's fingerprint, and Rite keeps no artifact.
+Without `creates`, the transcript records the signature's digest, and Rite keeps no artifact.
 
 `algorithm` accepts `RSA-PKCS1-SHA256`, `RSA-PSS-SHA256`, `ECDSA-SHA256`, `ECDSA-SHA384`, `Ed25519`,
 `ML-DSA-44`, `ML-DSA-65`, and `ML-DSA-87`. An RSA key can use either RSA algorithm. Every other key
@@ -63,7 +63,7 @@ ceremony](../backends/piv.md#keys-placed-before-the-ceremony).
   when `backend` is named.
 - **Transcript:** a public `backend_operation` fact recording:
   - The key, data, and signature artifacts by name, the algorithm, and `verified: true`.
-  - The public key's fingerprint and the signature's fingerprint.
+  - The public key's fingerprint and the signature's digest.
 
 ```yaml
 check_manifest_signature:
@@ -76,8 +76,8 @@ check_manifest_signature:
 
 An ECDSA signature can use DER encoding, as Rite and OpenSSL write it, or the fixed-width `r || s`
 encoding used by JOSE, Web Crypto, and PKCS#11 tools. Here, `r || s` means the two values r and s
-concatenated. The encoding is 64 bytes for P-256 and 96 bytes for P-384. Rite fingerprints the
-signature bytes as supplied.
+concatenated. The encoding is 64 bytes for P-256 and 96 bytes for P-384. The transcript records
+the digest of the signature bytes as supplied.
 
 For an RSA-PSS signature, set `algorithm: RSA-PSS-SHA256`; an RSA key does not identify which RSA
 scheme signed. RSA-PSS verification reads the salt length from the signature, so it can verify

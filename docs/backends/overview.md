@@ -39,8 +39,9 @@ with PC/SC support. Every release build includes it except the static musl Linux
 `rite run` refuses to start the first step.
 
 A key belongs to the backend that created or holds it. A step that uses a key's private half must
-name that backend. `rite check` refuses a different backend. A step that uses only a public key,
-such as `verify_signature` or `wrap_key` with a `recipient`, may name any backend.
+name that backend. `rite check` refuses a different backend. A step that reads only a key's
+public half, such as `wrap_key` with a `recipient` or `${artifact.<id>.public}`, may read a key held
+by any backend. For `verify_signature`, omit `backend` or name an OpenSSL backend.
 
 ## Operations by provider
 

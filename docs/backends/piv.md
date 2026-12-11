@@ -68,7 +68,8 @@ The card never releases a key's value. Run actions that need the value, such as 
 `split_secret`, on OpenSSL. A `piv` backend cannot generate or import keys. `rite check` refuses
 `generate_key` because Rite does not open an admin session on a standard PIV card. Generate the
 key with the card vendor's tool before the ceremony, or use the `yubikey` provider. Signature
-verification runs in software, so `verify_signature` must name an OpenSSL backend.
+verification runs in software, not on the card. `verify_signature` may omit `backend` or name an
+OpenSSL backend.
 
 ## Slots
 

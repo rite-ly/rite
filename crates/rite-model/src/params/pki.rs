@@ -34,7 +34,9 @@ pub struct IssueCertificateParams {
     #[serde(default = "ten_years")]
     pub validity_days: u32,
     /// The issuer's common name when the step does not read an issuer
-    /// certificate.
+    /// certificate. It is taken as written, not as an RFC 4514 string: a
+    /// comma or a backslash is part of the name. Refused together with an
+    /// issuer certificate.
     #[serde(default)]
     pub issuer_cn: Option<String>,
     /// For `sub_ca`, how many CA certificates may follow this one in a chain.

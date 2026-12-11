@@ -42,8 +42,12 @@ use x509_cert::{
 
 use rite_model::params::IssueCertificateParams;
 
+use x509_cert::attr::AttributeTypeAndValue;
+use x509_cert::der::oid::db::rfc4519::COMMON_NAME;
 use x509_cert::der::oid::db::rfc5280::{ID_KP_CODE_SIGNING, ID_KP_SERVER_AUTH};
 use x509_cert::der::oid::db::rfc5912::RSA_ENCRYPTION;
+use x509_cert::der::{Any, asn1::Utf8StringRef};
+use x509_cert::name::{RdnSequence, RelativeDistinguishedName};
 
 use super::issuing_key::BackendIssuingKey;
 use super::oids::{
@@ -119,6 +123,13 @@ impl Action for IssueCertificateAction {
         let signing_key_ref = step.required_named_input("signing_key", "issue_certificate")?;
         let csr_ref = step.required_named_input("csr", "issue_certificate")?;
         let issuer_cert_ref = step.named_input("issuer_cert");
+        if issuer_cert_ref.is_some() && typed.issuer_cn.is_some() {
+            return Err(ActionError::Failed(
+                "issue_certificate takes the issuer name from issuer_cert or from issuer_cn, \
+                 not both"
+                    .to_string(),
+            ));
+        }
 
         let signing_key_id = signing_key_ref.artifact_id();
         let signing_key = resolve_backend_key(ctx.artifacts, &signing_key_id).map_err(|e| {
@@ -170,9 +181,13 @@ impl Action for IssueCertificateAction {
         let issuer_name: Name = if let Some(ref ic) = issuer_cert_opt {
             ic.tbs_certificate().subject().clone()
         } else if let Some(cn) = typed.issuer_cn.as_deref() {
-            format!("CN={cn}")
-                .parse()
-                .map_err(|e| ActionError::Failed(format!("Invalid issuer CN: {e}")))?
+            if cn.is_empty() {
+                return Err(ActionError::Failed(
+                    "issuer_cn must not be empty".to_string(),
+                ));
+            }
+            common_name_only(cn)
+                .map_err(|e| ActionError::Failed(format!("Invalid issuer CN '{cn}': {e}")))?
         } else {
             // Self-signed issuance: the issuer is the CSR subject, so the
             // certificate chains to itself (RFC 5280 self-issued).
@@ -394,6 +409,21 @@ fn build_extensions(
     exts.push(build_ski(subject_spki)?);
 
     Ok(exts)
+}
+
+/// A name with one attribute, the common name `cn`.
+///
+/// Built from its parts rather than parsed from `CN=...`: a comma or a plus
+/// sign in `cn` is part of the name, not the start of another attribute.
+fn common_name_only(cn: &str) -> Result<Name, der::Error> {
+    let common_name = AttributeTypeAndValue {
+        oid: COMMON_NAME,
+        value: Any::encode_from(&Utf8StringRef::new(cn)?)?,
+    };
+    let mut rdns = RdnSequence::default();
+    rdns.push(RelativeDistinguishedName::try_from(vec![common_name])?);
+    // `Name` is built only by parsing, from a string or from DER.
+    Name::from_der(&rdns.to_der()?)
 }
 
 /// What a TLS server certificate permits, given its subject's public key type.

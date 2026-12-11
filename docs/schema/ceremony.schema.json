@@ -1362,7 +1362,7 @@
           "type": "object",
           "properties": {
             "issuer_cn": {
-              "description": "The issuer's common name when the step does not read an issuer certificate.",
+              "description": "The issuer's common name when the step does not read an issuer certificate. It is taken as written, not as an RFC 4514 string: a comma or a backslash is part of the name. Refused together with an issuer certificate.",
               "anyOf": [
                 {
                   "type": "string"

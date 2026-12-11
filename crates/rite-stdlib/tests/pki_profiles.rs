@@ -830,3 +830,73 @@ fn a_name_is_recorded_as_rfc_4514_writes_it() {
         assert_eq!(field(&outputs, "issuer"), subject, "{value:?}");
     }
 }
+
+/// An `issuer_cn` is one common name, whatever it contains: a comma or a
+/// plus sign does not start another attribute.
+#[test]
+fn an_issuer_cn_is_one_common_name() {
+    for cn in ["Example, Inc.", "Root, O=Evil", "A+B", " padded "] {
+        let mut chain = Chain::new();
+        chain.key_and_csr("subject", "ECDSA-P256");
+        let der = chain
+            .run(
+                &IssueCertificateAction,
+                "cert",
+                Some(named_inputs(&[
+                    ("signing_key", "subject"),
+                    ("csr", "subject_csr"),
+                ])),
+                &serde_json::json!({ "issuer_cn": cn }),
+            )
+            .expect("issue_certificate must produce a certificate");
+        let cert = X509::from_der(&der).unwrap();
+        let mut entries = cert.issuer_name().entries();
+        let entry = entries.next().unwrap();
+        assert!(entries.next().is_none(), "{cn:?} became several attributes");
+        assert_eq!(entry.object().nid(), Nid::COMMONNAME, "{cn:?}");
+        assert_eq!(entry.data().to_string().unwrap(), cn);
+    }
+}
+
+#[test]
+fn an_empty_issuer_cn_refuses_the_step() {
+    let mut chain = Chain::new();
+    chain.key_and_csr("subject", "ECDSA-P256");
+    let error = chain
+        .try_run(
+            &IssueCertificateAction,
+            "cert",
+            Some(named_inputs(&[
+                ("signing_key", "subject"),
+                ("csr", "subject_csr"),
+            ])),
+            &serde_json::json!({ "issuer_cn": "" }),
+        )
+        .expect_err("an empty issuer CN is refused");
+    assert!(error.contains("issuer_cn must not be empty"), "{error}");
+}
+
+/// An issuer certificate names the issuer, so an `issuer_cn` beside it would
+/// be ignored. The step refuses it instead.
+#[test]
+fn an_issuer_cn_beside_an_issuer_certificate_refuses_the_step() {
+    let mut chain = Chain::new();
+    chain.key_and_csr("issuer", "ECDSA-P256");
+    chain.issue(
+        "issuer_cert",
+        &[("signing_key", "issuer"), ("csr", "issuer_csr")],
+        "root_ca",
+    );
+    let error = chain
+        .try_issue_with(
+            "cert",
+            &[
+                ("signing_key", "issuer"),
+                ("csr", "issuer_csr"),
+                ("issuer_cert", "issuer_cert"),
+            ],
+            &serde_json::json!({ "issuer_cn": "Other" }),
+        )
+        .expect_err("issuer_cn and issuer_cert together are refused");
+    assert!(error.contains("not both"), "{error}");
+}

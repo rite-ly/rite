@@ -79,7 +79,9 @@ root program will audit against the TLS Baseline Requirements.
 
 Every profile writes a `subjectKeyIdentifier` using the RFC 5280 method 1, SHA-1 of the key.
 Every profile writes an `authorityKeyIdentifier` from the issuer certificate's SKI, or from the
-certificate's own SKI when self-signed. Rite does not write an AKI when `issuer_cn` is set.
+certificate's own SKI when self-signed. Rite does not write an AKI when `issuer_cn` is set. An
+issuer can choose any key identifier, so only its certificate gives the right value. Read
+`issuer_cert` for a certificate that needs an AKI.
 
 A CA key that also signs OCSP responses adds `digital_signature` to `key_usage`.
 
@@ -145,8 +147,11 @@ RFC 5280 checks include the following:
 - `name_constraints` requires `cA`, and must be critical outside the cabf profiles.
 - A CSR with an empty subject requires `subject_alt_name`. Rite checks this at run time.
 - `signing_key` must be the issuer certificate's key, or the CSR's key for a self-signed
-  certificate. Rite checks this at run time, when the backend exports the key's public half.
-  Rite skips the check when the issuer certificate holds a compressed EC key.
+  certificate. Before signing, Rite compares the keys when the backend exports the key's public
+  half, and the key algorithms when it does not. After signing, Rite verifies the signature
+  against the issuer's key, so a backend that does not export the public half is checked too. A certificate that does not verify fails the
+  step, and the transcript records the operation with its `signature_error`. Rite skips both
+  checks when the issuer certificate holds a compressed EC key.
 
 For `cabf_tls_root` and `cabf_tls_sub_ca`, Rite checks the TLS Baseline Requirements' MUST and
 MUST NOT rules. It leaves SHOULD requirements to the CA.

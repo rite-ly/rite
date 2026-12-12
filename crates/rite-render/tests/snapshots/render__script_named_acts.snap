@@ -6,7 +6,7 @@ expression: html
 <html lang="en">
 <head>
   <meta charset="UTF-8">
-  <title>Root CA Key Generation</title>
+  <title>TLS Root and Subordinate CA</title>
   <style>
 /* Formal theme: a serif "ceremony protocol" look.
    Shared by ceremony scripts and post-ceremony reports.
@@ -1048,7 +1048,7 @@ code, .hash {
   <style>
 @page {
   @bottom-left {
-    content: "Root CA Key Generation · sha256:7c5084d8d52c646d";
+    content: "TLS Root and Subordinate CA · sha256:09621db3fe6cca3a";
     font-family: Georgia, "Times New Roman", serif;
     font-size: 8.5pt;
     color: #5b5b5b;
@@ -1059,13 +1059,13 @@ code, .hash {
 <body class="theme-formal">
   <header class="doc-header">
     <p class="doc-eyebrow">Ceremony Protocol</p>
-    <h1>Root CA Key Generation</h1>
+    <h1>TLS Root and Subordinate CA</h1>
   </header>
 
   <div class="summary-box meta-box">
     <dl class="meta-grid">
       <dt>Definition</dt>
-      <dd><code class="digest">sha256:7c5084d8d52c646d6ffe474087663abb<wbr>c92befbbfb66285c34df05087e9a4891</code></dd>
+      <dd><code class="digest">sha256:09621db3fe6cca3adb3ac5b8fa58e999<wbr>16ca4a82c54856f1ac9903612fbfbed4</code></dd>
       <dt>Backends</dt>
       <dd><strong>openssl</strong></dd>
       <dt>Ceremony Date</dt>
@@ -1074,7 +1074,7 @@ code, .hash {
   </div>
   <section>
     <h2>Overview</h2>
-    <div class="overview"><p>Generate an offline RSA-4096 root CA key, issue its self-signed certificate, and wrap the private key to the transport public key for backup.</p></div>
+    <div class="overview"><p>Generate an offline RSA-4096 root CA key and a P-384 subordinate CA key, issue the root&#x27;s self-signed certificate and the subordinate CA&#x27;s certificate under the CA&#x2f;Browser Forum TLS Baseline Requirements, and wrap both private keys to the transport public key.</p></div>
   </section>
 
   <section>
@@ -1165,8 +1165,8 @@ code, .hash {
     </table>
   </section>
   <section class="act act-break">
-    <div class="act-header">Act 2: Root CA Key Generation</div>
-    <p class="act-preamble">Generate and protect the root CA keypair.</p>
+    <div class="act-header">Act 2: CA Key Generation</div>
+    <p class="act-preamble">Generate the CA keypairs, issue their certificates, and protect the keys.</p>
     <h3 class="section-header">Key Generation</h3>
     <table class="steps">
       <thead>
@@ -1208,7 +1208,7 @@ code, .hash {
                 <dt>reads.signing_key</dt>
                 <dd><code class="val-ref">root_ca_keypair</code></dd>
                 <dt>subject</dt>
-                <dd><code class="val-literal">CN=Root CA,O=Example Org</code></dd>
+                <dd><code class="val-literal">CN=Example Root CA,O=Example Org,C=CH</code></dd>
               </dl>
             </div>
           </td>
@@ -1218,7 +1218,7 @@ code, .hash {
         <tr>
           <td class="step-num">2.3</td>
           <td class="step-action">
-            <p>Issue the self-signed root CA certificate.</p>
+            <p>Issue the self-signed TLS root CA certificate.</p>
             <div class="step-spec">
               <div class="spec-head">
                 <span class="spec-action">issue_certificate</span>
@@ -1231,9 +1231,86 @@ code, .hash {
                 <dt>reads.signing_key</dt>
                 <dd><code class="val-ref">root_ca_keypair</code></dd>
                 <dt>profile</dt>
-                <dd><code class="val-literal">root_ca</code></dd>
+                <dd><code class="val-literal">cabf_tls_root</code></dd>
                 <dt>validity_days</dt>
                 <dd><code class="val-literal">7300</code></dd>
+              </dl>
+            </div>
+          </td>
+          <td class="role"><abbr title="Crypto Officer">CO</abbr></td>
+          <td class="step-check"><span class="check-box" aria-hidden="true"></span></td>
+        </tr>
+        <tr>
+          <td class="step-num">2.4</td>
+          <td class="step-action">
+            <p>Generate the P-384 subordinate CA keypair.</p>
+            <div class="step-spec">
+              <div class="spec-head">
+                <span class="spec-action">generate_key</span>
+                <span class="spec-meta">on <code>openssl</code></span>
+                <span class="spec-meta">&rarr; <code>tls_ca_keypair</code></span>
+              </div>
+              <dl class="spec-params">
+                <dt>algorithm</dt>
+                <dd><code class="val-literal">ECDSA-P384</code></dd>
+                <dt>policy.extractable</dt>
+                <dd><code class="val-literal">true</code></dd>
+              </dl>
+            </div>
+          </td>
+          <td class="role"><abbr title="Crypto Officer">CO</abbr></td>
+          <td class="step-check"><span class="check-box" aria-hidden="true"></span></td>
+        </tr>
+        <tr>
+          <td class="step-num">2.5</td>
+          <td class="step-action">
+            <p>Create a certificate signing request for the subordinate CA key.</p>
+            <div class="step-spec">
+              <div class="spec-head">
+                <span class="spec-action">generate_csr</span>
+                <span class="spec-meta">on <code>openssl</code></span>
+                <span class="spec-meta">&rarr; <code>tls_ca_csr</code></span>
+              </div>
+              <dl class="spec-params">
+                <dt>reads.signing_key</dt>
+                <dd><code class="val-ref">tls_ca_keypair</code></dd>
+                <dt>subject</dt>
+                <dd><code class="val-literal">CN=Example TLS CA,O=Example Org,C=CH</code></dd>
+              </dl>
+            </div>
+          </td>
+          <td class="role"><abbr title="Crypto Officer">CO</abbr></td>
+          <td class="step-check"><span class="check-box" aria-hidden="true"></span></td>
+        </tr>
+        <tr>
+          <td class="step-num">2.6</td>
+          <td class="step-action">
+            <p>Issue the TLS subordinate CA certificate under the root.</p>
+            <div class="step-spec">
+              <div class="spec-head">
+                <span class="spec-action">issue_certificate</span>
+                <span class="spec-meta">on <code>openssl</code></span>
+                <span class="spec-meta">&rarr; <code>tls_ca_cert</code></span>
+              </div>
+              <dl class="spec-params">
+                <dt>reads.csr</dt>
+                <dd><code class="val-ref">tls_ca_csr</code></dd>
+                <dt>reads.issuer_cert</dt>
+                <dd><code class="val-ref">root_ca_cert</code></dd>
+                <dt>reads.signing_key</dt>
+                <dd><code class="val-ref">root_ca_keypair</code></dd>
+                <dt>extensions.authority_info_access.ca_issuers</dt>
+                <dd><code class="val-literal">http:&#x2f;&#x2f;pki.example.com&#x2f;root.crt</code></dd>
+                <dt>extensions.certificate_policies</dt>
+                <dd><code class="val-literal">[object]</code></dd>
+                <dt>extensions.crl_distribution_points</dt>
+                <dd><code class="val-literal">http:&#x2f;&#x2f;crl.example.com&#x2f;root.crl</code></dd>
+                <dt>extensions.name_constraints.permitted</dt>
+                <dd><code class="val-literal">DNS:example.com</code></dd>
+                <dt>profile</dt>
+                <dd><code class="val-literal">cabf_tls_sub_ca</code></dd>
+                <dt>validity_days</dt>
+                <dd><code class="val-literal">3650</code></dd>
               </dl>
             </div>
           </td>
@@ -1249,7 +1326,7 @@ code, .hash {
       </thead>
       <tbody>
         <tr>
-          <td class="step-num">2.4</td>
+          <td class="step-num">2.7</td>
           <td class="step-action">
             <p>Wrap the root CA private key to the transport public key.</p>
             <div class="step-spec">
@@ -1261,6 +1338,27 @@ code, .hash {
               <dl class="spec-params">
                 <dt>reads.key_to_wrap</dt>
                 <dd><code class="val-ref">root_ca_keypair</code></dd>
+                <dt>reads.recipient</dt>
+                <dd><code class="val-ref">transport_pubkey</code></dd>
+              </dl>
+            </div>
+          </td>
+          <td class="role"><abbr title="Crypto Officer">CO</abbr></td>
+          <td class="step-check"><span class="check-box" aria-hidden="true"></span></td>
+        </tr>
+        <tr>
+          <td class="step-num">2.8</td>
+          <td class="step-action">
+            <p>Wrap the subordinate CA private key to the transport public key.</p>
+            <div class="step-spec">
+              <div class="spec-head">
+                <span class="spec-action">wrap_key</span>
+                <span class="spec-meta">on <code>openssl</code></span>
+                <span class="spec-meta">&rarr; <code>wrapped_tls_ca_key</code></span>
+              </div>
+              <dl class="spec-params">
+                <dt>reads.key_to_wrap</dt>
+                <dd><code class="val-ref">tls_ca_keypair</code></dd>
                 <dt>reads.recipient</dt>
                 <dd><code class="val-ref">transport_pubkey</code></dd>
               </dl>
@@ -1283,7 +1381,7 @@ code, .hash {
         <tr>
           <td class="step-num">3.1</td>
           <td class="step-action">
-            <blockquote class="step-statement"><span class="prompt-label">Attest:</span> &ldquo;I witnessed the root CA key generation and private key wrapping.&rdquo;</blockquote>
+            <blockquote class="step-statement"><span class="prompt-label">Attest:</span> &ldquo;I witnessed the CA key generation, certificate issuance and private key wrapping.&rdquo;</blockquote>
             <div class="step-spec">
               <div class="spec-head">
                 <span class="spec-action">attest</span>
@@ -1296,7 +1394,7 @@ code, .hash {
         <tr>
           <td class="step-num">3.2</td>
           <td class="step-action">
-            <blockquote class="step-statement"><span class="prompt-label">Attest:</span> &ldquo;I witnessed the root CA key generation and private key wrapping.&rdquo;</blockquote>
+            <blockquote class="step-statement"><span class="prompt-label">Attest:</span> &ldquo;I witnessed the CA key generation, certificate issuance and private key wrapping.&rdquo;</blockquote>
             <div class="step-spec">
               <div class="spec-head">
                 <span class="spec-action">attest</span>
@@ -1309,7 +1407,7 @@ code, .hash {
         <tr>
           <td class="step-num">3.3</td>
           <td class="step-action">
-            <blockquote class="step-statement"><span class="prompt-label">Attest:</span> &ldquo;Root CA keypair generated.&rdquo;</blockquote>
+            <blockquote class="step-statement"><span class="prompt-label">Attest:</span> &ldquo;Root and subordinate CA keypairs generated and certificates issued.&rdquo;</blockquote>
             <div class="step-spec">
               <div class="spec-head">
                 <span class="spec-action">attest</span>
@@ -1325,8 +1423,10 @@ code, .hash {
   <section>
     <h2>Expected Outputs</h2>
     <ul class="outputs">
-      <li><strong>root_ca_cert</strong> <span class="item-kind">certificate</span><span class="item-desc">Self-signed root CA certificate</span></li>
-      <li><strong>wrapped_root_ca_key</strong> <span class="item-kind">wrapped_key</span><span class="item-desc">Root CA private key wrapped with transport key</span></li>
+      <li><strong>root_ca_cert</strong> <span class="item-kind">certificate</span><span class="item-desc">Self-signed TLS root CA certificate</span></li>
+      <li><strong>tls_ca_cert</strong> <span class="item-kind">certificate</span><span class="item-desc">TLS subordinate CA certificate, issued by the root</span></li>
+      <li><strong>wrapped_root_ca_key</strong> <span class="item-kind">wrapped_key</span><span class="item-desc">Root CA private key wrapped with transport key, for backup</span></li>
+      <li><strong>wrapped_tls_ca_key</strong> <span class="item-kind">wrapped_key</span><span class="item-desc">Subordinate CA private key wrapped with transport key, for the issuing CA</span></li>
     </ul>
   </section>
 
@@ -1350,13 +1450,14 @@ code, .hash {
       <ul class="duty-items">
         <li>Ceremony transcript</li>
         <li>Root CA certificate (root_ca_cert.pem)</li>
+        <li>Subordinate CA certificate (tls_ca_cert.pem)</li>
         <li>Wrapped root CA key backup (wrapped_root_ca_key.bin)</li>
         <li><strong>Location:</strong> Secure document archive</li>
       </ul>
     </div>
     <div class="duty">
       <h3 class="duty-heading">Notify Stakeholders</h3>
-      <p class="duty-prose">Distribute root_ca_cert.pem to PKI team and update trust anchor documentation</p>
+      <p class="duty-prose">Distribute root_ca_cert.pem to PKI team and update trust anchor documentation. Deliver wrapped_tls_ca_key and tls_ca_cert.pem to the issuing CA.</p>
     </div>
   </section>
 

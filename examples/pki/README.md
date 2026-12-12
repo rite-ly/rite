@@ -5,12 +5,17 @@ certificates, and protecting private-key backups.
 
 ## Ceremonies
 
-### `root_ca_software.rite.yaml`: Software root CA
+### `root_ca_software.rite.yaml`: TLS root and subordinate CA
 
-Generates an RSA-4096 root key with OpenSSL, issues a self-signed certificate,
-and wraps the private key to a transport public key. Two witnesses and the
-crypto officer attest at the end. The transport private key is required to
-recover the backup.
+The root key uses RSA-4096. The subordinate CA key uses ECDSA P-384. The
+ceremony issues a self-signed root with `cabf_tls_root` and a subordinate
+certificate beneath it with `cabf_tls_sub_ca`. The subordinate certificate has
+an OV policy with a CPS URI, a CRL distribution point, an AIA `caIssuers` URI,
+and a DNS name constraint. Both private keys are wrapped to the transport
+public key. Two witnesses and the crypto officer attest at the end. The
+transport private key is required to recover both wrapped keys. `rite check`
+refuses a sub-CA step without `certificate_policies`. [The certificate
+docs](../../docs/actions/certificates.md) list the profile checks.
 
 ### `root_ca_post_quantum.rite.yaml`: Post-quantum root CA
 
@@ -40,8 +45,8 @@ openssl version
 
 ### Planned examples
 
-- `intermediate_ca.rite.yaml`: Issue an intermediate certificate using the
-  root key recovered from the software ceremony's backup.
+- `intermediate_ca.rite.yaml`: Issue a certificate under the root key
+  recovered from the software ceremony's backup.
 - `root_ca_hsm.rite.yaml`: Generate a root key in a PKCS#11 HSM. The key is
   never exported, so the ceremony has no wrap step; backup uses the vendor's
   cloning or backup procedure, outside PKCS#11.

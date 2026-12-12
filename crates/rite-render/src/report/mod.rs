@@ -9,6 +9,8 @@
 pub mod data;
 
 pub use data::{
-    ReportArtifact, ReportData, ReportDeviation, ReportMeasurement, ReportStatus, ReportStep,
-    ReportWithheld, build_report_data,
+    KeyOrigin, ReportArtifact, ReportBackend, ReportData, ReportDeviation, ReportEntry, ReportKey,
+    ReportMaterial, ReportMeasurement, ReportParam, ReportRole, ReportRunMeta, ReportStatus,
+    ReportStep, ReportStepEvent, ReportWithheld, WithheldGroup, build_report_data,
+    build_report_data_from_entries,
 };

@@ -31,7 +31,7 @@ p { margin: 0.45em 0; }
 /* === Header / title block === */
 .doc-header {
   text-align: center;
-  margin-bottom: 26px;
+  margin-bottom: 18px;
 }
 .doc-header .brand-logo {
   display: block;
@@ -65,20 +65,40 @@ h1 {
   border-bottom: 3px double var(--accent);
   color: var(--accent);
 }
-.metadata {
-  margin: 14px auto 0;
-  color: var(--muted);
-  font-size: 0.86rem;
+/* === Left-aligned top metadata grid (shared by scripts and reports) === */
+dl.meta-grid {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 3px 14px;
+  margin: 0;
+  font-size: 0.88rem;
+  align-items: baseline;
 }
-.metadata p {
-  margin: 2px 0;
-}
-.metadata strong {
+dl.meta-grid dt {
   font-weight: 400;
-  letter-spacing: 0.12em;
+  letter-spacing: 0.1em;
   text-transform: uppercase;
-  font-size: 0.72rem;
+  font-size: 0.7rem;
+  color: var(--muted);
+  white-space: nowrap;
+}
+dl.meta-grid dd {
+  margin: 0;
   color: var(--ink);
+  overflow-wrap: anywhere;
+}
+.meta-muted {
+  color: var(--muted);
+  font-size: 0.92em;
+}
+.digest {
+  font-family: "SF Mono", "DejaVu Sans Mono", Menlo, Consolas, monospace;
+  font-size: 0.72rem;
+  letter-spacing: -0.015em;
+  overflow-wrap: anywhere;
+}
+.meta-box {
+  margin: 0 0 20px !important;
 }
 
 /* === Section headings === */
@@ -116,7 +136,7 @@ h3 {
   font-style: normal;
 }
 
-/* === Roles === */
+/* === Roles & outputs === */
 ul.roles, ul.outputs {
   list-style: none;
   padding-left: 0;
@@ -128,6 +148,25 @@ ul.roles li, ul.outputs li {
 }
 ul.roles li:last-child, ul.outputs li:last-child {
   border-bottom: none;
+}
+ul.prep-list {
+  list-style: none;
+  padding-left: 0;
+  margin: 6px 0 10px;
+}
+ul.prep-list li {
+  position: relative;
+  padding: 5px 0 5px 1.15em;
+  border-bottom: 1px solid var(--hair);
+}
+ul.prep-list li:last-child {
+  border-bottom: none;
+}
+ul.prep-list li::before {
+  content: "\2022";
+  position: absolute;
+  left: 0.2em;
+  color: var(--muted);
 }
 .role-abbrev {
   display: inline-block;
@@ -152,6 +191,50 @@ ul.roles li:last-child, ul.outputs li:last-child {
 }
 .role-person::after {
   content: ")";
+}
+.role-unassigned {
+  display: inline-block;
+  margin-left: 10px;
+  min-width: 160px;
+  width: 42%;
+  max-width: 240px;
+  vertical-align: baseline;
+}
+.role-inline-rule {
+  display: inline-block;
+  width: 100%;
+  border-bottom: 1px solid var(--muted);
+  height: 0.9em;
+}
+
+/* === Pre-ceremony authorization (quiet, optional single line) === */
+.approval-quiet {
+  margin: 12px 0 4px;
+  padding-top: 10px;
+  border-top: 1px solid var(--hair);
+  page-break-inside: avoid;
+}
+.approval-caption {
+  margin: 0;
+  font-size: 0.78rem;
+  font-style: italic;
+  color: var(--muted);
+}
+.approval-caption code {
+  font-style: normal;
+  font-size: 0.9em;
+}
+.approval-line {
+  margin-top: 14px !important;
+  gap: 10px 24px !important;
+  flex-wrap: wrap;
+}
+.approval-line .sig-rule {
+  height: 1.15em;
+  border-bottom-color: var(--muted);
+}
+.sig-cell-authorizer {
+  flex: 1.3 1 160px;
 }
 
 /* === Acts & sections === */
@@ -210,7 +293,7 @@ tbody td {
   vertical-align: top;
 }
 .step-num {
-  width: 48px;
+  width: 42px;
   text-align: center;
   font-variant-numeric: tabular-nums;
   font-weight: 700;
@@ -218,7 +301,8 @@ tbody td {
   white-space: nowrap;
 }
 .role {
-  width: 66px;
+  width: 52px;
+  white-space: nowrap;
 }
 td.role abbr {
   text-decoration: none;
@@ -227,13 +311,159 @@ td.role abbr {
   color: var(--accent);
   cursor: help;
 }
+.step-check {
+  width: 56px;
+  white-space: nowrap;
+}
+.check-box {
+  display: inline-block;
+  flex: 0 0 13px;
+  width: 13px;
+  height: 13px;
+  border: 1.4px solid var(--ink);
+  border-radius: 1.5px;
+  background: var(--paper);
+  box-sizing: border-box;
+  vertical-align: -2px;
+}
 
-/* === Rich step instructions (paragraphs + bullet lists) === */
+/* === Rich step instructions & technical spec strip === */
+.spec-legend {
+  margin: 4px 0 12px;
+  font-size: 0.8rem;
+  font-style: italic;
+  color: var(--muted);
+}
+.step-action {
+  overflow-wrap: anywhere;
+}
 .step-action p {
   margin: 0 0 0.45em;
 }
 .step-action p:last-child {
   margin-bottom: 0;
+}
+.step-statement,
+.step-prompt {
+  margin: 5px 0 0;
+  padding: 4px 10px;
+  border-left: 2px solid var(--hair);
+  color: #333;
+  font-size: 0.94em;
+}
+.step-statement {
+  font-style: italic;
+}
+.prompt-label {
+  font-style: normal;
+  font-weight: 700;
+  font-size: 0.72rem;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--muted);
+  margin-right: 4px;
+}
+.step-prompt p {
+  display: inline;
+}
+.step-prompt p + p {
+  display: block;
+  margin-top: 0.35em;
+}
+.step-note {
+  margin: 5px 0 0;
+  font-size: 0.86em;
+  color: var(--muted);
+}
+.step-spec {
+  margin-top: 7px;
+  padding-top: 5px;
+  border-top: 1px dotted var(--hair);
+  font-size: 0.76rem;
+  line-height: 1.35;
+  color: var(--muted);
+}
+.spec-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 9px;
+}
+.spec-action {
+  font-family: "SF Mono", "DejaVu Sans Mono", Menlo, Consolas, monospace;
+  font-weight: 700;
+  font-size: 0.73rem;
+  color: var(--accent);
+}
+.spec-meta code {
+  color: var(--ink);
+  font-size: 0.95em;
+}
+.spec-badge {
+  font-family: "SF Mono", "DejaVu Sans Mono", Menlo, Consolas, monospace;
+  font-size: 0.68rem;
+  padding: 0 4px;
+  border: 1px solid #9a1f1f;
+  border-radius: 2px;
+  color: #9a1f1f;
+}
+dl.spec-params {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 2px 12px;
+  margin: 4px 0 0;
+  padding: 4px 0 0 8px;
+  border-left: 2px solid var(--hair);
+}
+dl.spec-params dt {
+  font-family: "SF Mono", "DejaVu Sans Mono", Menlo, Consolas, monospace;
+  font-size: 0.72rem;
+  color: var(--muted);
+  white-space: nowrap;
+}
+dl.spec-params dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.val-literal {
+  color: var(--ink);
+  font-size: 0.95em;
+}
+code.digest {
+  font-family: "SF Mono", "DejaVu Sans Mono", Menlo, Consolas, monospace;
+  font-size: 0.7rem;
+  letter-spacing: -0.015em;
+  overflow-wrap: anywhere;
+}
+.val-ref {
+  color: var(--accent);
+  font-size: 0.95em;
+}
+.val-expr {
+  display: inline-block;
+  padding: 0 4px;
+  background: var(--tint);
+  border: 1px dashed var(--muted);
+  border-radius: 2px;
+  color: #444;
+  font-size: 0.92em;
+}
+.val-origin {
+  font-family: "SF Mono", "DejaVu Sans Mono", Menlo, Consolas, monospace;
+  font-size: 0.68rem;
+  color: #777;
+  white-space: nowrap;
+}
+.step-preconditions {
+  margin: 0 0 7px !important;
+  padding: 6px 10px !important;
+  font-size: 0.86rem;
+}
+.step-preconditions ul.checklist {
+  margin: 3px 0 0;
+}
+.step-preconditions ul.checklist li {
+  padding: 2px 0;
 }
 ul.prose-list {
   list-style: disc;
@@ -245,13 +475,16 @@ ul.prose-list li {
   border: none;
 }
 
-/* === Checklist & preconditions === */
+/* === Pen-marked checklists & preconditions === */
 ul.checklist {
   list-style: none;
   padding-left: 0;
   margin: 6px 0;
 }
 ul.checklist li {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.65em;
   padding: 5px 0;
   border-bottom: 1px solid var(--hair);
 }
@@ -259,9 +492,15 @@ ul.checklist li:last-child {
   border-bottom: none;
 }
 ul.checklist li::before {
-  content: "\2610";
-  color: var(--accent);
-  margin-right: 0.55em;
+  content: "";
+  flex: 0 0 13px;
+  width: 13px;
+  height: 13px;
+  margin-top: 0.28em;
+  border: 1.4px solid var(--ink);
+  border-radius: 1.5px;
+  background: var(--paper);
+  box-sizing: border-box;
 }
 
 /* === Inline item metadata (materials, outputs) === */
@@ -274,6 +513,12 @@ ul.checklist li::before {
   font-size: 0.78em;
   letter-spacing: 0.02em;
   color: var(--accent);
+  overflow-wrap: anywhere;
+}
+.checklist-note {
+  margin: 2px 0 4px;
+  font-size: 0.86rem;
+  color: var(--muted);
 }
 .item-kind {
   color: var(--muted);
@@ -284,10 +529,6 @@ ul.checklist li::before {
   color: var(--muted);
   font-size: 0.92em;
   margin-top: 1px;
-}
-/* The checkbox marker sits on the first line; keep the description aligned with the name. */
-ul.checklist li .item-desc {
-  margin-left: 1.6em;
 }
 .preconditions {
   background: var(--tint);
@@ -414,22 +655,59 @@ ul.duty-items li {
   justify-content: space-around;
   gap: 6px;
 }
+.fingerprint-prefix .ws-box {
+  border-width: 1.5px;
+  border-color: var(--ink);
+}
 .fingerprint-remainder .ws-box {
   border-color: var(--muted);
 }
 
+/* === Deviations log (paper fallback) === */
+.deviations-section {
+  page-break-inside: avoid;
+}
+.deviations-intro {
+  font-size: 0.88rem;
+  color: var(--muted);
+  margin: 4px 0 8px;
+}
+.deviation-summary {
+  margin: 4px 0 10px;
+}
+.deviation-box {
+  border: 1px solid var(--hair);
+  padding: 8px 14px 12px;
+  margin: 6px 0 14px;
+  background: var(--paper);
+}
+.deviation-box-hint {
+  margin: 0 0 6px;
+  font-size: 0.72rem;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: #888;
+}
+.deviation-rule {
+  height: 24px;
+  border-bottom: 1px solid var(--hair);
+}
+.deviation-rule:last-child {
+  border-bottom: none;
+}
+
 /* === Signatures === */
 .signatures {
-  margin-top: 14px;
+  margin-top: 12px;
 }
 .signature-block {
-  margin: 20px 0;
-  padding: 14px 16px 18px;
+  margin: 14px 0;
+  padding: 11px 15px 14px;
   border: 1px solid var(--hair);
   page-break-inside: avoid;
 }
 .sig-role {
-  margin: 0 0 6px 0;
+  margin: 0 0 5px 0;
   font-weight: 700;
   color: var(--accent);
   letter-spacing: 0.04em;
@@ -444,18 +722,20 @@ ul.duty-items li {
 }
 .sig-line {
   display: flex;
-  gap: 36px;
-  margin-top: 30px;
+  flex-wrap: wrap;
+  gap: 14px 32px;
+  margin-top: 22px;
 }
 .sig-cell {
   display: flex;
   flex-direction: column;
 }
 .sig-cell-sign {
-  flex: 1 1 auto;
+  flex: 1 1 140px;
 }
 .sig-cell-date {
-  flex: 0 0 150px;
+  flex: 0 1 140px;
+  min-width: 110px;
 }
 .sig-rule {
   border-bottom: 1px solid var(--ink);
@@ -479,6 +759,129 @@ ul.duty-items li {
 .summary-box p {
   margin: 4px 0;
 }
+.disclosure-notice {
+  margin: 9px 0 0 !important;
+  padding-top: 7px;
+  border-top: 1px solid var(--hair);
+  font-size: 0.86rem;
+  color: #6b4b00;
+}
+.dry-run-notice {
+  margin: 0 0 9px !important;
+  padding-bottom: 7px;
+  border-bottom: 1px solid var(--hair);
+  font-size: 0.86rem;
+  color: #6b4b00;
+}
+.failure-notice {
+  margin: 9px 0 0 !important;
+  padding-top: 7px;
+  border-top: 1px solid var(--hair);
+  font-size: 0.86rem;
+  color: #9a1f1f;
+}
+.where-it-ran p {
+  break-inside: avoid;
+}
+table.artifacts .item-kind {
+  display: block;
+  font-size: 0.86em;
+}
+.key-inventory {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin: 10px 0 16px;
+}
+.key-card {
+  border: 1px solid var(--hair);
+  border-left: 3px solid var(--accent);
+  padding: 9px 13px 10px;
+  background: var(--paper);
+  page-break-inside: avoid;
+}
+.key-card-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 9px;
+  margin-bottom: 4px;
+}
+.key-algo {
+  font-family: "SF Mono", "DejaVu Sans Mono", Menlo, Consolas, monospace;
+  font-weight: 700;
+  font-size: 0.84rem;
+  color: var(--accent);
+}
+.key-origin {
+  font-family: "SF Mono", "DejaVu Sans Mono", Menlo, Consolas, monospace;
+  font-size: 0.68rem;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--muted);
+  border: 1px solid var(--hair);
+  border-radius: 2px;
+  padding: 0 5px;
+}
+.key-attested-badge {
+  font-family: "SF Mono", "DejaVu Sans Mono", Menlo, Consolas, monospace;
+  font-size: 0.68rem;
+  color: #1f6b2e;
+  border: 1px solid #1f6b2e;
+  border-radius: 2px;
+  padding: 0 5px;
+}
+.report-kv {
+  margin: 6px 0 12px !important;
+}
+.exec-time {
+  width: 72px;
+  font-family: "SF Mono", "DejaVu Sans Mono", Menlo, Consolas, monospace;
+  font-size: 0.72rem;
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
+  white-space: nowrap;
+}
+.exec-outcome {
+  margin-bottom: 3px;
+}
+.report-human {
+  margin: 4px 0 0;
+  font-size: 0.86rem;
+  color: #333;
+}
+.req-checks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  margin-top: 4px;
+  padding-left: 8px;
+  font-family: "SF Mono", "DejaVu Sans Mono", Menlo, Consolas, monospace;
+  font-size: 0.72rem;
+}
+.req-met {
+  color: #1f6b2e;
+}
+.req-failed {
+  color: #9a1f1f;
+  font-weight: 700;
+}
+.redacted-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 6px;
+}
+.redacted-pill {
+  display: inline-block;
+  font-family: "SF Mono", "DejaVu Sans Mono", Menlo, Consolas, monospace;
+  font-size: 0.7rem;
+  color: var(--muted);
+  background: var(--tint);
+  border: 1px dashed var(--muted);
+  border-radius: 2px;
+  padding: 1px 6px;
+}
 .deviations,
 .attempts {
   border-left: 3px solid #9a1f1f;
@@ -486,6 +889,14 @@ ul.duty-items li {
 .deviations thead th,
 .attempts thead th {
   border-bottom-color: #9a1f1f;
+}
+.deviations td:first-child,
+.attempts td:first-child {
+  font-family: "SF Mono", "DejaVu Sans Mono", Menlo, Consolas, monospace;
+  font-size: 0.76rem;
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
+  white-space: nowrap;
 }
 code, .hash {
   font-family: "SF Mono", "DejaVu Sans Mono", Menlo, Consolas, monospace;
@@ -518,23 +929,62 @@ code, .hash {
   letter-spacing: 0.06em;
 }
 
+/* === Narrow screen (IDE live preview pane) === */
+@media screen and (max-width: 540px) {
+  body {
+    padding: 18px 16px 28px;
+  }
+  dl.meta-grid {
+    grid-template-columns: 1fr;
+    gap: 1px;
+  }
+  dl.meta-grid dd {
+    margin-bottom: 6px;
+  }
+  table.steps {
+    table-layout: fixed;
+  }
+  .step-num {
+    width: 36px;
+  }
+  .role {
+    width: 44px;
+  }
+  th.step-check,
+  td.step-check {
+    display: none;
+  }
+  dl.spec-params {
+    grid-template-columns: 1fr;
+    gap: 1px;
+  }
+  dl.spec-params dd {
+    margin-bottom: 4px;
+  }
+  .val-origin {
+    white-space: normal;
+  }
+  .deviations td:first-child,
+  .attempts td:first-child {
+    white-space: normal;
+  }
+}
+
 /* === Print === */
 @page {
   margin: 14mm 14mm 16mm;
-  /* Page numbers via @page margin boxes. Rendered by WeasyPrint/Prince;
-     Chromium ignores these, where page numbers come from the browser's
-     own print headers/footers instead. */
+  /* Page numbers via @page margin boxes (supported by Chromium, WeasyPrint, Prince). */
   @bottom-right {
     content: counter(page) " / " counter(pages);
     font-family: Georgia, "Times New Roman", serif;
-    font-size: 9pt;
+    font-size: 8.5pt;
     color: #5b5b5b;
   }
 }
 @media print {
   body {
     padding: 0;
-    font-size: 10.5pt;
+    font-size: 10.2pt;
   }
   .act-break {
     break-before: page;
@@ -544,21 +994,32 @@ code, .hash {
   }
   h1, h2, .act-header, .step-num, td.role abbr, .role-abbrev,
   .fingerprint-prefix, .duty-heading, .summary-box, .preconditions,
-  .fingerprint-record {
+  .fingerprint-record, .approval-block, .val-expr, .spec-action, .spec-badge,
+  .key-card, .key-attested-badge, .redacted-pill {
     -webkit-print-color-adjust: exact;
     print-color-adjust: exact;
   }
-  .signature-block, .duty, .fingerprint-record {
+  .signature-block, .duty, .fingerprint-record, .deviation-box, .check-box, ul.checklist li::before {
     border-color: #000 !important;
   }
   /* Pagination control */
+  p {
+    orphans: 3;
+    widows: 3;
+  }
   thead {
     display: table-header-group; /* repeat column headers on each page */
   }
   tr,
+  ul.prep-list li,
+  ul.outputs li,
   .duty,
+  .key-card,
   .signature-block,
   .fingerprint-record,
+  .fingerprint-section,
+  .approval-quiet,
+  .deviations-section,
   .preconditions,
   .worksheet,
   .sheet {
@@ -568,7 +1029,7 @@ code, .hash {
      block that follows, so a title (Signatures, Post-Ceremony Duties, etc.)
      never sits orphaned at the foot of a page. */
   h2, h3, .section-header, .act-header,
-  h2 + p {
+  h2 + p, .spec-legend {
     break-after: avoid;
   }
 }

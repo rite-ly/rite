@@ -4,7 +4,9 @@ use clap::Args as ClapArgs;
 use std::path::{Path, PathBuf};
 
 use crate::common::{BrandingArgs, ThemeArg, build_branding_or_exit, write_document};
-use rite_render::report::{ReportWithheld, build_report_data};
+use rite_render::report::{
+    ReportEntry, ReportRunMeta, ReportWithheld, build_report_data_from_entries,
+};
 use rite_runtime::read_verified_transcript;
 
 #[derive(ClapArgs, Debug)]
@@ -41,10 +43,13 @@ pub fn run(args: &Args) {
         }
     };
 
-    let mut data = build_report_data(
-        loaded.facts.iter().map(|t| (t.at, &t.fact)),
-        loaded.fingerprint.as_str(),
-    );
+    let mut data =
+        build_report_data_from_entries(ordered_entries(&loaded), loaded.fingerprint.as_str());
+    data.run_meta = ReportRunMeta {
+        producer: Some(loaded.header.producer.clone()),
+        run_id: Some(loaded.header.run_id.clone()),
+        dry_run: loaded.header.dry_run,
+    };
     data.withheld = withheld(&loaded);
     let branding = build_branding_or_exit(&args.branding);
     let html =
@@ -55,6 +60,34 @@ pub fn run(args: &Args) {
 
     let default = jsonl_path.with_file_name("report.html");
     write_document(&html, args.output.as_deref(), &default);
+}
+
+/// Merge disclosed facts and withheld lines back into their original
+/// transcript line order, so the report places redaction marks where each
+/// withheld fact was recorded.
+fn ordered_entries(loaded: &rite_runtime::LoadedTranscript) -> Vec<ReportEntry<'_>> {
+    let mut positioned: Vec<(usize, ReportEntry<'_>)> =
+        Vec::with_capacity(loaded.facts.len().saturating_add(loaded.withheld.len()));
+    for timed in &loaded.facts {
+        positioned.push((
+            timed.line,
+            ReportEntry::Fact {
+                at: timed.at,
+                fact: &timed.fact,
+            },
+        ));
+    }
+    for line in &loaded.withheld {
+        let level = loaded
+            .header
+            .levels
+            .iter()
+            .find(|(_, declared)| **declared == line.level)
+            .map_or_else(|| line.level.to_string(), |(name, _)| name.clone());
+        positioned.push((line.line, ReportEntry::Withheld { level }));
+    }
+    positioned.sort_by_key(|(line, _)| *line);
+    positioned.into_iter().map(|(_, entry)| entry).collect()
 }
 
 /// What a disclosed transcript withholds, by count and by level name, or
@@ -114,12 +147,38 @@ mod tests {
         assert_eq!(withheld(&verify_jsonl(&complete).expect("verify")), None);
 
         let public = disclose_transcript(&complete, rite_model::Level::PUBLIC).expect("disclose");
+        let verified_public = verify_jsonl(&public).expect("verify");
         assert_eq!(
-            withheld(&verify_jsonl(&public).expect("verify")),
+            withheld(&verified_public),
             Some(ReportWithheld {
                 facts: 1,
                 levels: vec!["confidential".to_string()],
             })
         );
+
+        // `ordered_entries` places the withheld RoleAssigned between CeremonyStarted
+        // and CeremonyCompleted in original transcript line order.
+        let entries = ordered_entries(&verified_public);
+        let [first, second, third] = entries.as_slice() else {
+            panic!("expected 3 entries, got {}", entries.len());
+        };
+        assert!(matches!(
+            first,
+            ReportEntry::Fact {
+                fact: StepFact::CeremonyStarted { .. },
+                ..
+            }
+        ));
+        assert!(matches!(
+            second,
+            ReportEntry::Withheld { level } if level == "confidential"
+        ));
+        assert!(matches!(
+            third,
+            ReportEntry::Fact {
+                fact: StepFact::CeremonyCompleted {},
+                ..
+            }
+        ));
     }
 }

@@ -59,8 +59,9 @@ rite check ceremony.rite.yaml \
 `rite script` generates a self-contained, printable HTML protocol called the printed script.
 Participants complete it by hand during the ceremony. Before writing the script, the command fills
 the parameter and role tables with values supplied through `--param`, `--role`, the environment,
-or defaults. The command prints step descriptions as written. For example,
-`${param.region}` in a description stays as written. When a step shows a value to write down, the
+or defaults, and substitutes resolved `${param.<name>}` references in step descriptions, prompts,
+attestation statements, and action parameters. Expressions that depend on the run (such as
+`${artifact.<id>}`) stay visible as expressions. When a step shows a value to write down, the
 command also writes a worksheet for that value in `ceremony.worksheets.html`.
 
 The command writes `ceremony.html` next to the ceremony definition:

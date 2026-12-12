@@ -19,7 +19,7 @@ use rite_runtime::{
     Action, ActionError, ArtifactValue, HandlerContext, Icon, Reporter, StepInfo, StepResult,
     parse_params, resolve_artifact_bytes, resolve_backend_key,
 };
-use rite_sdk::{Backend, CertificateDer, CertificateFingerprint, PublicKeyDer};
+use rite_sdk::{Backend, CertificateDer, CertificateFingerprint, PublicKeyDer, SignAlgorithm};
 use x509_cert::der::{
     self, Decode, DecodePem, Encode,
     asn1::{BitString, ObjectIdentifier, OctetString},
@@ -196,10 +196,12 @@ impl Action for IssueCertificateAction {
         // The issuing key's public half and the identifier the certificate
         // names it by, both from the issuer certificate. Without one, the
         // CSR's own key stands in. A self-signed certificate names that key
-        // as its issuer; an `issuer_cn` gives no certificate to take an
-        // identifier from, so none is written. Read before the serial is
-        // drawn, so a bad issuer certificate fails the step before it uses
-        // ceremony entropy.
+        // as its issuer. An `issuer_cn` gives no certificate to take an
+        // identifier from, and an issuer may choose its identifier freely
+        // (TLS BR 7.1.2.11.4), so none is written rather than a guess that
+        // would break path building. Read before the serial is drawn, so a
+        // bad issuer certificate fails the step before it uses ceremony
+        // entropy.
         let (issuer_spki, issuer_key_id) = match (&issuer_cert_opt, issuer) {
             (Some(ic), _) => (
                 ic.tbs_certificate().subject_public_key_info().clone(),
@@ -215,8 +217,27 @@ impl Action for IssueCertificateAction {
             ),
             (None, _) => (csr.info.public_key.clone(), None),
         };
-        if issuer != Issuer::Named {
-            check_signing_key(&signing_key, &issuer_spki, issuer_cert_opt.is_some())?;
+        // The issuer's public half, which signing_key must match before
+        // signing and the signature must verify against after. An
+        // `issuer_cn` names no key.
+        let issuer_public = if issuer == Issuer::Named {
+            None
+        } else {
+            let public = issuer_spki
+                .to_der()
+                .ok()
+                .and_then(|der| PublicKeyDer::new(der).ok());
+            if public.is_none() {
+                reporter.log(
+                    Icon::Warning,
+                    "The issuer's key is in a form Rite does not read, such as a compressed \
+                     EC point, so signing_key is not checked against it",
+                )?;
+            }
+            public
+        };
+        if let Some(issuer_public) = &issuer_public {
+            check_signing_key(&signing_key, issuer_public, issuer_cert_opt.is_some())?;
         }
 
         // Checked before the serial is drawn, like the issuer certificate.
@@ -352,6 +373,16 @@ impl Action for IssueCertificateAction {
         )?;
 
         let signature_bytes = sign_backend.sign(signing_key.key_id, &tbs_der, sign_algorithm)?;
+        let signature_error = issuer_public.as_ref().and_then(|key| {
+            check_signature(
+                key,
+                &tbs_der,
+                &signature_bytes,
+                sign_algorithm,
+                issuer_cert_opt.is_some(),
+            )
+            .err()
+        });
 
         let signature = BitString::from_bytes(&signature_bytes).map_err(|e| {
             ActionError::Failed(format!("Failed to encode signature as BitString: {e}"))
@@ -369,8 +400,9 @@ impl Action for IssueCertificateAction {
 
         let fingerprint = CertificateFingerprint::of_der(&cert_der).to_string();
         // The key has signed, so the operation is recorded even when the
-        // certificate does not read back. The step then fails.
-        let (outputs, read_back_error) = match record::record(&cert_der) {
+        // certificate does not read back or its signature does not verify.
+        // The step then fails.
+        let (mut outputs, read_back_error) = match record::record(&cert_der) {
             Ok(outputs) => (outputs, None),
             Err(error) => (
                 serde_json::json!({
@@ -380,6 +412,9 @@ impl Action for IssueCertificateAction {
                 Some(error),
             ),
         };
+        if let (Some(error), Some(fields)) = (&signature_error, outputs.as_object_mut()) {
+            fields.insert("signature_error".to_string(), error.as_str().into());
+        }
         reporter.log(
             Icon::Info,
             format!("Certificate fingerprint: {fingerprint}"),
@@ -429,6 +464,11 @@ impl Action for IssueCertificateAction {
             outputs,
             Some(fingerprint),
         )?;
+        if let Some(error) = signature_error {
+            return Err(ActionError::Failed(format!(
+                "The issued certificate is refused: {error}"
+            )));
+        }
         if let Some(error) = read_back_error {
             return Err(ActionError::Failed(format!(
                 "Issued certificate cannot be read back: {error}"
@@ -533,33 +573,35 @@ fn issuer_key_identifier(issuer: &Certificate) -> Result<SubjectKeyIdentifier, S
     }
 }
 
-/// Refuse a `signing_key` other than the key the certificate names as its
-/// issuer: the issuer certificate's key, or the CSR's for a self-signed
-/// certificate. A certificate signed by another key would not verify.
+/// Refuse a `signing_key` other than `issuer_public`, the key the certificate
+/// names as its issuer: the issuer certificate's key, or the CSR's for a
+/// self-signed certificate. A certificate signed by another key would not
+/// verify.
 ///
-/// The check is left to the chain check of a later step when a key cannot be
-/// compared: the backend does not export the public half, or the issuer
-/// certificate encodes its key in a form Rite does not read, such as a
-/// compressed EC point.
+/// A backend that does not export the public half leaves only the
+/// algorithms to compare. The keys themselves are compared by
+/// [`check_signature`], after the key signs.
 fn check_signing_key(
     signing_key: &rite_runtime::BackendKeyMeta<'_>,
-    issuer_spki: &x509_cert::spki::SubjectPublicKeyInfoOwned,
+    issuer_public: &PublicKeyDer,
     from_issuer_cert: bool,
 ) -> Result<(), ActionError> {
-    let Some(signing_public) = signing_key.public_key else {
-        return Ok(());
+    let same = match signing_key.public_key {
+        Some(signing_public) => issuer_public == signing_public,
+        None => issuer_public
+            .algorithm()
+            .is_ok_and(|algorithm| algorithm == signing_key.algorithm),
     };
-    let Some(issuer_public) = issuer_spki
-        .to_der()
-        .ok()
-        .and_then(|der| PublicKeyDer::new(der).ok())
-    else {
-        return Ok(());
-    };
-    if issuer_public == *signing_public {
+    if same {
         return Ok(());
     }
-    Err(ActionError::Failed(if from_issuer_cert {
+    Err(ActionError::Failed(not_the_issuers_key(from_issuer_cert)))
+}
+
+/// Why a certificate signed by `signing_key` would not verify: the key is not
+/// the issuer certificate's, or not the CSR's for a self-signed certificate.
+fn not_the_issuers_key(from_issuer_cert: bool) -> String {
+    if from_issuer_cert {
         "signing_key is not the key of the issuer certificate, so the certificate would \
          not verify against it. Read the issuer certificate's own key as signing_key"
             .to_string()
@@ -568,7 +610,29 @@ fn check_signing_key(
          own key. Read the key the CSR was made from, or give reads.issuer_cert for a \
          certificate issued by another key"
             .to_string()
-    }))
+    }
+}
+
+/// Check that `signature` over `tbs` verifies against the issuer's `key`. A
+/// signature that does not verify means `signing_key` is not the key the
+/// issuer certificate, or the CSR of a self-signed certificate, names.
+fn check_signature(
+    key: &PublicKeyDer,
+    tbs: &[u8],
+    signature: &[u8],
+    algorithm: SignAlgorithm,
+    from_issuer_cert: bool,
+) -> Result<(), String> {
+    match crate::signatures::verify(key, tbs, signature, algorithm) {
+        Ok(true) => Ok(()),
+        Ok(false) => Err(format!(
+            "its signature does not verify against the issuer's key. {}",
+            not_the_issuers_key(from_issuer_cert)
+        )),
+        Err(e) => Err(format!(
+            "its signature could not be checked against the issuer's key: {e}"
+        )),
+    }
 }
 
 /// A public key's type, as the profiles' rules ask: RSA with its modulus

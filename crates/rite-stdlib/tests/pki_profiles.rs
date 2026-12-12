@@ -211,6 +211,30 @@ impl Chain {
         })
     }
 
+    /// Store the backend key `from` again as `to`, without its public half,
+    /// as a backend that does not export it gives the key.
+    fn without_public_key(&mut self, from: &str, to: &str) {
+        let context = self.state.handler_context();
+        let Some(ArtifactValue::BackendKey {
+            backend_name,
+            key_id,
+            algorithm,
+            check_value,
+            ..
+        }) = context.get_artifact(&ArtifactId::new(from))
+        else {
+            panic!("{from} must be a backend key");
+        };
+        let value = ArtifactValue::BackendKey {
+            backend_name: backend_name.clone(),
+            key_id: key_id.clone(),
+            algorithm: *algorithm,
+            public_key: None,
+            check_value: check_value.clone(),
+        };
+        self.store(ArtifactId::new(to), value);
+    }
+
     /// Put a certificate made outside the chain in place as `name`.
     fn bring(&mut self, name: &str, certificate: &X509) {
         let value = ArtifactValue::Certificate(der(certificate));
@@ -907,6 +931,117 @@ fn an_issuer_cn_is_one_common_name() {
         assert_eq!(entry.object().nid(), Nid::COMMONNAME, "{cn:?}");
         assert_eq!(entry.data().to_string().unwrap(), cn);
     }
+}
+
+/// A certificate under an `issuer_cn` carries no authorityKeyIdentifier: the
+/// issuer may have chosen any identifier for its key, and a guess that differs
+/// would stop path building. It chains to its issuer by name.
+#[test]
+fn an_issuer_cn_certificate_names_no_issuer_key() {
+    let mut chain = Chain::new();
+    chain.key_and_csr("ca", "ECDSA-P256");
+    let ca = chain.issue(
+        "ca_cert",
+        &[("signing_key", "ca"), ("csr", "ca_csr")],
+        "root_ca",
+    );
+    chain.key_and_csr("leaf", "ECDSA-P256");
+    let leaf = chain
+        .try_issue_with(
+            "leaf_cert",
+            &[("signing_key", "ca"), ("csr", "leaf_csr")],
+            &serde_json::json!({ "issuer_cn": "ca", "not_after": NOT_AFTER }),
+        )
+        .unwrap();
+    assert!(leaf.authority_key_id().is_none());
+    if let ChainOutcome::Refused(why) = chains_to(&leaf, &ca) {
+        panic!("the leaf does not chain to its issuer: {why}");
+    }
+}
+
+/// A signing key whose public half the backend does not give passes the
+/// check before signing. The signature then does not verify against the
+/// issuer certificate's key, and the step fails with the operation recorded.
+#[test]
+fn a_signature_the_issuer_key_does_not_verify_fails_the_step() {
+    let mut chain = Chain::new();
+    chain.key_and_csr("root", "ECDSA-P256");
+    chain.issue(
+        "root_cert",
+        &[("signing_key", "root"), ("csr", "root_csr")],
+        "root_ca",
+    );
+    chain.key_and_csr("other", "ECDSA-P256");
+    chain.without_public_key("other", "hidden_other");
+    let error = chain
+        .try_issue(
+            "leaf",
+            &[
+                ("signing_key", "hidden_other"),
+                ("csr", "other_csr"),
+                ("issuer_cert", "root_cert"),
+            ],
+            "end_entity",
+        )
+        .unwrap_err();
+    assert!(
+        error.contains("does not verify against the issuer's key"),
+        "{error}"
+    );
+    let (_, outputs, _) = chain.operation("make_leaf");
+    assert!(
+        field(&outputs, "signature_error")
+            .as_str()
+            .is_some_and(|text| text.contains("does not verify")),
+        "{outputs}"
+    );
+
+    // Self-signed, the issuer's key is the CSR's.
+    let error = chain
+        .try_issue(
+            "self_signed",
+            &[("signing_key", "hidden_other"), ("csr", "root_csr")],
+            "root_ca",
+        )
+        .unwrap_err();
+    assert!(
+        error.contains("signing_key is not the CSR's key"),
+        "{error}"
+    );
+}
+
+/// Without the public half, a signing key of another algorithm than the
+/// issuer's is refused before it signs.
+#[test]
+fn a_signing_key_of_another_algorithm_is_refused_before_signing() {
+    let mut chain = Chain::new();
+    chain.key_and_csr("root", "ECDSA-P256");
+    chain.issue(
+        "root_cert",
+        &[("signing_key", "root"), ("csr", "root_csr")],
+        "root_ca",
+    );
+    chain.key_and_csr("other", "ECDSA-P384");
+    chain.without_public_key("other", "hidden_other");
+    let error = chain
+        .try_issue(
+            "leaf",
+            &[
+                ("signing_key", "hidden_other"),
+                ("csr", "other_csr"),
+                ("issuer_cert", "root_cert"),
+            ],
+            "end_entity",
+        )
+        .unwrap_err();
+    assert!(
+        error.contains("signing_key is not the key of the issuer certificate"),
+        "{error}"
+    );
+    assert!(
+        chain.try_operation("make_leaf").is_none(),
+        "nothing was signed"
+    );
 }
 
 #[test]

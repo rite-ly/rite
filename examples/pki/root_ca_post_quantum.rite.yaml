@@ -1,9 +1,11 @@
 version: "0.3"
-name: "Post-Quantum Root CA Key Generation"
+name: "Post-Quantum Root and Subordinate CA"
 # The reasons for ML-DSA-87 and ML-KEM-768 are in README.md.
 description: |
-  Generate an offline ML-DSA-87 root CA key and wrap its backup to an ML-KEM-768
-  transport key. This example requires OpenSSL 3.6 or newer at build time.
+  Generate offline ML-DSA-87 keys for a private root CA and a subordinate CA,
+  issue their certificates under the RFC 5280 profiles, and wrap both private
+  keys to an ML-KEM-768 transport key. This example requires OpenSSL 3.6 or
+  newer at build time.
 
 backends:
   openssl:
@@ -28,9 +30,15 @@ output:
   root_ca_cert:
     type: certificate
     description: "Self-signed ML-DSA-87 root CA certificate"
+  sub_ca_cert:
+    type: certificate
+    description: "ML-DSA-87 subordinate CA certificate, issued by the root"
   wrapped_root_ca_key:
     type: wrapped_key
-    description: "Root CA private key wrapped with transport key"
+    description: "Root CA private key wrapped with transport key, for backup"
+  wrapped_sub_ca_key:
+    type: wrapped_key
+    description: "Subordinate CA private key wrapped with transport key, for the issuing CA"
 
 roles:
   crypto_officer:
@@ -46,8 +54,8 @@ acts:
     name: "Opening"
     description: "Verify participants and environment before proceeding."
   - id: key_generation
-    name: "Root CA Key Generation"
-    description: "Generate and protect the post-quantum root CA keypair."
+    name: "CA Key Generation"
+    description: "Generate the post-quantum CA keypairs, issue their certificates, and protect the keys."
   - id: closing
     name: "Closing"
 
@@ -97,7 +105,7 @@ sections:
         reads:
           signing_key: ${artifact.root_ca_keypair}
         with:
-          subject: "CN=Post-Quantum Root CA,O=Example Org"
+          subject: "CN=Example Post-Quantum Root CA,O=Example Org,C=CH"
         creates: root_ca_csr
         description: "Create a certificate signing request for the root CA key."
       issue_root_cert:
@@ -109,8 +117,61 @@ sections:
         with:
           profile: root_ca
           validity_days: 7300
+          extensions:
+            # One level of subordinate CAs below the root, and no more.
+            basic_constraints:
+              ca: true
+              path_len: 1
         creates: root_ca_cert
         description: "Issue the self-signed ML-DSA-87 root CA certificate."
+      generate_sub_ca:
+        action: generate_key
+        backend: openssl
+        with:
+          algorithm: ML-DSA-87
+          policy:
+            # Wrapped below for transport to the issuing CA.
+            extractable: true
+        creates: sub_ca_keypair
+        description: "Generate the ML-DSA-87 subordinate CA keypair."
+      generate_sub_ca_csr:
+        action: generate_csr
+        backend: openssl
+        reads:
+          signing_key: ${artifact.sub_ca_keypair}
+        with:
+          subject: "CN=Example Post-Quantum Issuing CA,O=Example Org,C=CH"
+        creates: sub_ca_csr
+        description: "Create a certificate signing request for the subordinate CA key."
+      issue_sub_ca_cert:
+        action: issue_certificate
+        backend: openssl
+        reads:
+          signing_key: ${artifact.root_ca_keypair}
+          csr: ${artifact.sub_ca_csr}
+          issuer_cert: ${artifact.root_ca_cert}
+        with:
+          profile: sub_ca
+          # Ends before the root, which `rite check` verifies.
+          validity_days: 3650
+          extensions:
+            # A private policy. 1.3.6.1.4.1.32473 is the enterprise number
+            # RFC 5612 reserves for documentation.
+            certificate_policies:
+              - oid: 1.3.6.1.4.1.32473.1.1
+                cps_uri: https://pki.example.com/cps
+            crl_distribution_points:
+              - http://crl.example.com/pq-root.crl
+            authority_info_access:
+              ca_issuers:
+                - http://pki.example.com/pq-root.crt
+            # The subordinate CA issues only to names inside the organization.
+            # RFC 5280 requires the extension to be critical.
+            name_constraints:
+              permitted:
+                - DN:O=Example Org,C=CH
+        creates: sub_ca_cert
+        description: "Issue the ML-DSA-87 subordinate CA certificate under the root."
 
   protection:
     act: key_generation
@@ -125,6 +186,14 @@ sections:
           recipient: ${artifact.transport_pubkey}
         creates: wrapped_root_ca_key
         description: "Wrap the root CA private key to the transport public key."
+      wrap_sub_ca_key:
+        action: wrap_key
+        backend: openssl
+        reads:
+          key_to_wrap: ${artifact.sub_ca_keypair}
+          recipient: ${artifact.transport_pubkey}
+        creates: wrapped_sub_ca_key
+        description: "Wrap the subordinate CA private key to the transport public key."
 
   attestation:
     act: closing
@@ -134,17 +203,17 @@ sections:
         action: attest
         role: ${role.witness__1}
         with:
-          statement: "I witnessed the post-quantum root CA key generation and key wrapping."
+          statement: "I witnessed the post-quantum CA key generation, certificate issuance and key wrapping."
       witness2_attest:
         action: attest
         role: ${role.witness__2}
         with:
-          statement: "I witnessed the post-quantum root CA key generation and key wrapping."
+          statement: "I witnessed the post-quantum CA key generation, certificate issuance and key wrapping."
       officer_attest:
         action: attest
         role: ${role.crypto_officer}
         with:
-          statement: "ML-DSA-87 root CA keypair generated."
+          statement: "ML-DSA-87 root and subordinate CA keypairs generated and certificates issued."
 
 after:
   archive:
@@ -153,8 +222,9 @@ after:
     items:
       - "Ceremony transcript"
       - "Root CA certificate (root_ca_cert.pem)"
+      - "Subordinate CA certificate (sub_ca_cert.pem)"
       - "Wrapped root CA key backup (wrapped_root_ca_key.bin)"
     location: "Secure document archive"
   notify:
     type: notify_stakeholders
-    description: "Distribute root_ca_cert.pem to PKI team and update trust anchor documentation"
+    description: "Distribute root_ca_cert.pem to PKI team and update trust anchor documentation. Deliver wrapped_sub_ca_key and sub_ca_cert.pem to the issuing CA."

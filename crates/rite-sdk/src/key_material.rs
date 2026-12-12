@@ -212,6 +212,19 @@ impl PublicKeyDer {
         Ok(Rfc7093KeyId::new(bytes))
     }
 
+    /// The modulus length in bits of an RSA key, whatever its size, or
+    /// `None` for another key type. [`PublicKeyDer::algorithm`] names only
+    /// the RSA sizes Rite generates; a rule on a key read from elsewhere,
+    /// such as a minimum size, needs the length itself.
+    #[must_use]
+    pub fn rsa_modulus_bits(&self) -> Option<u32> {
+        let spki = SubjectPublicKeyInfoRef::from_der(&self.0).ok()?;
+        if spki.algorithm.oid != RSA_ENCRYPTION {
+            return None;
+        }
+        rsa_modulus_bits(spki.subject_public_key.as_bytes()?).ok()
+    }
+
     /// The key algorithm, read from the key's own structure.
     ///
     /// Key bytes carry no ceremony metadata, so a caller that must know what it
@@ -605,25 +618,29 @@ fn named(oid: ObjectIdentifier) -> String {
 /// `key` is the `subjectPublicKey` payload, an `RSAPublicKey` sequence of
 /// modulus and public exponent (RFC 8017 appendix A.1.1).
 fn rsa_algorithm(key: &[u8]) -> Result<KeyAlgorithm, BackendError> {
-    let mut reader = SliceReader::new(key).map_err(|e| {
-        BackendError::InvalidKeyFormat(format!("RSA public key is unreadable: {e}"))
-    })?;
-    let modulus_bits = reader
-        .sequence(|body| {
-            let modulus: UintRef<'_> = body.decode()?;
-            // Read for the structure only: a sequence must be consumed whole.
-            let _exponent: UintRef<'_> = body.decode()?;
-            Ok::<_, x509_cert::der::Error>(bit_length(modulus.as_bytes()))
-        })
-        .map_err(|e| BackendError::InvalidKeyFormat(format!("RSA modulus cannot be read: {e}")))?;
-
-    match modulus_bits {
+    match rsa_modulus_bits(key)? {
         2048 => Ok(KeyAlgorithm::Rsa2048),
         4096 => Ok(KeyAlgorithm::Rsa4096),
         bits => Err(BackendError::UnsupportedAlgorithm(format!(
             "RSA key size {bits} bits not supported (expected 2048 or 4096)"
         ))),
     }
+}
+
+/// The modulus length in bits of `key`, the `subjectPublicKey` payload of an
+/// RSA key.
+fn rsa_modulus_bits(key: &[u8]) -> Result<u32, BackendError> {
+    let mut reader = SliceReader::new(key).map_err(|e| {
+        BackendError::InvalidKeyFormat(format!("RSA public key is unreadable: {e}"))
+    })?;
+    reader
+        .sequence(|body| {
+            let modulus: UintRef<'_> = body.decode()?;
+            // Read for the structure only: a sequence must be consumed whole.
+            let _exponent: UintRef<'_> = body.decode()?;
+            Ok::<_, x509_cert::der::Error>(bit_length(modulus.as_bytes()))
+        })
+        .map_err(|e| BackendError::InvalidKeyFormat(format!("RSA modulus cannot be read: {e}")))
 }
 
 /// Bit length of a big-endian integer with leading zero bytes already stripped.

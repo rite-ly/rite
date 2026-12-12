@@ -10,16 +10,23 @@ use serde::Serialize;
 use serde_json::{Value, json};
 use x509_cert::Certificate;
 use x509_cert::der::asn1::ObjectIdentifier;
+use x509_cert::der::asn1::{Ia5String, Null};
 use x509_cert::der::oid::db::rfc5280::{
     ID_KP_CLIENT_AUTH, ID_KP_CODE_SIGNING, ID_KP_EMAIL_PROTECTION, ID_KP_OCSP_SIGNING,
     ID_KP_SERVER_AUTH, ID_KP_TIME_STAMPING,
 };
+use x509_cert::der::oid::db::rfc5912::{ID_AD_CA_ISSUERS, ID_AD_OCSP, ID_QT_CPS, ID_QT_UNOTICE};
+use x509_cert::der::oid::db::rfc6960::ID_PKIX_OCSP_NOCHECK;
 use x509_cert::der::{Decode, Encode, oid::AssociatedOid};
 use x509_cert::ext::Extension;
-use x509_cert::ext::pkix::name::GeneralName;
+use x509_cert::ext::pkix::certpolicy::{DisplayText, PolicyInformation, UserNotice};
+use x509_cert::ext::pkix::constraints::name::GeneralSubtree;
+use x509_cert::ext::pkix::crl::dp::DistributionPoint;
+use x509_cert::ext::pkix::name::{DistributionPointName, GeneralName};
 use x509_cert::ext::pkix::{
-    AuthorityKeyIdentifier, BasicConstraints, ExtendedKeyUsage, KeyUsage, KeyUsages,
-    SubjectAltName, SubjectKeyIdentifier,
+    AuthorityInfoAccessSyntax, AuthorityKeyIdentifier, BasicConstraints, CertificatePolicies,
+    CrlDistributionPoints, ExtendedKeyUsage, KeyUsage, KeyUsages, NameConstraints, SubjectAltName,
+    SubjectKeyIdentifier,
 };
 
 /// The contents of an issued certificate, as the transcript records them.
@@ -167,8 +174,157 @@ fn read(oid: ObjectIdentifier, bytes: &[u8]) -> (Option<&'static str>, Option<Va
                     .map(|names| json!(names))
             }),
         ),
+        CertificatePolicies::OID => (
+            Some("certificatePolicies"),
+            CertificatePolicies::from_der(bytes)
+                .ok()
+                .and_then(|policies| {
+                    policies
+                        .0
+                        .iter()
+                        .map(policy)
+                        .collect::<Option<Vec<_>>>()
+                        .map(|policies| json!(policies))
+                }),
+        ),
+        CrlDistributionPoints::OID => (
+            Some("cRLDistributionPoints"),
+            CrlDistributionPoints::from_der(bytes)
+                .ok()
+                .and_then(|points| {
+                    points
+                        .0
+                        .iter()
+                        .map(distribution_point)
+                        .collect::<Option<Vec<_>>>()
+                        .map(|points| json!(points.concat()))
+                }),
+        ),
+        AuthorityInfoAccessSyntax::OID => (
+            Some("authorityInfoAccess"),
+            AuthorityInfoAccessSyntax::from_der(bytes)
+                .ok()
+                .and_then(|access| authority_info_access(&access)),
+        ),
+        NameConstraints::OID => (
+            Some("nameConstraints"),
+            NameConstraints::from_der(bytes)
+                .ok()
+                .and_then(|constraints| {
+                    Some(json!({
+                        "permitted": subtrees(constraints.permitted_subtrees.as_deref())?,
+                        "excluded": subtrees(constraints.excluded_subtrees.as_deref())?,
+                    }))
+                }),
+        ),
+        // Its value is NULL: the extension is all it says.
+        ID_PKIX_OCSP_NOCHECK => (
+            Some("ocspNoCheck"),
+            Null::from_der(bytes).ok().map(|_| json!(true)),
+        ),
         _ => (None, None),
     }
+}
+
+/// A policy with a CPS URI and an explicit text at most, as Rite writes it.
+fn policy(policy: &PolicyInformation) -> Option<Value> {
+    let mut record = serde_json::Map::new();
+    record.insert(
+        "oid".to_string(),
+        json!(policy.policy_identifier.to_string()),
+    );
+    for qualifier in policy.policy_qualifiers.iter().flatten() {
+        let value = qualifier.qualifier.as_ref()?;
+        match qualifier.policy_qualifier_id {
+            ID_QT_CPS => {
+                let uri: Ia5String = value.decode_as().ok()?;
+                record.insert("cps_uri".to_string(), json!(uri.to_string()));
+            }
+            ID_QT_UNOTICE => match value.decode_as::<UserNotice>().ok()? {
+                UserNotice {
+                    notice_ref: None,
+                    explicit_text: Some(DisplayText::Utf8String(text)),
+                } => {
+                    record.insert("explicit_text".to_string(), json!(text));
+                }
+                _ => return None,
+            },
+            _ => return None,
+        }
+    }
+    Some(Value::Object(record))
+}
+
+/// The names of a distribution point that gives only full names.
+fn distribution_point(point: &DistributionPoint) -> Option<Vec<String>> {
+    match point {
+        DistributionPoint {
+            distribution_point: Some(DistributionPointName::FullName(names)),
+            reasons: None,
+            crl_issuer: None,
+        } => names.iter().map(general_name).collect(),
+        _ => None,
+    }
+}
+
+/// The issuer's certificate and OCSP locations, when those are all there is.
+fn authority_info_access(access: &AuthorityInfoAccessSyntax) -> Option<Value> {
+    let (mut ca_issuers, mut ocsp) = (Vec::new(), Vec::new());
+    for description in &access.0 {
+        let location = general_name(&description.access_location)?;
+        match description.access_method {
+            ID_AD_CA_ISSUERS => ca_issuers.push(location),
+            ID_AD_OCSP => ocsp.push(location),
+            _ => return None,
+        }
+    }
+    Some(json!({ "ca_issuers": ca_issuers, "ocsp": ocsp }))
+}
+
+/// Name spaces as a step writes them: `DNS:`, `email:`, `URI:`, `DN:`, or
+/// `IP:` with a prefix length. A subtree with bounds Rite does not write, or
+/// an address mask that is not a prefix, reads as nothing.
+fn subtrees(subtrees: Option<&[GeneralSubtree]>) -> Option<Vec<String>> {
+    subtrees
+        .unwrap_or_default()
+        .iter()
+        .map(|subtree| {
+            if subtree.minimum != 0 || subtree.maximum.is_some() {
+                return None;
+            }
+            match &subtree.base {
+                GeneralName::DirectoryName(name) => Some(format!("DN:{name}")),
+                GeneralName::IpAddress(octets) => address_range(octets.as_bytes()),
+                name => general_name(name),
+            }
+        })
+        .collect()
+}
+
+/// `IP:address/prefix` for an address followed by its mask.
+fn address_range(bytes: &[u8]) -> Option<String> {
+    let (address, mask) = bytes.split_at_checked(bytes.len() / 2)?;
+    let address = match address {
+        &[a, b, c, d] => std::net::IpAddr::from([a, b, c, d]),
+        bytes => std::net::IpAddr::from(<[u8; 16]>::try_from(bytes).ok()?),
+    };
+    let prefix: u32 = mask.iter().map(|byte| byte.leading_ones()).sum();
+    // A prefix mask is ones, then zeros.
+    let ones = mask.iter().map(|byte| byte.count_ones()).sum::<u32>();
+    let contiguous = ones == prefix
+        && mask
+            .iter()
+            .skip_while(|byte| **byte == 0xff)
+            .skip(1)
+            .all(|byte| *byte == 0);
+    contiguous.then(|| format!("IP:{address}/{prefix}"))
+}
+
+/// An extension's RFC 5280 name, or its dotted OID when Rite has none.
+pub(super) fn extension_name(oid: ObjectIdentifier) -> String {
+    read(oid, &[])
+        .0
+        .map_or_else(|| oid.to_string(), str::to_string)
 }
 
 /// The keyUsage bits that are set, by their RFC 5280 names.
@@ -256,13 +412,14 @@ mod tests {
     /// certificate carries is left out of the record.
     #[test]
     fn an_unread_extension_is_recorded_as_der() {
+        // The Certificate Transparency precertificate poison.
         let ext = Extension {
-            extn_id: ObjectIdentifier::new_unwrap("1.3.6.1.5.5.7.48.1.5"),
-            critical: false,
+            extn_id: ObjectIdentifier::new_unwrap("1.3.6.1.4.1.11129.2.4.3"),
+            critical: true,
             extn_value: OctetString::new([0x05, 0x00]).unwrap(),
         };
         let record = ExtensionRecord::of(&ext);
-        assert_eq!(record.name, "1.3.6.1.5.5.7.48.1.5");
+        assert_eq!(record.name, "1.3.6.1.4.1.11129.2.4.3");
         assert_eq!(record.value, json!({ "der": "0500" }));
     }
 

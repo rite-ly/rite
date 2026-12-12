@@ -10,10 +10,11 @@
 
 use openssl::asn1::{Asn1Object, Asn1OctetString, Asn1OctetStringRef, Asn1Time};
 use openssl::bn::BigNum;
-use openssl::ec::{EcGroup, EcKey};
+use openssl::bn::BigNumContext;
+use openssl::ec::{EcGroup, EcKey, PointConversionForm};
 use openssl::hash::MessageDigest;
 use openssl::nid::Nid;
-use openssl::pkey::PKey;
+use openssl::pkey::{PKey, Public};
 use openssl::x509::extension::{BasicConstraints, KeyUsage};
 use openssl::x509::{X509, X509Builder, X509ExtendedKeyUsage, X509Extension, X509KeyUsage};
 use rite_model::{ArtifactId, ArtifactRef, NamedInput, StepId, StepInputs};
@@ -25,9 +26,17 @@ use rite_sdk::CertificateDer;
 use rite_stdlib::{GenerateCsrAction, GenerateKeyAction, IssueCertificateAction};
 use std::collections::HashMap;
 use std::time::{SystemTime, UNIX_EPOCH};
-use x509_cert::der::{Decode, Encode, asn1::OctetString, oid::AssociatedOid};
+use x509_cert::der::{
+    Any, Decode, Encode,
+    asn1::{BitString, OctetString},
+    oid::AssociatedOid,
+};
 use x509_cert::ext::pkix::SubjectKeyIdentifier;
-use x509_cert::spki::SubjectPublicKeyInfoRef;
+use x509_cert::spki::{SubjectPublicKeyInfoOwned, SubjectPublicKeyInfoRef};
+
+/// Where the certificates of a test chain end, far enough out that a test
+/// never meets it. The outside CA in [`outside_ca`] ends at the same time.
+const NOT_AFTER: &str = "2099-12-31T23:59:59Z";
 
 const RSA_TLS_SERVER: X509KeyUsage =
     X509KeyUsage::DIGITAL_SIGNATURE.union(X509KeyUsage::KEY_ENCIPHERMENT);
@@ -114,6 +123,18 @@ impl Chain {
 
     /// Generate a key named `name` and a CSR for it, named `{name}_csr`.
     fn key_and_csr(&mut self, name: &str, algorithm: &str) {
+        self.key_and_csr_for(
+            name,
+            algorithm,
+            &serde_json::json!({
+                "subject": format!("CN={name}"),
+                "san": [format!("DNS:{name}.example")],
+            }),
+        );
+    }
+
+    /// [`Chain::key_and_csr`] with the CSR step's whole `with` block.
+    fn key_and_csr_for(&mut self, name: &str, algorithm: &str, csr: &serde_json::Value) {
         self.run(
             &GenerateKeyAction,
             name,
@@ -124,10 +145,12 @@ impl Chain {
             &GenerateCsrAction,
             &format!("{name}_csr"),
             Some(named_inputs(&[("signing_key", name)])),
-            &serde_json::json!({ "subject": format!("CN={name}") }),
+            csr,
         );
     }
 
+    /// Issue a certificate ending at [`NOT_AFTER`], so a chain of them
+    /// ends together and no certificate outlives its issuer.
     fn issue(&mut self, produces: &str, inputs: &[(&str, &str)], profile: &str) -> X509 {
         self.try_issue(produces, inputs, profile)
             .unwrap_or_else(|e| panic!("issuing {produces}: {e}"))
@@ -139,7 +162,7 @@ impl Chain {
         inputs: &[(&str, &str)],
         profile: &str,
     ) -> Result<X509, String> {
-        let params = serde_json::json!({ "profile": profile, "validity_days": 365 });
+        let params = serde_json::json!({ "profile": profile, "not_after": NOT_AFTER });
         self.try_issue_with(produces, inputs, &params)
     }
 
@@ -164,23 +187,28 @@ impl Chain {
     /// The inputs, outputs and fingerprint the step `step` recorded for its
     /// `issue_certificate` operation.
     fn operation(&self, step: &str) -> (serde_json::Value, serde_json::Value, Option<String>) {
-        self.harness
-            .facts()
-            .iter()
-            .find_map(|fact| match fact {
-                rite_model::StepFact::BackendOperation {
-                    step: candidate,
-                    kind,
-                    inputs,
-                    outputs,
-                    fingerprint,
-                    ..
-                } if candidate.as_str() == step && kind == "issue_certificate" => {
-                    Some((inputs.clone(), outputs.clone(), fingerprint.clone()))
-                }
-                _ => None,
-            })
+        self.try_operation(step)
             .unwrap_or_else(|| panic!("{step} records its operation"))
+    }
+
+    /// [`Chain::operation`], or `None` when the step signed nothing.
+    fn try_operation(
+        &self,
+        step: &str,
+    ) -> Option<(serde_json::Value, serde_json::Value, Option<String>)> {
+        self.harness.facts().iter().find_map(|fact| match fact {
+            rite_model::StepFact::BackendOperation {
+                step: candidate,
+                kind,
+                inputs,
+                outputs,
+                fingerprint,
+                ..
+            } if candidate.as_str() == step && kind == "issue_certificate" => {
+                Some((inputs.clone(), outputs.clone(), fingerprint.clone()))
+            }
+            _ => None,
+        })
     }
 
     /// Put a certificate made outside the chain in place as `name`.
@@ -196,22 +224,8 @@ impl Chain {
 /// the chain check, which does not verify an anchor's own signature, so a
 /// throwaway key signs it.
 fn outside_ca(template: &X509, ski: Option<&[u8]>) -> X509 {
-    let group = EcGroup::from_curve_name(Nid::X9_62_PRIME256V1).unwrap();
-    let signer = PKey::from_ec_key(EcKey::generate(&group).unwrap()).unwrap();
-
-    let mut builder = X509Builder::new().unwrap();
+    let mut builder = outside_certificate(template, &template.public_key().unwrap());
     builder.set_version(2).unwrap();
-    let serial = BigNum::from_u32(1).unwrap().to_asn1_integer().unwrap();
-    builder.set_serial_number(&serial).unwrap();
-    builder.set_subject_name(template.subject_name()).unwrap();
-    builder.set_issuer_name(template.subject_name()).unwrap();
-    builder.set_pubkey(&template.public_key().unwrap()).unwrap();
-    builder
-        .set_not_before(&Asn1Time::days_from_now(0).unwrap())
-        .unwrap();
-    builder
-        .set_not_after(&Asn1Time::days_from_now(30).unwrap())
-        .unwrap();
     builder
         .append_extension(BasicConstraints::new().critical().ca().build().unwrap())
         .unwrap();
@@ -234,6 +248,32 @@ fn outside_ca(template: &X509, ski: Option<&[u8]>) -> X509 {
         .unwrap();
         builder.append_extension(extension).unwrap();
     }
+    sign_outside(builder)
+}
+
+/// A certificate for `key` named as `template` is, with no version set and no
+/// extensions: a v1 certificate until the caller says otherwise.
+fn outside_certificate(template: &X509, key: &PKey<Public>) -> X509Builder {
+    let mut builder = X509Builder::new().unwrap();
+    let serial = BigNum::from_u32(1).unwrap().to_asn1_integer().unwrap();
+    builder.set_serial_number(&serial).unwrap();
+    builder.set_subject_name(template.subject_name()).unwrap();
+    builder.set_issuer_name(template.subject_name()).unwrap();
+    builder.set_pubkey(key).unwrap();
+    builder
+        .set_not_before(&Asn1Time::days_from_now(0).unwrap())
+        .unwrap();
+    builder
+        .set_not_after(&Asn1Time::from_str("20991231235959Z").unwrap())
+        .unwrap();
+    builder
+}
+
+/// Sign an outside certificate with a throwaway key: the chain check does
+/// not verify a trust anchor's own signature.
+fn sign_outside(mut builder: X509Builder) -> X509 {
+    let group = EcGroup::from_curve_name(Nid::X9_62_PRIME256V1).unwrap();
+    let signer = PKey::from_ec_key(EcKey::generate(&group).unwrap()).unwrap();
     builder.sign(&signer, MessageDigest::sha256()).unwrap();
     builder.build()
 }
@@ -285,7 +325,7 @@ fn named_inputs(pairs: &[(&str, &str)]) -> StepInputs {
 /// identifier finds the certificate.
 #[test]
 fn every_profile_describes_its_subject_key() {
-    let ca = X509KeyUsage::KEY_CERT_SIGN | X509KeyUsage::CRL_SIGN | X509KeyUsage::DIGITAL_SIGNATURE;
+    let ca = X509KeyUsage::KEY_CERT_SIGN | X509KeyUsage::CRL_SIGN;
 
     for (algorithm, tls_server) in SIGNING_ALGORITHMS {
         let expected = [
@@ -306,12 +346,21 @@ fn every_profile_describes_its_subject_key() {
 
         let mut chain = Chain::new();
         chain.key_and_csr("subject", algorithm);
+        // The root signs itself, and the others are issued under it with the
+        // same key, so each one's issuer key is its own.
         for (profile, key_usage, extended_key_usage) in expected {
-            let cert = chain.issue(
-                &format!("{profile}_cert"),
-                &[("signing_key", "subject"), ("csr", "subject_csr")],
-                profile,
-            );
+            let self_signed = [("signing_key", "subject"), ("csr", "subject_csr")];
+            let under_root = [
+                ("signing_key", "subject"),
+                ("csr", "subject_csr"),
+                ("issuer_cert", "root_ca_cert"),
+            ];
+            let inputs: &[(&str, &str)] = if profile == "root_ca" {
+                &self_signed
+            } else {
+                &under_root
+            };
+            let cert = chain.issue(&format!("{profile}_cert"), inputs, profile);
             assert_eq!(cert.key_usage(), key_usage, "{profile} on {algorithm}");
             assert_eq!(
                 cert.extended_key_usage(),
@@ -323,9 +372,10 @@ fn every_profile_describes_its_subject_key() {
                 Some(method_1(&cert).as_slice()),
                 "{profile} on {algorithm}"
             );
-            assert!(
-                cert.authority_key_id().is_none(),
-                "{profile} on {algorithm}, issued without an issuer certificate"
+            assert_eq!(
+                cert.authority_key_id().map(Asn1OctetStringRef::as_slice),
+                Some(method_1(&cert).as_slice()),
+                "{profile} on {algorithm} names its issuer's key, its own"
             );
         }
     }
@@ -415,15 +465,10 @@ fn a_certificate_names_its_issuer_by_the_issuer_certificates_own_key_identifier(
     ];
 
     chain.key_and_csr("leaf", "ECDSA-P256");
+    // Every profile but root_ca, which signs itself.
     for (issuer, ca, expected) in issuers {
         chain.bring(issuer, &ca);
-        for profile in [
-            "root_ca",
-            "sub_ca",
-            "tls_server",
-            "code_signing",
-            "end_entity",
-        ] {
+        for profile in ["sub_ca", "tls_server", "code_signing", "end_entity"] {
             let cert = chain.issue(
                 &format!("{profile}_by_{issuer}"),
                 &[
@@ -728,12 +773,18 @@ fn every_profile_records_what_openssl_reads() {
         chain.key_and_csr("subject", algorithm);
         for profile in profiles {
             let produces = format!("{profile}_cert");
-            let path_len = (profile == "sub_ca").then_some(2);
-            let params = serde_json::json!({
+            let mut params = serde_json::json!({
                 "profile": profile,
                 "validity_days": PAST_2049,
-                "path_len": path_len,
             });
+            if profile == "sub_ca"
+                && let Some(params) = params.as_object_mut()
+            {
+                params.insert(
+                    "extensions".to_string(),
+                    serde_json::json!({ "basic_constraints": { "ca": true, "path_len": 2 } }),
+                );
+            }
             // A root signs itself. Every other profile is issued under the
             // issuer, so it carries an authority key identifier.
             let inputs: &[(&str, &str)] = if profile == "root_ca" {
@@ -899,4 +950,642 @@ fn an_issuer_cn_beside_an_issuer_certificate_refuses_the_step() {
         )
         .expect_err("issuer_cn and issuer_cert together are refused");
     assert!(error.contains("not both"), "{error}");
+}
+
+/// A certificate ends where `not_after` says. One that would end after its
+/// issuer certificate is refused before the key signs, unless the step sets
+/// `outlive_issuer`, which the transcript then records.
+#[test]
+fn a_certificate_ends_at_not_after_and_not_after_its_issuer() {
+    let mut chain = Chain::new();
+    chain.key_and_csr("issuer", "ECDSA-P256");
+    chain.issue(
+        "issuer_cert",
+        &[("signing_key", "issuer"), ("csr", "issuer_csr")],
+        "root_ca",
+    );
+    let inputs = [
+        ("signing_key", "issuer"),
+        ("csr", "issuer_csr"),
+        ("issuer_cert", "issuer_cert"),
+    ];
+
+    let cert = chain
+        .try_issue_with(
+            "leaf",
+            &inputs,
+            &serde_json::json!({ "not_after": "2040-06-30T12:00:00Z" }),
+        )
+        .unwrap();
+    let wanted = Asn1Time::from_str("20400630120000Z").unwrap();
+    assert_eq!(
+        cert.not_after().compare(&wanted).unwrap(),
+        std::cmp::Ordering::Equal
+    );
+    let (recorded, outputs, _) = chain.operation("make_leaf");
+    assert_eq!(field(&recorded, "not_after"), "2040-06-30T12:00:00Z");
+    assert!(recorded.get("validity_days").is_none(), "{recorded}");
+    assert_eq!(field(&outputs, "not_after"), "2040-06-30T12:00:00Z");
+
+    let error = chain
+        .try_issue_with(
+            "late",
+            &inputs,
+            &serde_json::json!({ "not_after": "2100-01-01T00:00:00Z" }),
+        )
+        .expect_err("a certificate outliving its issuer is refused");
+    assert!(
+        error.contains("after its issuer certificate ends at 2099-12-31T23:59:59Z"),
+        "{error}"
+    );
+    assert!(
+        chain.try_operation("make_late").is_none(),
+        "nothing was signed"
+    );
+
+    chain
+        .try_issue_with(
+            "asked",
+            &inputs,
+            &serde_json::json!({ "not_after": "2100-01-01T00:00:00Z", "outlive_issuer": true }),
+        )
+        .unwrap();
+    let (recorded, _, _) = chain.operation("make_asked");
+    assert_eq!(field(&recorded, "outlive_issuer"), true);
+}
+
+/// A sub-CA certificate with every extension a step can write, the chain
+/// that issued it, and the step's `extensions`.
+fn issue_with_every_extension() -> (Chain, X509, serde_json::Value) {
+    let mut chain = Chain::new();
+    chain.key_and_csr("root", "ECDSA-P256");
+    chain.issue(
+        "root_cert",
+        &[("signing_key", "root"), ("csr", "root_csr")],
+        "root_ca",
+    );
+    chain.key_and_csr("sub", "ECDSA-P256");
+    let extensions = serde_json::json!({
+        "basic_constraints": { "ca": true, "path_len": 1 },
+        "key_usage": ["key_cert_sign", "crl_sign"],
+        "extended_key_usage": ["server_auth", "client_auth"],
+        "certificate_policies": [
+            {
+                "oid": "2.23.140.1.2.2",
+                "cps_uri": "http://pki.example/cps",
+                "explicit_text": "Zürich policy",
+            },
+            { "oid": "1.3.6.1.4.1.99999.1" },
+        ],
+        "crl_distribution_points": ["http://crl.example/root.crl"],
+        "authority_info_access": {
+            "ca_issuers": ["http://pki.example/root.crt"],
+            "ocsp": ["http://ocsp.example"],
+        },
+        "name_constraints": {
+            "permitted": ["DNS:example.com", "IP:192.0.2.0/23", "email:example.com", "DN:O=Example,C=CH"],
+            "excluded": ["IP:2001:db8::/32"],
+        },
+    });
+    let cert = chain
+        .try_issue_with(
+            "sub_cert",
+            &[
+                ("signing_key", "root"),
+                ("csr", "sub_csr"),
+                ("issuer_cert", "root_cert"),
+            ],
+            &serde_json::json!({ "profile": "sub_ca", "extensions": extensions }),
+        )
+        .unwrap();
+
+    (chain, cert, extensions)
+}
+
+/// Every extension a step can write, as OpenSSL reads it, and encoded with
+/// the string types RFC 5280 asks for: a URI as an `IA5String`, an explicit
+/// text as a `UTF8String`.
+#[test]
+fn the_extensions_a_step_gives_are_written() {
+    let (_, cert, _) = issue_with_every_extension();
+    let text = String::from_utf8(cert.to_text().unwrap()).unwrap();
+    for expected in [
+        "X509v3 Basic Constraints: critical\n                CA:TRUE, pathlen:1",
+        "X509v3 Key Usage: critical\n                Certificate Sign, CRL Sign",
+        "TLS Web Server Authentication, TLS Web Client Authentication",
+        "Policy: 2.23.140.1.2.2",
+        "CPS: http://pki.example/cps",
+        "Policy: 1.3.6.1.4.1.99999.1",
+        "URI:http://crl.example/root.crl",
+        "OCSP - URI:http://ocsp.example",
+        "CA Issuers - URI:http://pki.example/root.crt",
+        "X509v3 Name Constraints: critical",
+        "DNS:example.com",
+        "IP:192.0.2.0/255.255.254.0",
+        "email:example.com",
+        // RFC 4514 writes the most specific attribute first, and OpenSSL
+        // prints the attributes in the order the name holds them.
+        "DirName:C = CH, O = Example",
+        "IP:2001:DB8:0:0:0:0:0:0/FFFF:FFFF:0:0:0:0:0:0",
+    ] {
+        assert!(
+            text.contains(expected),
+            "OpenSSL does not read {expected:?} in\n{text}"
+        );
+    }
+    // The CSR asks for a name a CA certificate has no use for.
+    assert!(!text.contains("Subject Alternative Name"), "{text}");
+
+    let der = cert.to_der().unwrap();
+    let encoded = |tag: u8, value: &str| {
+        let mut bytes = vec![tag, u8::try_from(value.len()).unwrap()];
+        bytes.extend(value.as_bytes());
+        der.windows(bytes.len()).any(|window| window == bytes)
+    };
+    assert!(
+        encoded(0x0c, "Zürich policy"),
+        "explicit text as a UTF8String"
+    );
+    assert!(
+        encoded(0x16, "http://pki.example/cps"),
+        "CPS URI as an IA5String"
+    );
+}
+
+/// The step's extensions are recorded as given, and the certificate's in a
+/// readable form.
+#[test]
+fn the_extensions_a_step_gives_are_recorded() {
+    let (chain, _, extensions) = issue_with_every_extension();
+    let (inputs, outputs, _) = chain.operation("make_sub_cert");
+    // As given, with the criticality in effect.
+    let mut given = extensions.clone();
+    if let Some(constraints) = given
+        .get_mut("name_constraints")
+        .and_then(serde_json::Value::as_object_mut)
+    {
+        constraints.insert("critical".to_string(), serde_json::json!(true));
+    }
+    assert_eq!(field(&inputs, "extensions"), given);
+    assert_eq!(
+        field(&inputs, "csr_extensions_dropped"),
+        serde_json::json!(["subjectAltName"])
+    );
+    let recorded = |name| recorded_extension(&outputs, name).cloned().unwrap();
+    assert_eq!(
+        recorded("certificatePolicies"),
+        serde_json::json!([
+            {
+                "oid": "2.23.140.1.2.2",
+                "cps_uri": "http://pki.example/cps",
+                "explicit_text": "Zürich policy",
+            },
+            { "oid": "1.3.6.1.4.1.99999.1" },
+        ])
+    );
+    assert_eq!(
+        recorded("cRLDistributionPoints"),
+        serde_json::json!(["URI:http://crl.example/root.crl"])
+    );
+    assert_eq!(
+        recorded("authorityInfoAccess"),
+        serde_json::json!({
+            "ca_issuers": ["URI:http://pki.example/root.crt"],
+            "ocsp": ["URI:http://ocsp.example"],
+        })
+    );
+    assert_eq!(
+        recorded("nameConstraints"),
+        serde_json::json!({
+            "permitted": ["DNS:example.com", "IP:192.0.2.0/23", "email:example.com", "DN:O=Example,C=CH"],
+            "excluded": ["IP:2001:db8::/32"],
+        })
+    );
+}
+
+/// A CSR's request is copied only when the step asks: `tls_server` asks for
+/// the subjectAltName, `end_entity` does not, and `from_csr` asks for it
+/// under any profile.
+#[test]
+fn a_csr_extension_is_copied_only_when_asked() {
+    let mut chain = Chain::new();
+    chain.key_and_csr("issuer", "ECDSA-P256");
+    chain.issue(
+        "issuer_cert",
+        &[("signing_key", "issuer"), ("csr", "issuer_csr")],
+        "root_ca",
+    );
+    let inputs = [
+        ("signing_key", "issuer"),
+        ("csr", "issuer_csr"),
+        ("issuer_cert", "issuer_cert"),
+    ];
+    let san = |cert: &X509| -> Vec<String> {
+        cert.subject_alt_names()
+            .map(|names| {
+                names
+                    .iter()
+                    .filter_map(|n| n.dnsname().map(str::to_string))
+                    .collect()
+            })
+            .unwrap_or_default()
+    };
+
+    let tls = chain.issue("tls", &inputs, "tls_server");
+    assert_eq!(san(&tls), ["issuer.example"]);
+
+    let leaf = chain.issue("leaf", &inputs, "end_entity");
+    assert!(san(&leaf).is_empty());
+    let (recorded, _, _) = chain.operation("make_leaf");
+    assert_eq!(
+        field(&recorded, "csr_extensions_dropped"),
+        serde_json::json!(["subjectAltName"])
+    );
+
+    let asked = chain
+        .try_issue_with(
+            "asked",
+            &inputs,
+            &serde_json::json!({ "extensions": { "subject_alt_name": "from_csr" } }),
+        )
+        .unwrap();
+    assert_eq!(san(&asked), ["issuer.example"]);
+    let (recorded, _, _) = chain.operation("make_asked");
+    assert!(
+        recorded.get("csr_extensions_dropped").is_none(),
+        "{recorded}"
+    );
+
+    let named = chain
+        .try_issue_with(
+            "named",
+            &inputs,
+            &serde_json::json!({
+                "profile": "tls_server",
+                "extensions": { "subject_alt_name": ["DNS:other.example"] },
+            }),
+        )
+        .unwrap();
+    assert_eq!(san(&named), ["other.example"]);
+    // The step's names replace the ones the CSR requests.
+    let (recorded, _, _) = chain.operation("make_named");
+    assert_eq!(
+        field(&recorded, "csr_extensions_dropped"),
+        serde_json::json!(["subjectAltName"])
+    );
+}
+
+/// The key that signs is the key the certificate names as its issuer: the
+/// CSR's own for a self-signed certificate, the issuer certificate's
+/// otherwise. Another key is refused before it signs.
+#[test]
+fn a_signing_key_other_than_the_issuers_refuses_the_step() {
+    let mut chain = Chain::new();
+    chain.key_and_csr("root", "ECDSA-P256");
+    chain.key_and_csr("other", "ECDSA-P256");
+    let error = chain
+        .try_issue(
+            "root_cert",
+            &[("signing_key", "other"), ("csr", "root_csr")],
+            "root_ca",
+        )
+        .unwrap_err();
+    assert!(
+        error.contains("signing_key is not the CSR's key"),
+        "{error}"
+    );
+    assert!(
+        chain.try_operation("make_root_cert").is_none(),
+        "nothing was signed"
+    );
+
+    chain.issue(
+        "root_cert",
+        &[("signing_key", "root"), ("csr", "root_csr")],
+        "root_ca",
+    );
+    let error = chain
+        .try_issue(
+            "leaf",
+            &[
+                ("signing_key", "other"),
+                ("csr", "other_csr"),
+                ("issuer_cert", "root_cert"),
+            ],
+            "end_entity",
+        )
+        .unwrap_err();
+    assert!(
+        error.contains("signing_key is not the key of the issuer certificate"),
+        "{error}"
+    );
+}
+
+/// A v1 certificate has no basicConstraints to say it is a CA. Reading it as
+/// the issuer says so, as RFC 5280 section 6.1.4 (k) allows.
+#[test]
+fn a_v1_issuer_certificate_is_taken_as_a_ca() {
+    let mut chain = Chain::new();
+    chain.key_and_csr("ca", "ECDSA-P256");
+    let rite_ca = chain.issue(
+        "rite_ca",
+        &[("signing_key", "ca"), ("csr", "ca_csr")],
+        "root_ca",
+    );
+    let v1_ca = sign_outside(outside_certificate(
+        &rite_ca,
+        &rite_ca.public_key().unwrap(),
+    ));
+    assert_eq!(v1_ca.version(), 0);
+    chain.bring("v1_ca", &v1_ca);
+    chain.key_and_csr("sub", "ECDSA-P256");
+    let sub = chain.issue(
+        "sub_cert",
+        &[
+            ("signing_key", "ca"),
+            ("csr", "sub_csr"),
+            ("issuer_cert", "v1_ca"),
+        ],
+        "sub_ca",
+    );
+    assert!(sub.verify(&rite_ca.public_key().unwrap()).unwrap());
+}
+
+/// An issuer certificate may write its EC key compressed, which Rite does not
+/// read. The key is then not compared with `signing_key`, and the step signs.
+#[test]
+fn an_issuer_key_written_compressed_still_signs() {
+    let mut chain = Chain::new();
+    chain.key_and_csr("ca", "ECDSA-P256");
+    let rite_ca = chain.issue(
+        "rite_ca",
+        &[("signing_key", "ca"), ("csr", "ca_csr")],
+        "root_ca",
+    );
+    chain.bring("compressed_ca", &with_compressed_key(&rite_ca));
+    chain.key_and_csr("leaf", "ECDSA-P256");
+    let leaf = chain.issue(
+        "leaf_cert",
+        &[
+            ("signing_key", "ca"),
+            ("csr", "leaf_csr"),
+            ("issuer_cert", "compressed_ca"),
+        ],
+        "end_entity",
+    );
+    assert!(leaf.verify(&rite_ca.public_key().unwrap()).unwrap());
+}
+
+/// `certificate` with its EC key written compressed. Its signature no longer
+/// matches, which an issuer certificate the step only reads does not need.
+fn with_compressed_key(certificate: &X509) -> X509 {
+    let ec = certificate.public_key().unwrap().ec_key().unwrap();
+    let mut context = BigNumContext::new().unwrap();
+    let point = ec
+        .public_key()
+        .to_bytes(ec.group(), PointConversionForm::COMPRESSED, &mut context)
+        .unwrap();
+    let der = certificate.to_der().unwrap();
+    // Certificate and TBSCertificate as their elements, so one can change.
+    let mut outer = Vec::<Any>::from_der(&der).unwrap();
+    let tbs_element = outer.first_mut().unwrap();
+    let mut tbs = Vec::<Any>::from_der(&tbs_element.to_der().unwrap()).unwrap();
+    // version, serialNumber, signature, issuer, validity, subject, then the key.
+    let key = tbs.get_mut(6).unwrap();
+    let spki = SubjectPublicKeyInfoOwned::from_der(&key.to_der().unwrap()).unwrap();
+    let compressed = SubjectPublicKeyInfoOwned {
+        algorithm: spki.algorithm,
+        subject_public_key: BitString::from_bytes(&point).unwrap(),
+    };
+    *key = Any::from_der(&compressed.to_der().unwrap()).unwrap();
+    *tbs_element = Any::from_der(&tbs.to_der().unwrap()).unwrap();
+    X509::from_der(&outer.to_der().unwrap()).unwrap()
+}
+
+/// What RFC 5280 forbids is refused before the key signs.
+#[test]
+fn extensions_rfc_5280_forbids_refuse_the_step() {
+    let mut chain = Chain::new();
+    chain.key_and_csr("root", "ECDSA-P256");
+    let error = chain
+        .try_issue_with(
+            "cert",
+            &[("signing_key", "root"), ("csr", "root_csr")],
+            &serde_json::json!({
+                "extensions": { "basic_constraints": { "ca": false, "path_len": 0 } },
+            }),
+        )
+        .unwrap_err();
+    assert!(
+        error.contains("'basic_constraints.path_len' is only for a CA"),
+        "{error}"
+    );
+    assert!(
+        chain.try_operation("make_cert").is_none(),
+        "nothing was signed"
+    );
+}
+
+/// A certificate under an issuer certificate that is not a CA would not
+/// verify, so the step refuses it before the key signs.
+#[test]
+fn an_issuer_that_is_not_a_ca_refuses_the_step() {
+    let mut chain = Chain::new();
+    chain.key_and_csr("root", "ECDSA-P256");
+    chain.issue(
+        "root_cert",
+        &[("signing_key", "root"), ("csr", "root_csr")],
+        "root_ca",
+    );
+    chain.issue(
+        "leaf_cert",
+        &[
+            ("signing_key", "root"),
+            ("csr", "root_csr"),
+            ("issuer_cert", "root_cert"),
+        ],
+        "end_entity",
+    );
+    let error = chain
+        .try_issue(
+            "below_leaf",
+            &[
+                ("signing_key", "root"),
+                ("csr", "root_csr"),
+                ("issuer_cert", "leaf_cert"),
+            ],
+            "end_entity",
+        )
+        .unwrap_err();
+    assert!(
+        error.contains("the issuer certificate is not a CA certificate"),
+        "{error}"
+    );
+    assert!(
+        chain.try_operation("make_below_leaf").is_none(),
+        "nothing was signed"
+    );
+}
+
+/// A key and a CSR whose subject a CA/Browser Forum CA certificate accepts:
+/// countryName, organizationName and commonName.
+fn cabf_key_and_csr(chain: &mut Chain, name: &str, algorithm: &str, subject: &str) {
+    chain.key_and_csr_for(name, algorithm, &serde_json::json!({ "subject": subject }));
+}
+
+/// A TLS root and a TLS sub-CA under it, as the Baseline Requirements
+/// describe them, verify as a chain, and the transcript names the rules
+/// they were checked against.
+#[test]
+fn a_cabf_tls_root_and_sub_ca_follow_the_baseline_requirements() {
+    let mut chain = Chain::new();
+    cabf_key_and_csr(
+        &mut chain,
+        "root",
+        "ECDSA-P384",
+        "C=CH,O=Example,CN=Example TLS Root",
+    );
+    let root = chain
+        .try_issue_with(
+            "root_cert",
+            &[("signing_key", "root"), ("csr", "root_csr")],
+            &serde_json::json!({ "profile": "cabf_tls_root", "validity_days": 9000 }),
+        )
+        .unwrap();
+    cabf_key_and_csr(
+        &mut chain,
+        "sub",
+        "ECDSA-P256",
+        "C=CH,O=Example,CN=Example TLS CA 1",
+    );
+    let sub = chain
+        .try_issue_with(
+            "sub_cert",
+            &[
+                ("signing_key", "root"),
+                ("csr", "sub_csr"),
+                ("issuer_cert", "root_cert"),
+            ],
+            &serde_json::json!({
+                "profile": "cabf_tls_sub_ca",
+                "validity_days": 3650,
+                "extensions": {
+                    "certificate_policies": [{ "oid": "2.23.140.1.2.2" }],
+                    "crl_distribution_points": ["http://crl.example/root.crl"],
+                    "authority_info_access": { "ca_issuers": ["http://pki.example/root.crt"] },
+                },
+            }),
+        )
+        .unwrap();
+    assert!(
+        matches!(chains_to(&sub, &root), ChainOutcome::Trusted(_)),
+        "the chain verifies"
+    );
+
+    let text = String::from_utf8(sub.to_text().unwrap()).unwrap();
+    for expected in [
+        "CA:TRUE, pathlen:0",
+        "Certificate Sign, CRL Sign",
+        "TLS Web Server Authentication",
+        "Policy: 2.23.140.1.2.2",
+        "URI:http://crl.example/root.crl",
+    ] {
+        assert!(text.contains(expected), "{expected} in\n{text}");
+    }
+    let root_text = String::from_utf8(root.to_text().unwrap()).unwrap();
+    assert!(!root_text.contains("Extended Key Usage"), "{root_text}");
+
+    for step in ["make_root_cert", "make_sub_cert"] {
+        let (inputs, _, _) = chain.operation(step);
+        assert_eq!(
+            inputs.get("standard"),
+            Some(&"TLS BR 2.2.8".into()),
+            "{step}"
+        );
+    }
+}
+
+/// The rules only the run can check, the keys and the subject, refuse the
+/// step before the key signs.
+#[test]
+fn a_cabf_tls_root_refuses_what_the_baseline_requirements_forbid() {
+    let mut chain = Chain::new();
+    cabf_key_and_csr(&mut chain, "root", "ECDSA-P256", "CN=Example TLS Root");
+    let error = chain
+        .try_issue_with(
+            "root_cert",
+            &[("signing_key", "root"), ("csr", "root_csr")],
+            &serde_json::json!({ "profile": "cabf_tls_root", "validity_days": 9000 }),
+        )
+        .unwrap_err();
+    assert!(error.contains("no countryName (C)"), "{error}");
+    assert!(error.contains("no organizationName (O)"), "{error}");
+
+    cabf_key_and_csr(
+        &mut chain,
+        "ed",
+        "Ed25519",
+        "C=CH,O=Example,CN=Example TLS Root",
+    );
+    let error = chain
+        .try_issue_with(
+            "ed_cert",
+            &[("signing_key", "ed"), ("csr", "ed_csr")],
+            &serde_json::json!({ "profile": "cabf_tls_root", "validity_days": 9000 }),
+        )
+        .unwrap_err();
+    assert!(error.contains("the subject key is Ed25519"), "{error}");
+    assert!(
+        chain.try_operation("make_ed_cert").is_none(),
+        "nothing was signed"
+    );
+}
+
+/// A certificate with an empty subject is named by its subjectAltName
+/// alone, so a step that gives it none is refused (RFC 5280 section
+/// 4.2.1.6).
+#[test]
+fn a_certificate_with_no_subject_needs_alternative_names() {
+    let mut chain = Chain::new();
+    chain.key_and_csr("root", "ECDSA-P256");
+    chain.issue(
+        "root_cert",
+        &[("signing_key", "root"), ("csr", "root_csr")],
+        "root_ca",
+    );
+    let key = PKey::from_ec_key(
+        EcKey::generate(&EcGroup::from_curve_name(Nid::X9_62_PRIME256V1).unwrap()).unwrap(),
+    )
+    .unwrap();
+    let mut request = openssl::x509::X509ReqBuilder::new().unwrap();
+    request.set_pubkey(&key).unwrap();
+    request.sign(&key, MessageDigest::sha256()).unwrap();
+    let csr = request.build().to_der().unwrap();
+    chain.store(ArtifactId::new("nameless_csr"), ArtifactValue::Csr(csr));
+    let inputs = [
+        ("signing_key", "root"),
+        ("csr", "nameless_csr"),
+        ("issuer_cert", "root_cert"),
+    ];
+
+    let error = chain
+        .try_issue("nameless", &inputs, "end_entity")
+        .unwrap_err();
+    assert!(error.contains("the CSR's subject is empty"), "{error}");
+
+    let named = chain
+        .try_issue_with(
+            "named",
+            &inputs,
+            &serde_json::json!({
+                "not_after": NOT_AFTER,
+                "extensions": { "subject_alt_name": ["DNS:device.example"] },
+            }),
+        )
+        .unwrap();
+    let text = String::from_utf8(named.to_text().unwrap()).unwrap();
+    assert!(
+        text.contains("X509v3 Subject Alternative Name: critical"),
+        "{text}"
+    );
 }

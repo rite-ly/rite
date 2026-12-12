@@ -338,6 +338,18 @@
         }
       ]
     },
+    "AltName": {
+      "description": "An alternative name: DNS:example.com, IP:192.0.2.1, email:admin@example.com or URI:https://example.com.",
+      "anyOf": [
+        {
+          "type": "string",
+          "pattern": "^(DNS|IP|email|URI):.+$"
+        },
+        {
+          "$ref": "#/$defs/Expression"
+        }
+      ]
+    },
     "AttestKeyParams": {
       "description": "The `with` block of `attest_key`. The key comes through `reads:`.",
       "anyOf": [
@@ -470,6 +482,89 @@
         }
       ]
     },
+    "AuthorityInfoAccess": {
+      "description": "authorityInfoAccess (RFC 5280 section 4.2.2.1).",
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "ca_issuers": {
+              "description": "Where the issuer's certificate is published.",
+              "anyOf": [
+                {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/$defs/Uri"
+                  }
+                },
+                {
+                  "$ref": "#/$defs/Expression"
+                }
+              ]
+            },
+            "ocsp": {
+              "description": "Where the issuer's OCSP responder answers.",
+              "anyOf": [
+                {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/$defs/Uri"
+                  }
+                },
+                {
+                  "$ref": "#/$defs/Expression"
+                }
+              ]
+            }
+          },
+          "additionalProperties": false
+        },
+        {
+          "$ref": "#/$defs/Expression"
+        }
+      ]
+    },
+    "BasicConstraints": {
+      "description": "basicConstraints.",
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "ca": {
+              "description": "Whether the subject is a CA.",
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "$ref": "#/$defs/Expression"
+                }
+              ]
+            },
+            "path_len": {
+              "description": "For a CA, how many CA certificates may follow this one in a chain. Absent, the number is not limited.",
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "maximum": 255,
+                  "minimum": 0
+                },
+                {
+                  "$ref": "#/$defs/Expression"
+                }
+              ]
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "ca"
+          ]
+        },
+        {
+          "$ref": "#/$defs/Expression"
+        }
+      ]
+    },
     "CertProfile": {
       "anyOf": [
         {
@@ -480,8 +575,152 @@
             "tls_server",
             "code_signing",
             "end_entity",
+            "cabf_tls_root",
+            "cabf_tls_sub_ca",
             "intermediate_ca"
           ]
+        },
+        {
+          "$ref": "#/$defs/Expression"
+        }
+      ]
+    },
+    "CertificateExtensions": {
+      "description": "The extensions of a certificate, each absent until a profile or the step gives it.",
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "authority_info_access": {
+              "description": "authorityInfoAccess, not critical: where the issuer's certificate and its OCSP responder are.",
+              "$ref": "#/$defs/AuthorityInfoAccess"
+            },
+            "basic_constraints": {
+              "description": "basicConstraints, critical: whether the subject is a CA, and how many CA certificates may follow it in a chain.",
+              "$ref": "#/$defs/BasicConstraints"
+            },
+            "certificate_policies": {
+              "description": "certificatePolicies, not critical: the policies the certificate is issued under.",
+              "anyOf": [
+                {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/$defs/CertificatePolicy"
+                  },
+                  "minItems": 1
+                },
+                {
+                  "$ref": "#/$defs/Expression"
+                }
+              ]
+            },
+            "crl_distribution_points": {
+              "description": "cRLDistributionPoints, not critical: where the issuer's CRL is published, one distribution point per URI.",
+              "anyOf": [
+                {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/$defs/Uri"
+                  },
+                  "minItems": 1
+                },
+                {
+                  "$ref": "#/$defs/Expression"
+                }
+              ]
+            },
+            "extended_key_usage": {
+              "description": "extKeyUsage, not critical: the purposes the certificate serves, by name (`server_auth`, `client_auth`, `code_signing`, `email_protection`, `time_stamping`, `ocsp_signing`) or by OID.",
+              "anyOf": [
+                {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/$defs/KeyPurpose"
+                  },
+                  "minItems": 1
+                },
+                {
+                  "$ref": "#/$defs/Expression"
+                }
+              ]
+            },
+            "key_usage": {
+              "description": "keyUsage, critical: what the subject key may do.",
+              "anyOf": [
+                {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/$defs/KeyUsageBit"
+                  },
+                  "minItems": 1
+                },
+                {
+                  "$ref": "#/$defs/Expression"
+                }
+              ]
+            },
+            "name_constraints": {
+              "description": "nameConstraints: the names the certificates below this CA may hold.",
+              "$ref": "#/$defs/NameConstraints"
+            },
+            "ocsp_no_check": {
+              "description": "id-pkix-ocsp-nocheck, not critical: an OCSP responder's certificate is not itself checked for revocation.",
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "$ref": "#/$defs/Expression"
+                }
+              ]
+            },
+            "subject_alt_name": {
+              "description": "subjectAltName: the subject's other names, or `from_csr` to copy the ones the CSR requests. Critical when the subject is empty.",
+              "$ref": "#/$defs/SubjectAltName"
+            }
+          },
+          "additionalProperties": false
+        },
+        {
+          "$ref": "#/$defs/Expression"
+        }
+      ]
+    },
+    "CertificatePolicy": {
+      "description": "A certificate policy (RFC 5280 section 4.2.1.4).",
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "cps_uri": {
+              "description": "Where the certification practice statement is published.",
+              "$ref": "#/$defs/Uri"
+            },
+            "explicit_text": {
+              "description": "A notice for relying parties, written as a `UTF8String` of at most 200 characters.",
+              "$ref": "#/$defs/ExplicitText"
+            },
+            "oid": {
+              "description": "The policy's OID.",
+              "$ref": "#/$defs/Oid"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "oid"
+          ]
+        },
+        {
+          "$ref": "#/$defs/Expression"
+        }
+      ]
+    },
+    "CertificateTime": {
+      "description": "A UTC time to the second, such as 2036-12-31T23:59:59Z.",
+      "anyOf": [
+        {
+          "type": "string",
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}Z$"
         },
         {
           "$ref": "#/$defs/Expression"
@@ -1020,6 +1259,18 @@
         }
       ]
     },
+    "ExplicitText": {
+      "description": "A notice for relying parties, 1 to 200 characters.",
+      "anyOf": [
+        {
+          "type": "string",
+          "pattern": "^[\\s\\S]{1,200}$"
+        },
+        {
+          "$ref": "#/$defs/Expression"
+        }
+      ]
+    },
     "Expression": {
       "description": "A value given by an expression, known when the step runs.",
       "type": "string",
@@ -1361,6 +1612,18 @@
         {
           "type": "object",
           "properties": {
+            "extensions": {
+              "description": "The extensions the step writes. Each entry replaces the profile's entry of the same name, and the rest of the profile stays.",
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/CertificateExtensions",
+                  "default": {}
+                },
+                {
+                  "$ref": "#/$defs/Expression"
+                }
+              ]
+            },
             "issuer_cn": {
               "description": "The issuer's common name when the step does not read an issuer certificate. It is taken as written, not as an RFC 4514 string: a comma or a backslash is part of the name. Refused together with an issuer certificate.",
               "anyOf": [
@@ -1372,13 +1635,20 @@
                 }
               ]
             },
-            "path_len": {
-              "description": "For `sub_ca`, how many CA certificates may follow this one in a chain. Defaults to 0.",
+            "not_after": {
+              "description": "The end of validity, such as `2036-12-31T23:59:59Z`. Exclusive with `validity_days`. `9999-12-31T23:59:59Z` is the RFC 5280 value for a certificate with no well-defined expiration.",
+              "$ref": "#/$defs/CertificateTime"
+            },
+            "not_before": {
+              "description": "The start of validity. Defaults to the time of signing. It may be up to one day before signing, and no earlier.",
+              "$ref": "#/$defs/CertificateTime"
+            },
+            "outlive_issuer": {
+              "description": "Allow the certificate to end after its issuer certificate. Without it, a step whose `not_after` falls after the issuer's is refused before the key signs. Needs `reads.issuer_cert`.",
               "anyOf": [
                 {
-                  "type": "integer",
-                  "maximum": 255,
-                  "minimum": 0
+                  "type": "boolean",
+                  "default": false
                 },
                 {
                   "$ref": "#/$defs/Expression"
@@ -1386,7 +1656,7 @@
               ]
             },
             "profile": {
-              "description": "The certificate profile, which determines its extensions. Defaults to `end_entity`.",
+              "description": "The certificate profile, which writes the extensions its standard fixes. Defaults to `end_entity`.",
               "anyOf": [
                 {
                   "$ref": "#/$defs/CertProfile",
@@ -1398,11 +1668,10 @@
               ]
             },
             "validity_days": {
-              "description": "The certificate's validity period in days. Defaults to 3650 days.",
+              "description": "The certificate's validity period in days, counted from `not_before`. RFC 5280 counts `notAfter` inside the period, so the certificate ends one second before the last day is over. Defaults to 3650 days when `not_after` is not given. Exclusive with `not_after`.",
               "anyOf": [
                 {
                   "type": "integer",
-                  "default": 3650,
                   "maximum": 4294967295,
                   "minimum": 0
                 },
@@ -1516,6 +1785,32 @@
         }
       ]
     },
+    "KeyPurpose": {
+      "description": "An extended key usage purpose, by name or by OID.",
+      "anyOf": [
+        {
+          "oneOf": [
+            {
+              "type": "string",
+              "enum": [
+                "server_auth",
+                "client_auth",
+                "code_signing",
+                "email_protection",
+                "time_stamping",
+                "ocsp_signing"
+              ]
+            },
+            {
+              "$ref": "#/$defs/Oid"
+            }
+          ]
+        },
+        {
+          "$ref": "#/$defs/Expression"
+        }
+      ]
+    },
     "KeyUsage": {
       "anyOf": [
         {
@@ -1528,6 +1823,63 @@
             "wrap",
             "unwrap",
             "derive"
+          ]
+        },
+        {
+          "$ref": "#/$defs/Expression"
+        }
+      ]
+    },
+    "KeyUsageBit": {
+      "description": "A keyUsage bit (RFC 5280 section 4.2.1.3).",
+      "anyOf": [
+        {
+          "oneOf": [
+            {
+              "description": "digitalSignature.",
+              "type": "string",
+              "const": "digital_signature"
+            },
+            {
+              "description": "nonRepudiation, which recent editions of X.509 call contentCommitment.",
+              "type": "string",
+              "const": "non_repudiation"
+            },
+            {
+              "description": "keyEncipherment.",
+              "type": "string",
+              "const": "key_encipherment"
+            },
+            {
+              "description": "dataEncipherment.",
+              "type": "string",
+              "const": "data_encipherment"
+            },
+            {
+              "description": "keyAgreement.",
+              "type": "string",
+              "const": "key_agreement"
+            },
+            {
+              "description": "keyCertSign.",
+              "type": "string",
+              "const": "key_cert_sign"
+            },
+            {
+              "description": "cRLSign.",
+              "type": "string",
+              "const": "crl_sign"
+            },
+            {
+              "description": "encipherOnly, with keyAgreement.",
+              "type": "string",
+              "const": "encipher_only"
+            },
+            {
+              "description": "decipherOnly, with keyAgreement.",
+              "type": "string",
+              "const": "decipher_only"
+            }
           ]
         },
         {
@@ -1827,6 +2179,84 @@
       ],
       "required": [
         "type"
+      ]
+    },
+    "NameConstraints": {
+      "description": "nameConstraints (RFC 5280 section 4.2.1.10).",
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "critical": {
+              "description": "Whether the extension is critical. RFC 5280 requires it; the TLS Baseline Requirements allow it not to be, for relying parties that cannot process it. Defaults to true.",
+              "anyOf": [
+                {
+                  "type": "boolean",
+                  "default": true
+                },
+                {
+                  "$ref": "#/$defs/Expression"
+                }
+              ]
+            },
+            "excluded": {
+              "description": "The name spaces certificates below may not use.",
+              "anyOf": [
+                {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/$defs/NameSubtree"
+                  }
+                },
+                {
+                  "$ref": "#/$defs/Expression"
+                }
+              ]
+            },
+            "permitted": {
+              "description": "The name spaces certificates below may use.",
+              "anyOf": [
+                {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/$defs/NameSubtree"
+                  }
+                },
+                {
+                  "$ref": "#/$defs/Expression"
+                }
+              ]
+            }
+          },
+          "additionalProperties": false
+        },
+        {
+          "$ref": "#/$defs/Expression"
+        }
+      ]
+    },
+    "NameSubtree": {
+      "description": "A name space: DNS:example.com, IP:192.0.2.0/24, email:example.com, URI:.example.com or DN:O=Example,C=CH.",
+      "anyOf": [
+        {
+          "type": "string",
+          "pattern": "^(DNS|IP|email|URI|DN):.+$"
+        },
+        {
+          "$ref": "#/$defs/Expression"
+        }
+      ]
+    },
+    "Oid": {
+      "description": "An object identifier in dotted decimal, such as 2.23.140.1.2.2.",
+      "anyOf": [
+        {
+          "type": "string",
+          "pattern": "^[0-2](\\.(0|[1-9][0-9]*))+$"
+        },
+        {
+          "$ref": "#/$defs/Expression"
+        }
       ]
     },
     "OralReadbackParams": {
@@ -2255,6 +2685,23 @@
         }
       },
       "additionalProperties": false
+    },
+    "SanSource": {
+      "description": "Where a certificate's alternative names come from.",
+      "anyOf": [
+        {
+          "oneOf": [
+            {
+              "description": "The names the CSR requests.",
+              "type": "string",
+              "const": "from_csr"
+            }
+          ]
+        },
+        {
+          "$ref": "#/$defs/Expression"
+        }
+      ]
     },
     "SectionBody": {
       "description": "A section: steps that run in the order written.",
@@ -3829,6 +4276,28 @@
         "action"
       ]
     },
+    "SubjectAltName": {
+      "description": "The subject's alternative names, or from_csr to copy the ones the CSR requests.",
+      "anyOf": [
+        {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/SanSource"
+            },
+            {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/AltName"
+              },
+              "minItems": 1
+            }
+          ]
+        },
+        {
+          "$ref": "#/$defs/Expression"
+        }
+      ]
+    },
     "UnwrapKeyParams": {
       "description": "The `with` block of `unwrap_key`.",
       "anyOf": [
@@ -3872,6 +4341,18 @@
             }
           },
           "additionalProperties": false
+        },
+        {
+          "$ref": "#/$defs/Expression"
+        }
+      ]
+    },
+    "Uri": {
+      "description": "A URI with its scheme, such as http://crl.example/root.crl.",
+      "anyOf": [
+        {
+          "type": "string",
+          "pattern": "^[A-Za-z][A-Za-z0-9+.\\-]*:[!-~]+$"
         },
         {
           "$ref": "#/$defs/Expression"

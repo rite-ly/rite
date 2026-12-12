@@ -820,7 +820,7 @@ mod tests {
             ),
             (
                 ActionType::IssueCertificate,
-                json!({"path_len": 300}),
+                json!({"extensions": {"basic_constraints": {"ca": true, "path_len": 300}}}),
                 "at most 255",
             ),
             (

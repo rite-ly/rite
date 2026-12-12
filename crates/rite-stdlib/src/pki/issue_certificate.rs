@@ -14,7 +14,7 @@
 //! `SignBackend` (software, PKCS#11, `YubiKey`) without per-backend
 //! cert-building code.
 
-use rite_model::{ActionType, CertProfile};
+use rite_model::ActionType;
 use rite_runtime::{
     Action, ActionError, ArtifactValue, HandlerContext, Icon, Reporter, StepInfo, StepResult,
     parse_params, resolve_artifact_bytes, resolve_backend_key,
@@ -27,49 +27,48 @@ use x509_cert::der::{
     referenced::OwnedToRef,
 };
 use x509_cert::{
-    Certificate, TbsCertificate,
+    Certificate, TbsCertificate, Version,
     builder::{Builder, CertificateBuilder, profile::BuilderProfile},
-    ext::pkix::{
-        AuthorityKeyIdentifier, BasicConstraints, ExtendedKeyUsage, KeyUsage, KeyUsages,
-        SubjectAltName, SubjectKeyIdentifier,
-    },
+    ext::pkix::{AuthorityKeyIdentifier, BasicConstraints, KeyUsage, SubjectKeyIdentifier},
     name::Name,
-    request::{CertReq, ExtensionReq},
+    request::CertReq,
     serial_number::SerialNumber,
     spki::SubjectPublicKeyInfoRef,
-    time::Validity,
 };
 
-use rite_model::params::IssueCertificateParams;
+use rite_model::params::{
+    CertificateExtensions, DEFAULT_VALIDITY_DAYS, Issuance, IssueCertificateParams, Issuer,
+    IssuerCertificate, KeyType, Signing,
+};
 
 use x509_cert::attr::AttributeTypeAndValue;
 use x509_cert::der::oid::db::rfc4519::COMMON_NAME;
-use x509_cert::der::oid::db::rfc5280::{ID_KP_CODE_SIGNING, ID_KP_SERVER_AUTH};
-use x509_cert::der::oid::db::rfc5912::RSA_ENCRYPTION;
+use x509_cert::der::oid::db::rfc5912::{
+    ID_EC_PUBLIC_KEY, RSA_ENCRYPTION, SECP_256_R_1, SECP_384_R_1, SECP_521_R_1,
+};
+use x509_cert::der::oid::db::rfc8410::ID_ED_25519;
 use x509_cert::der::{Any, asn1::Utf8StringRef};
 use x509_cert::name::{RdnSequence, RelativeDistinguishedName};
 
+use super::extensions;
 use super::issuing_key::BackendIssuingKey;
 use super::oids::{
     sig_profile_for_algorithm, verifiable_algorithm_names, verifiable_sign_algorithm,
 };
 use super::record;
+use super::validity;
 
 /// Adapts a [`CertProfile`] to the `x509_cert` builder's profile interface,
 /// carrying the run-specific values the extensions are derived from.
 struct ProfileAdapter {
-    profile: CertProfile,
-    /// Depth constraint for `sub_ca`, ignored by every other profile.
-    path_len: Option<u8>,
+    /// The extensions the profile and the step give, encoded.
+    extensions: Vec<x509_cert::ext::Extension>,
     subject: Name,
     issuer: Name,
     /// The issuer certificate's key identifier, which the issued certificate's
     /// `AuthorityKeyIdentifier` repeats. `None` without an issuer certificate,
     /// and the certificate then carries no `AuthorityKeyIdentifier`.
     issuer_key_id: Option<SubjectKeyIdentifier>,
-    /// `SubjectAltName` carried over from the CSR's extensionRequest
-    /// attribute, for profiles that honor it.
-    san: Option<x509_cert::ext::Extension>,
 }
 
 impl BuilderProfile for ProfileAdapter {
@@ -87,14 +86,10 @@ impl BuilderProfile for ProfileAdapter {
         _issuer_spk: SubjectPublicKeyInfoRef<'_>,
         _tbs: &TbsCertificate,
     ) -> x509_cert::builder::Result<Vec<x509_cert::ext::Extension>> {
-        build_extensions(
-            self.profile,
-            self.path_len,
-            spk,
-            self.issuer_key_id.as_ref(),
-            self.san.as_ref(),
-        )
-        .map_err(x509_cert::builder::Error::from)
+        let mut extensions = self.extensions.clone();
+        key_identifiers(&mut extensions, spk, self.issuer_key_id.as_ref())
+            .map_err(x509_cert::builder::Error::from)?;
+        Ok(extensions)
     }
 }
 
@@ -117,7 +112,6 @@ impl Action for IssueCertificateAction {
     ) -> Result<StepResult, ActionError> {
         let typed: IssueCertificateParams = parse_params(params)?;
 
-        let validity_days = typed.validity_days;
         let profile = typed.profile;
 
         let signing_key_ref = step.required_named_input("signing_key", "issue_certificate")?;
@@ -194,20 +188,97 @@ impl Action for IssueCertificateAction {
             csr.info.subject.clone()
         };
 
+        let issuer = match &issuer_cert_opt {
+            Some(ic) => Issuer::Certificate(Some(issuer_facts(ic).map_err(ActionError::Failed)?)),
+            None if typed.issuer_cn.is_some() => Issuer::Named,
+            None => Issuer::SelfSigned,
+        };
         // The issuing key's public half and the identifier the certificate
         // names it by, both from the issuer certificate. Without one, the
-        // CSR's own key stands in and no identifier is written: a self-signed
-        // certificate has no issuer to name, and an `issuer_cn` gives no
-        // certificate to take an identifier from. Read before the serial is
+        // CSR's own key stands in. A self-signed certificate names that key
+        // as its issuer; an `issuer_cn` gives no certificate to take an
+        // identifier from, so none is written. Read before the serial is
         // drawn, so a bad issuer certificate fails the step before it uses
         // ceremony entropy.
-        let (issuer_spki, issuer_key_id) = match &issuer_cert_opt {
-            Some(ic) => (
+        let (issuer_spki, issuer_key_id) = match (&issuer_cert_opt, issuer) {
+            (Some(ic), _) => (
                 ic.tbs_certificate().subject_public_key_info().clone(),
                 Some(issuer_key_identifier(ic).map_err(ActionError::Failed)?),
             ),
-            None => (csr.info.public_key.clone(), None),
+            (None, Issuer::SelfSigned) => (
+                csr.info.public_key.clone(),
+                Some(
+                    SubjectKeyIdentifier::try_from(csr.info.public_key.owned_to_ref()).map_err(
+                        |e| ActionError::Failed(format!("The CSR's key has no identifier: {e}")),
+                    )?,
+                ),
+            ),
+            (None, _) => (csr.info.public_key.clone(), None),
         };
+        if issuer != Issuer::Named {
+            check_signing_key(&signing_key, &issuer_spki, issuer_cert_opt.is_some())?;
+        }
+
+        // Checked before the serial is drawn, like the issuer certificate.
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_err(|e| ActionError::Failed(format!("The system clock is before 1970: {e}")))?
+            .as_secs();
+        let issuer_not_after = issuer_cert_opt.as_ref().map(|ic| {
+            ic.tbs_certificate()
+                .validity()
+                .not_after
+                .to_unix_duration()
+                .as_secs()
+        });
+        let (not_before, not_after) =
+            validity::bounds(&typed, now, issuer_not_after).map_err(ActionError::Failed)?;
+        let validity = validity::validity(not_before, not_after)
+            .map_err(|e| ActionError::Failed(format!("Failed to build validity period: {e}")))?;
+
+        // The extensions, checked before the serial is drawn like the
+        // issuer certificate and the validity.
+        let written = CertificateExtensions::of_profile(
+            profile,
+            transports_keys(csr.info.public_key.algorithm.oid),
+        )
+        .with(&typed.extensions);
+        let issuance = Issuance {
+            extensions: &written,
+            issuer,
+            period: Some(not_after.saturating_sub(not_before).saturating_add(1)),
+            signing: Some(Signing {
+                subject_key: key_type(&csr.info.public_key),
+                issuer_key: key_type(&issuer_spki),
+                subject_attributes: csr
+                    .info
+                    .subject
+                    .iter()
+                    .map(|attribute| attribute.oid.to_string())
+                    .collect(),
+                not_before,
+                now,
+            }),
+        };
+        let subject_is_empty = extensions::is_empty_name(&csr.info.subject);
+        let mut problems = written.problems();
+        problems.extend(profile.problems(&issuance));
+        if subject_is_empty && written.subject_alt_name.is_none() {
+            problems.push(
+                "the CSR's subject is empty, and a certificate with no subject needs \
+                 'subject_alt_name' to name it (RFC 5280 section 4.2.1.6)"
+                    .to_string(),
+            );
+        }
+        if !problems.is_empty() {
+            return Err(ActionError::Failed(format!(
+                "The certificate breaks its profile, {profile}: {}",
+                problems.join("; ")
+            )));
+        }
+        let requested = extensions::requested_extensions(&csr);
+        let encoded_extensions = extensions::encode(&written, &requested, subject_is_empty)
+            .map_err(ActionError::Failed)?;
 
         // Draw the serial from the ceremony entropy source rather than an
         // unrecorded RNG, so it is auditable and re-derivable by `rite verify`.
@@ -220,9 +291,6 @@ impl Action for IssueCertificateAction {
         let serial = SerialNumber::new(&serial_bytes)
             .map_err(|e| ActionError::Failed(format!("Failed to build serial number: {e}")))?;
 
-        let validity = build_validity(validity_days)
-            .map_err(|e| ActionError::Failed(format!("Failed to build validity period: {e}")))?;
-
         let (sign_algorithm, sig_alg, evidence_algorithm) =
             sig_profile_for_algorithm(key_algorithm).map_err(|e| {
                 ActionError::Failed(format!("Failed to build signature algorithm: {e}"))
@@ -232,12 +300,10 @@ impl Action for IssueCertificateAction {
 
         let profile_name = profile.to_string();
         let adapter = ProfileAdapter {
-            profile,
-            path_len: typed.path_len,
+            extensions: encoded_extensions,
             subject: csr.info.subject.clone(),
             issuer: issuer_name,
             issuer_key_id,
-            san: extract_san_from_csr(&csr),
         };
 
         let mut builder = CertificateBuilder::new(adapter, serial, validity, csr.info.public_key)
@@ -248,6 +314,26 @@ impl Action for IssueCertificateAction {
         let tbs_der = builder
             .finalize(&issuing_key)
             .map_err(|e| ActionError::Failed(format!("TBSCertificate DER encoding failed: {e}")))?;
+
+        // Compared with the whole set the certificate carries, key
+        // identifiers included.
+        let tbs = x509_cert::TbsCertificate::from_der(&tbs_der)
+            .map_err(|e| ActionError::Failed(format!("TBSCertificate does not decode: {e}")))?;
+        let carried = tbs.extensions().map(Vec::as_slice).unwrap_or_default();
+        let dropped: Vec<String> = extensions::not_carried(&requested, carried)
+            .into_iter()
+            .map(record::extension_name)
+            .collect();
+        if !dropped.is_empty() {
+            reporter.log(
+                Icon::Warning,
+                format!(
+                    "The CSR requests extensions the certificate does not carry as \
+                     requested: {}",
+                    dropped.join(", ")
+                ),
+            )?;
+        }
 
         reporter.log(Icon::Spinner, "Signing TBSCertificate...")?;
 
@@ -302,7 +388,31 @@ impl Action for IssueCertificateAction {
         let mut inputs = serde_json::Map::new();
         inputs.insert("algorithm".to_string(), evidence_algorithm.into());
         inputs.insert("profile".to_string(), profile_name.into());
-        inputs.insert("validity_days".to_string(), validity_days.into());
+        inputs.insert("standard".to_string(), profile.standard().into());
+        // The validity as the step gave it. The record holds the dates.
+        if let Some(time) = typed.not_before {
+            inputs.insert("not_before".to_string(), time.to_string().into());
+        }
+        if let Some(time) = typed.not_after {
+            inputs.insert("not_after".to_string(), time.to_string().into());
+        } else {
+            let days = typed.validity_days.unwrap_or(DEFAULT_VALIDITY_DAYS);
+            inputs.insert("validity_days".to_string(), days.into());
+        }
+        if typed.outlive_issuer {
+            inputs.insert("outlive_issuer".to_string(), true.into());
+        }
+        if typed.extensions != CertificateExtensions::default() {
+            inputs.insert(
+                "extensions".to_string(),
+                serde_json::to_value(&typed.extensions).map_err(|e| {
+                    ActionError::Failed(format!("The step's extensions do not record: {e}"))
+                })?,
+            );
+        }
+        if !dropped.is_empty() {
+            inputs.insert("csr_extensions_dropped".to_string(), dropped.into());
+        }
         inputs.insert(
             "signing_key".to_string(),
             signing_key_ref.display_name().into(),
@@ -346,56 +456,17 @@ impl Action for IssueCertificateAction {
     }
 }
 
-fn build_extensions(
-    profile: CertProfile,
-    path_len: Option<u8>,
+/// Add the subject's key identifier, and the issuer's when the certificate
+/// names an issuer certificate, after the other extensions.
+fn key_identifiers(
+    extensions: &mut Vec<x509_cert::ext::Extension>,
     subject_spki: SubjectPublicKeyInfoRef<'_>,
     issuer_key_id: Option<&SubjectKeyIdentifier>,
-    san_ext: Option<&x509_cert::ext::Extension>,
-) -> Result<x509_cert::ext::Extensions, der::Error> {
-    let mut exts: x509_cert::ext::Extensions = Vec::new();
-
-    match profile {
-        CertProfile::RootCa => {
-            exts.push(build_basic_constraints(true, None)?);
-            exts.push(build_key_usage(
-                KeyUsages::KeyCertSign | KeyUsages::CRLSign | KeyUsages::DigitalSignature,
-            )?);
-        }
-        CertProfile::SubCa => {
-            exts.push(build_basic_constraints(true, Some(path_len.unwrap_or(0)))?);
-            exts.push(build_key_usage(
-                KeyUsages::KeyCertSign | KeyUsages::CRLSign | KeyUsages::DigitalSignature,
-            )?);
-        }
-        CertProfile::TlsServer => {
-            exts.push(build_basic_constraints(false, None)?);
-            exts.push(build_key_usage(tls_server_key_usages(
-                subject_spki.algorithm.oid,
-            ))?);
-            exts.push(build_eku(&[ID_KP_SERVER_AUTH])?);
-            if let Some(ext) = san_ext {
-                exts.push(ext.clone());
-            }
-        }
-        CertProfile::CodeSigning => {
-            exts.push(build_basic_constraints(false, None)?);
-            exts.push(build_key_usage(KeyUsages::DigitalSignature.into())?);
-            exts.push(build_eku(&[ID_KP_CODE_SIGNING])?);
-        }
-        // `CertProfile` is `#[non_exhaustive]`, so a crate downstream of the
-        // one defining it cannot match exhaustively. A profile with no
-        // extension set of its own gets the least privileged shape rather than
-        // a guess: no CA rights, no extended key usage.
-        CertProfile::EndEntity | _ => {
-            exts.push(build_basic_constraints(false, None)?);
-        }
-    }
-
+) -> Result<(), der::Error> {
     // A certificate issued under an issuer certificate names it by the
     // identifier that certificate carries.
     if let Some(key_id) = issuer_key_id {
-        exts.push(build_aki(key_id)?);
+        extensions.push(build_aki(key_id)?);
     }
 
     // Every profile names its subject's key. RFC 5280 section 4.2.1.2
@@ -406,9 +477,8 @@ fn build_extensions(
     // Requirements section 7.1.2.7.6, Code Signing section 7.1.2.3). They
     // apply to publicly trusted CAs, and a ceremony that issues leaf
     // certificates rarely runs one.
-    exts.push(build_ski(subject_spki)?);
-
-    Ok(exts)
+    extensions.push(build_ski(subject_spki)?);
+    Ok(())
 }
 
 /// A name with one attribute, the common name `cn`.
@@ -426,54 +496,11 @@ fn common_name_only(cn: &str) -> Result<Name, der::Error> {
     Name::from_der(&rdns.to_der()?)
 }
 
-/// What a TLS server certificate permits, given its subject's public key type.
-///
-/// RSA key transport is the only use of `keyEncipherment` in TLS, and only an
-/// `rsaEncryption` key can perform it. The bit is outside what the other key
-/// types allow: RFC 5480 section 3 and RFC 8410 section 9 leave it off their
-/// lists, RFC 4055 section 1.2 limits an RSASSA-PSS key to signatures, and
-/// RFC 9881 section 5 says MUST NOT. A type not named here gets the narrower set.
-fn tls_server_key_usages(subject_key_type: ObjectIdentifier) -> der::flagset::FlagSet<KeyUsages> {
-    if subject_key_type == RSA_ENCRYPTION {
-        KeyUsages::DigitalSignature | KeyUsages::KeyEncipherment
-    } else {
-        KeyUsages::DigitalSignature.into()
-    }
-}
-
-fn build_basic_constraints(
-    ca: bool,
-    path_len: Option<u8>,
-) -> Result<x509_cert::ext::Extension, der::Error> {
-    let bc = BasicConstraints {
-        ca,
-        path_len_constraint: path_len,
-    };
-    Ok(x509_cert::ext::Extension {
-        extn_id: BasicConstraints::OID,
-        critical: true,
-        extn_value: OctetString::new(bc.to_der()?)?,
-    })
-}
-
-fn build_key_usage(
-    bits: der::flagset::FlagSet<KeyUsages>,
-) -> Result<x509_cert::ext::Extension, der::Error> {
-    let ku = KeyUsage(bits);
-    Ok(x509_cert::ext::Extension {
-        extn_id: KeyUsage::OID,
-        critical: true,
-        extn_value: OctetString::new(ku.to_der()?)?,
-    })
-}
-
-fn build_eku(oids: &[ObjectIdentifier]) -> Result<x509_cert::ext::Extension, der::Error> {
-    let eku = ExtendedKeyUsage(oids.to_vec());
-    Ok(x509_cert::ext::Extension {
-        extn_id: ExtendedKeyUsage::OID,
-        critical: false,
-        extn_value: OctetString::new(eku.to_der()?)?,
-    })
+/// Whether a subject key of type `key_type` can transport keys with RSA,
+/// which only an `rsaEncryption` key can. RFC 4055 section 1.2 limits an
+/// RSASSA-PSS key to signatures.
+fn transports_keys(key_type: ObjectIdentifier) -> bool {
+    key_type == RSA_ENCRYPTION
 }
 
 fn build_ski(spki: SubjectPublicKeyInfoRef<'_>) -> Result<x509_cert::ext::Extension, der::Error> {
@@ -506,6 +533,92 @@ fn issuer_key_identifier(issuer: &Certificate) -> Result<SubjectKeyIdentifier, S
     }
 }
 
+/// Refuse a `signing_key` other than the key the certificate names as its
+/// issuer: the issuer certificate's key, or the CSR's for a self-signed
+/// certificate. A certificate signed by another key would not verify.
+///
+/// The check is left to the chain check of a later step when a key cannot be
+/// compared: the backend does not export the public half, or the issuer
+/// certificate encodes its key in a form Rite does not read, such as a
+/// compressed EC point.
+fn check_signing_key(
+    signing_key: &rite_runtime::BackendKeyMeta<'_>,
+    issuer_spki: &x509_cert::spki::SubjectPublicKeyInfoOwned,
+    from_issuer_cert: bool,
+) -> Result<(), ActionError> {
+    let Some(signing_public) = signing_key.public_key else {
+        return Ok(());
+    };
+    let Some(issuer_public) = issuer_spki
+        .to_der()
+        .ok()
+        .and_then(|der| PublicKeyDer::new(der).ok())
+    else {
+        return Ok(());
+    };
+    if issuer_public == *signing_public {
+        return Ok(());
+    }
+    Err(ActionError::Failed(if from_issuer_cert {
+        "signing_key is not the key of the issuer certificate, so the certificate would \
+         not verify against it. Read the issuer certificate's own key as signing_key"
+            .to_string()
+    } else {
+        "signing_key is not the CSR's key, and a self-signed certificate is signed by its \
+         own key. Read the key the CSR was made from, or give reads.issuer_cert for a \
+         certificate issued by another key"
+            .to_string()
+    }))
+}
+
+/// A public key's type, as the profiles' rules ask: RSA with its modulus
+/// length, or ECDSA with its curve.
+fn key_type(spki: &x509_cert::spki::SubjectPublicKeyInfoOwned) -> KeyType {
+    let describe = || format!("a key of type {}", spki.algorithm.oid);
+    match spki.algorithm.oid {
+        RSA_ENCRYPTION => spki
+            .to_der()
+            .ok()
+            .and_then(|der| PublicKeyDer::new(der).ok())
+            .and_then(|key| key.rsa_modulus_bits())
+            .map_or_else(|| KeyType::Other(describe()), |bits| KeyType::Rsa { bits }),
+        ID_EC_PUBLIC_KEY => match spki
+            .algorithm
+            .parameters
+            .as_ref()
+            .and_then(|parameters| parameters.decode_as::<ObjectIdentifier>().ok())
+        {
+            Some(SECP_256_R_1) => KeyType::EcdsaP256,
+            Some(SECP_384_R_1) => KeyType::EcdsaP384,
+            Some(SECP_521_R_1) => KeyType::EcdsaP521,
+            Some(curve) => KeyType::Other(format!("ECDSA on curve {curve}")),
+            None => KeyType::Other(describe()),
+        },
+        ID_ED_25519 => KeyType::Other("Ed25519".to_string()),
+        _ => KeyType::Other(describe()),
+    }
+}
+
+/// What `issuer` says about the certificates it may sign.
+///
+/// A v1 or v2 certificate has no extensions to say it is a CA. RFC 5280
+/// section 6.1.4 (k) leaves that to knowledge from outside the certificate,
+/// and a ceremony that reads it as its issuer gives that knowledge. A v3
+/// certificate must say so in basicConstraints.
+fn issuer_facts(issuer: &Certificate) -> Result<IssuerCertificate, String> {
+    let tbs = issuer.tbs_certificate();
+    let ca = tbs.version() != Version::V3
+        || tbs
+            .get_extension::<BasicConstraints>()
+            .map_err(|e| format!("issuer_cert's basicConstraints is malformed or repeated: {e}"))?
+            .is_some_and(|(_, bc)| bc.ca);
+    let key_cert_sign = tbs
+        .get_extension::<KeyUsage>()
+        .map_err(|e| format!("issuer_cert's keyUsage is malformed or repeated: {e}"))?
+        .is_none_or(|(_, ku)| ku.key_cert_sign());
+    Ok(IssuerCertificate { ca, key_cert_sign })
+}
+
 fn build_aki(
     issuer_key_id: &SubjectKeyIdentifier,
 ) -> Result<x509_cert::ext::Extension, der::Error> {
@@ -519,25 +632,6 @@ fn build_aki(
         critical: false,
         extn_value: OctetString::new(authority_key_id.to_der()?)?,
     })
-}
-
-/// Extract the `SubjectAltName` extension from a CSR's extensionRequest attribute (if present).
-fn extract_san_from_csr(csr: &CertReq) -> Option<x509_cert::ext::Extension> {
-    for attr in csr.info.attributes.iter() {
-        if attr.oid != ExtensionReq::OID {
-            continue;
-        }
-        for val in attr.values.iter() {
-            if let Ok(exts) = val.decode_as::<x509_cert::ext::Extensions>() {
-                for ext in exts {
-                    if ext.extn_id == SubjectAltName::OID {
-                        return Some(ext);
-                    }
-                }
-            }
-        }
-    }
-    None
 }
 
 /// Verify the CSR's self-signature.
@@ -588,11 +682,6 @@ fn parse_csr(bytes: &[u8]) -> Result<CertReq, der::Error> {
     }
 }
 
-fn build_validity(validity_days: u32) -> Result<Validity, der::Error> {
-    let duration = std::time::Duration::from_secs(u64::from(validity_days).saturating_mul(86_400));
-    Validity::from_now(duration)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -602,7 +691,7 @@ mod tests {
     /// can bring one here. It is RSA and still may not transport keys.
     #[test]
     fn an_rsa_pss_subject_is_not_given_key_encipherment() {
-        assert!(!tls_server_key_usages(ID_RSASSA_PSS).contains(KeyUsages::KeyEncipherment));
-        assert!(tls_server_key_usages(RSA_ENCRYPTION).contains(KeyUsages::KeyEncipherment));
+        assert!(!transports_keys(ID_RSASSA_PSS));
+        assert!(transports_keys(RSA_ENCRYPTION));
     }
 }

@@ -15,9 +15,11 @@
 //! the point where a backend exists to ask.
 
 mod attestation;
+mod cabf;
 mod crypto;
 mod entropy;
 mod entry;
+mod extensions;
 mod piv;
 mod pki;
 mod schema;
@@ -34,8 +36,16 @@ pub use crypto::{
 };
 pub use entropy::GatherEntropyParams;
 pub use entry::EntryParams;
+pub use extensions::{
+    AltName, AuthorityInfoAccess, BasicConstraints, CertificateExtensions, CertificatePolicy,
+    ExplicitText, Issuance, Issuer, IssuerCertificate, KeyPurpose, KeyType, KeyUsageBit,
+    NameConstraints, NameSubtree, Oid, SanSource, Signing, SubjectAltName, Uri,
+};
 pub use piv::{AuthenticateParams, PIV_SLOT, PivReadCertificateParams};
-pub use pki::{GenerateCsrParams, IssueCertificateParams};
+pub use pki::{
+    CertificateTime, CertificateTimeError, DEFAULT_VALIDITY_DAYS, GenerateCsrParams,
+    IssueCertificateParams, SECONDS_PER_DAY,
+};
 pub(crate) use schema::names;
 pub use schema::{KEYWORDS, generator, with_schema};
 pub use sharing::{EnterShareParams, RevealParams, SplitSecretParams};
@@ -76,6 +86,7 @@ pub fn cross_field(action: ActionType, with: &serde_json::Value) -> Vec<ParamErr
     match action {
         ActionType::SplitSecret => share_counts(with),
         ActionType::EnterValue | ActionType::EnterSecret => entry_shape(with),
+        ActionType::IssueCertificate => pki::issue_certificate_rules(with),
 
         ActionType::ClockCheck
         | ActionType::Confirm
@@ -100,7 +111,6 @@ pub fn cross_field(action: ActionType, with: &serde_json::Value) -> Vec<ParamErr
         | ActionType::GatherEntropy
         | ActionType::PivReadCertificate
         | ActionType::Authenticate
-        | ActionType::IssueCertificate
         | ActionType::GenerateCsr => Vec::new(),
     }
 }

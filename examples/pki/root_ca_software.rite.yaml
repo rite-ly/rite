@@ -1,8 +1,10 @@
 version: "0.3"
-name: "Root CA Key Generation"
+name: "TLS Root and Subordinate CA"
 description: |
-  Generate an offline RSA-4096 root CA key, issue its self-signed certificate,
-  and wrap the private key to the transport public key for backup.
+  Generate an offline RSA-4096 root CA key and a P-384 subordinate CA key,
+  issue the root's self-signed certificate and the subordinate CA's
+  certificate under the CA/Browser Forum TLS Baseline Requirements, and wrap
+  both private keys to the transport public key.
 
 backends:
   openssl:
@@ -24,10 +26,16 @@ materials:
 output:
   root_ca_cert:
     type: certificate
-    description: "Self-signed root CA certificate"
+    description: "Self-signed TLS root CA certificate"
+  tls_ca_cert:
+    type: certificate
+    description: "TLS subordinate CA certificate, issued by the root"
   wrapped_root_ca_key:
     type: wrapped_key
-    description: "Root CA private key wrapped with transport key"
+    description: "Root CA private key wrapped with transport key, for backup"
+  wrapped_tls_ca_key:
+    type: wrapped_key
+    description: "Subordinate CA private key wrapped with transport key, for the issuing CA"
 
 roles:
   crypto_officer:
@@ -43,8 +51,8 @@ acts:
     name: "Opening"
     description: "Verify participants and environment before proceeding."
   - id: key_generation
-    name: "Root CA Key Generation"
-    description: "Generate and protect the root CA keypair."
+    name: "CA Key Generation"
+    description: "Generate the CA keypairs, issue their certificates, and protect the keys."
   - id: closing
     name: "Closing"
 
@@ -93,7 +101,9 @@ sections:
         reads:
           signing_key: ${artifact.root_ca_keypair}
         with:
-          subject: "CN=Root CA,O=Example Org"
+          # The Baseline Requirements ask for the country, organization and
+          # common name of a CA (7.1.2.10.2).
+          subject: "CN=Example Root CA,O=Example Org,C=CH"
         creates: root_ca_csr
         description: "Create a certificate signing request for the root CA key."
       issue_root_cert:
@@ -103,10 +113,57 @@ sections:
           signing_key: ${artifact.root_ca_keypair}
           csr: ${artifact.root_ca_csr}
         with:
-          profile: root_ca
+          profile: cabf_tls_root
+          # A TLS root is valid for 2922 to 9132 days (7.1.2.1.1).
           validity_days: 7300
         creates: root_ca_cert
-        description: "Issue the self-signed root CA certificate."
+        description: "Issue the self-signed TLS root CA certificate."
+      generate_tls_ca:
+        action: generate_key
+        backend: openssl
+        with:
+          algorithm: ECDSA-P384
+          policy:
+            # Wrapped below for transport to the issuing CA.
+            extractable: true
+        creates: tls_ca_keypair
+        description: "Generate the P-384 subordinate CA keypair."
+      generate_tls_ca_csr:
+        action: generate_csr
+        backend: openssl
+        reads:
+          signing_key: ${artifact.tls_ca_keypair}
+        with:
+          subject: "CN=Example TLS CA,O=Example Org,C=CH"
+        creates: tls_ca_csr
+        description: "Create a certificate signing request for the subordinate CA key."
+      issue_tls_ca_cert:
+        action: issue_certificate
+        backend: openssl
+        reads:
+          signing_key: ${artifact.root_ca_keypair}
+          csr: ${artifact.tls_ca_csr}
+          issuer_cert: ${artifact.root_ca_cert}
+        with:
+          profile: cabf_tls_sub_ca
+          # Ends before the root, which `rite check` verifies.
+          validity_days: 3650
+          extensions:
+            # Organization validated (OV), with the CA's practice statement.
+            certificate_policies:
+              - oid: 2.23.140.1.2.2
+                cps_uri: https://pki.example.com/cps
+            crl_distribution_points:
+              - http://crl.example.com/root.crl
+            authority_info_access:
+              ca_issuers:
+                - http://pki.example.com/root.crt
+            # The subordinate CA issues only for the organization's domain.
+            name_constraints:
+              permitted:
+                - DNS:example.com
+        creates: tls_ca_cert
+        description: "Issue the TLS subordinate CA certificate under the root."
 
   protection:
     act: key_generation
@@ -121,6 +178,14 @@ sections:
           recipient: ${artifact.transport_pubkey}
         creates: wrapped_root_ca_key
         description: "Wrap the root CA private key to the transport public key."
+      wrap_tls_ca_key:
+        action: wrap_key
+        backend: openssl
+        reads:
+          key_to_wrap: ${artifact.tls_ca_keypair}
+          recipient: ${artifact.transport_pubkey}
+        creates: wrapped_tls_ca_key
+        description: "Wrap the subordinate CA private key to the transport public key."
 
   attestation:
     act: closing
@@ -130,17 +195,17 @@ sections:
         action: attest
         role: ${role.witness__1}
         with:
-          statement: "I witnessed the root CA key generation and private key wrapping."
+          statement: "I witnessed the CA key generation, certificate issuance and private key wrapping."
       witness2_attest:
         action: attest
         role: ${role.witness__2}
         with:
-          statement: "I witnessed the root CA key generation and private key wrapping."
+          statement: "I witnessed the CA key generation, certificate issuance and private key wrapping."
       officer_attest:
         action: attest
         role: ${role.crypto_officer}
         with:
-          statement: "Root CA keypair generated."
+          statement: "Root and subordinate CA keypairs generated and certificates issued."
 
 after:
   archive:
@@ -149,8 +214,9 @@ after:
     items:
       - "Ceremony transcript"
       - "Root CA certificate (root_ca_cert.pem)"
+      - "Subordinate CA certificate (tls_ca_cert.pem)"
       - "Wrapped root CA key backup (wrapped_root_ca_key.bin)"
     location: "Secure document archive"
   notify:
     type: notify_stakeholders
-    description: "Distribute root_ca_cert.pem to PKI team and update trust anchor documentation"
+    description: "Distribute root_ca_cert.pem to PKI team and update trust anchor documentation. Deliver wrapped_tls_ca_key and tls_ca_cert.pem to the issuing CA."

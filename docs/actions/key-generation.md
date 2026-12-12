@@ -115,7 +115,8 @@ To decrypt data or unwrap a key sealed to an EC key pair, set `usages: [derive]`
 pair, set `usages: [unwrap]`.
 
 These are PKCS#11 attributes. They state what the backend permits and differ from the X.509
-`KeyUsage` extension in a certificate, which comes from `profile` on `issue_certificate`.
+`KeyUsage` extension in a certificate, which comes from `profile` and `extensions` on
+[`issue_certificate`](certificates.md#issue_certificate).
 `key_usage` is not a parameter of `generate_key`; `rite check` rejects it as an unknown parameter.
 
 Enforcement depends on the backend. OpenSSL enforces `extractable` for key wrapping and `usages`

@@ -31,7 +31,7 @@ Writing it means adding the file there and moving the path into the link.
 - [Signatures](actions/signatures.md)
 - [Key wrapping](actions/key-wrapping.md)
 - [Data encryption](actions/data-encryption.md)
-- [Certificates]() <!-- actions/certificates.md -->
+- [Certificates](actions/certificates.md)
 - [Secret sharing](actions/secret-sharing.md)
 - [Authentication](actions/authentication.md)
 - [Key attestation](actions/key-attestation.md)

@@ -26,6 +26,7 @@
 
 #![warn(missing_docs)]
 
+mod certificates;
 mod diagnostic;
 mod document;
 mod error;

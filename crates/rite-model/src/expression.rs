@@ -348,6 +348,14 @@ impl ExprValue {
         }
     }
 
+    /// Get the value as a literal boolean, if it is one.
+    pub fn as_literal_bool(&self) -> Option<bool> {
+        match self {
+            ExprValue::Literal(Literal::Boolean(b)) => Some(*b),
+            _ => None,
+        }
+    }
+
     /// Get a field from an Object variant.
     pub fn get(&self, key: &str) -> Option<&ExprValue> {
         match self {

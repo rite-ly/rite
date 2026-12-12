@@ -269,17 +269,18 @@ pub enum BackendUsage {
 /// The certificate shape an `issue_certificate` step asks for.
 ///
 /// DSL vocabulary rather than a backend concern: the author writes the name,
-/// and the handler turns it into X.509 extensions. `path_len` is a separate
-/// parameter, not part of a profile's identity, so this enum carries no
-/// run-specific values.
+/// and the profile writes the extensions its standard fixes (see
+/// [`CertificateExtensions::of_profile`](crate::params::CertificateExtensions::of_profile)).
+/// The step's `extensions` give the values only it knows, so this enum
+/// carries no run-specific values.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(into = "String", try_from = "String")]
 #[non_exhaustive]
 pub enum CertProfile {
     /// Self-signed CA at the top of a chain.
     RootCa,
-    /// CA below another, constrained by `path_len`. Also written
-    /// `intermediate_ca`.
+    /// CA below another, with a path length of 0 unless the step's
+    /// `extensions` give another. Also written `intermediate_ca`.
     SubCa,
     /// TLS server certificate.
     TlsServer,
@@ -287,6 +288,12 @@ pub enum CertProfile {
     CodeSigning,
     /// A leaf with no CA rights and no extended key usage.
     EndEntity,
+    /// A publicly trusted TLS root, per the CA/Browser Forum TLS Baseline
+    /// Requirements section 7.1.2.1.
+    CabfTlsRoot,
+    /// A TLS subordinate CA below a publicly trusted root, per the TLS
+    /// Baseline Requirements section 7.1.2.6.
+    CabfTlsSubCa,
 }
 
 crate::types::vocabulary!(CertProfile {
@@ -295,6 +302,8 @@ crate::types::vocabulary!(CertProfile {
     TlsServer => "tls_server",
     CodeSigning => "code_signing",
     EndEntity => "end_entity",
+    CabfTlsRoot => "cabf_tls_root",
+    CabfTlsSubCa => "cabf_tls_sub_ca",
 });
 
 impl fmt::Display for CertProfile {

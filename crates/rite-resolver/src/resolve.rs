@@ -84,6 +84,16 @@ pub(crate) fn resolve_ceremony(
             message: error.message,
         });
     }
+    for (step, message) in crate::certificates::check_issuer_validity(&execution_plan)
+        .into_iter()
+        .chain(crate::certificates::check_profiles(&execution_plan))
+    {
+        ctx.add_error(ResolveError::InvalidWithValue {
+            step,
+            action: ActionType::IssueCertificate,
+            message,
+        });
+    }
     ctx.check_pin_steps(&execution_plan, &ceremony.backends);
     ctx.check_admin_steps(&execution_plan, &ceremony.backends);
     ctx.check_access_policies(&execution_plan, &ceremony.backends);

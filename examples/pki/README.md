@@ -17,25 +17,35 @@ transport private key is required to recover both wrapped keys. `rite check`
 refuses a sub-CA step without `certificate_policies`. [The certificate
 docs](../../docs/actions/certificates.md) list the profile checks.
 
-### `root_ca_post_quantum.rite.yaml`: Post-quantum root CA
+### `root_ca_post_quantum.rite.yaml`: Post-quantum root and subordinate CA
 
-Uses ML-DSA-87 for the root key and ML-KEM-768 for the transport key. ML-KEM
-requires a binary built against OpenSSL 3.6 or newer.
-Released binaries and the container image include a current OpenSSL.
+Uses ML-DSA-87 for both CA keys and ML-KEM-768 for the transport key. ML-KEM
+requires a binary built against OpenSSL 3.6 or newer. Released binaries and the
+container image include a current OpenSSL.
+
+The ceremony issues root and subordinate certificates under the RFC 5280
+`root_ca` and `sub_ca` profiles. The root permits one level of subordinate CAs.
+The subordinate certificate has a private policy under
+`1.3.6.1.4.1.32473`, with a CPS URI, a CRL distribution point, an AIA
+`caIssuers` URI, and a critical DN name constraint for `O=Example Org,C=CH`.
+The enterprise number `1.3.6.1.4.1.32473` is reserved for documentation by
+RFC 5612. The subordinate certificate has no `extendedKeyUsage`. The
+CA/Browser Forum profiles do not apply because the TLS Baseline Requirements
+allow only RSA and ECDSA keys.
 
 A root issued today with a 20-year validity is still a trust anchor when a
-cryptographically relevant quantum computer becomes plausible, and a root key
+cryptographically relevant quantum computer becomes plausible. A root key
 cannot be rotated without redistributing the trust anchor everywhere it is
 pinned. That lifetime is the reason to choose a lattice signature now.
-ML-DSA-87 is the NIST category 5 parameter set required by CNSA 2.0;
+ML-DSA-87 is the NIST category 5 parameter set required by CNSA 2.0.
 `generate_key` also accepts `ML-DSA-65` and `ML-DSA-44`. The certificate is
 around 10 KB against 2 KB for RSA-4096, which does not matter for a root that
 issues a handful of certificates.
 
 The transport key has a longer horizon than the signature. A signature has to
 hold only while it is trusted, but a copy of the wrapped backup can be kept
-until something can open it (harvest now, decrypt later). The backup is
-therefore wrapped to ML-KEM rather than to RSA.
+until something can open it (harvest now, decrypt later). Both private keys
+are wrapped to ML-KEM rather than RSA.
 
 Check the OpenSSL linked into a system build with:
 

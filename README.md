@@ -167,50 +167,55 @@ Both bundle the `rite-ls` language server. For other LSP-aware editors, run `rit
 
 ## Features
 
-- [x] **Ceremony DSL** — roles, steps, materials, outputs
-- [x] **Guided execution** — `rite run`
-  - [x] Interactive TUI
-  - [x] Error handling (taxonomy, operator-driven retry)
-    - [ ] Ceremony resumption after interruption
-    - [ ] Teardown act on abort or failure
-- [x] **Cryptographic backends**
-  - [x] OpenSSL: RSA, ECDSA-P256/P384, Ed25519, signing, wrapping, PKI
-    - [x] Key wrapping: CMS AuthEnvelopedData, RSA-OAEP, RSA-AES-KEY-WRAP (cloud KMS import)
-    - [x] Post-quantum: ML-DSA-44/65/87 signatures and certificates
-    - [x] Post-quantum: ML-KEM-512/768/1024 key encapsulation for wrapping (needs OpenSSL 3.6+)
-  - [x] Hardware backends
-    - [x] YubiKey PIV: key generation, signing, certificate read, on-device attestation
-      - [ ] Write operations (key import, PIN/PUK and management-key changes)
-    - [ ] TPM 2.0
-    - [ ] PKCS#11
+- [x] **Ceremony definition and validation** ([structure](https://docs.ritely.io/writing/ceremony-structure.html), [JSON Schemas](https://docs.ritely.io/schema/index.html))
+  - [x] YAML definitions for roles, steps, materials, credentials, and outputs
+  - [x] `rite check` validates the full definition against its schema and rejects unknown fields and providers
+- [x] **Guided execution** ([errors and retries](https://docs.ritely.io/writing/error-handling.html))
+  - [x] Interactive TUI; errors are classified and recorded, with operator-driven retries
+    - [ ] Resume a ceremony after interruption
+    - [ ] Run teardown steps on abort or failure
+  - [x] Manual entry: values and secrets typed at the keyboard, including BIP-39 phrases ([manual entry](https://docs.ritely.io/actions/manual-entry.html))
+- [x] **Cryptographic operations**
+  - [x] Generate RSA-2048/4096, ECDSA-P256/P384, Ed25519, ML-DSA-44/65/87, ML-KEM-512/768/1024, and AES-128/256 keys ([key generation](https://docs.ritely.io/actions/key-generation.html))
+  - [x] Sign and verify data ([signatures](https://docs.ritely.io/actions/signatures.html))
+  - [x] Wrap, unwrap, and import keys ([key wrapping](https://docs.ritely.io/actions/key-wrapping.html)): CMS, AES-KW, RSA-OAEP, RSA-AES-KEY-WRAP for cloud KMS import, ECDH, and ML-KEM recipients
+  - [x] Encrypt and decrypt data with CMS recipients ([data encryption](https://docs.ritely.io/actions/data-encryption.html))
+  - [x] Create CSRs and issue certificates ([certificates](https://docs.ritely.io/actions/certificates.html)) with `root_ca`, `sub_ca`, `tls_server`, and CA/Browser Forum TLS profiles; check profile and issuer consistency and validity against the issuer's `notAfter` before signing, then verify the issued certificate against the issuer's key
+- [x] **Backends** ([overview](https://docs.ritely.io/backends/overview.html))
+  - [x] OpenSSL software backend ([OpenSSL](https://docs.ritely.io/backends/openssl.html))
+  - [x] YubiKey: generate keys on-card after management-key authentication, sign with RSA or ECDSA, use ECDH, and set and read back PIN and touch policies ([YubiKey](https://docs.ritely.io/backends/yubikey.html))
+    - [ ] Write operations: key import and PIN, PUK, and management-key changes
+  - [x] Generic PIV cards: use existing keys to sign and decrypt, and read slot certificates ([PIV](https://docs.ritely.io/backends/piv.html))
+  - [x] Authenticate with declared PIN and management-key credentials ([authentication](https://docs.ritely.io/actions/authentication.html))
+  - [x] Attest YubiKey keys on-device and verify attestations against named roots ([key attestation](https://docs.ritely.io/actions/key-attestation.html))
+  - [ ] TPM 2.0
+  - [ ] PKCS#11 (work in progress, not released)
   - [ ] Plugin system for out-of-process backends
-- [x] **Secret sharing** — Shamir split and combine, shares written on paper and typed back ([secret sharing](https://docs.ritely.io/actions/secret-sharing.html))
-- [x] **Manual entry** — values and secrets typed at the keyboard, BIP-39 phrases included ([manual entry](https://docs.ritely.io/actions/manual-entry.html))
-- [x] **Evidence and verification**
-  - [x] Transcript generation and `rite verify`
-  - [x] Evidence bundles (`rite bundle create`) and verifiable partial disclosure (`rite bundle disclose`)
-  - [x] Verifiable randomness
-  - [ ] Hardware-attested execution (TPM PCR measurements and signed quotes)
-  - [ ] RFC3161 trusted timestamps
-- [x] **Output formats**
-  - [x] Script and report generation (`rite script`, `rite report`)
-  - [x] Printed worksheets for values written by hand
+- [x] **Secret sharing** ([secret sharing](https://docs.ritely.io/actions/secret-sharing.html))
+  - [x] Shamir split and combine for secrets and backend-held keys
+  - [x] Show shares on paper as worksheets or BIP-39 phrases, type them back, or encrypt each share to its custodian's key
+- [x] **Evidence and verification** ([transcripts](https://docs.ritely.io/evidence/transcript-format.html))
+  - [x] Append-only transcripts and `rite verify`
+  - [x] Records the platform (OS, container, VM, or Rite Live) and network state for each run
+  - [x] Evidence bundles (`rite bundle create`) and verifiable partial disclosures (`rite bundle disclose`) ([evidence bundles](https://docs.ritely.io/evidence/evidence-bundles.html))
+  - [x] Random values come from a seed recorded in the transcript; participants can add their own entropy, and `rite verify` re-derives each value. Keys come from the backends.
+  - [ ] Hardware-attested execution with TPM quotes
+  - [ ] RFC 3161 timestamps
+- [x] **Scripts and reports**
+  - [x] Generate printed ceremony scripts, worksheets for handwritten values, and audit reports with `rite script` and `rite report`
   - [x] Themeable output via template engine (not yet user-configurable)
-- [x] **IDE support** — VS Code, IntelliJ
-  - [x] Language server: diagnostics, completion, hover, go-to-definition, references, symbols
-  - [x] Semantic-token highlighting (initial: expressions and reference categories)
-  - [x] Inlay hints (initial: step labels)
-  - [ ] Code lens for in-editor `check` / dry-run / run
-  - [ ] Live script preview pane
+- [x] **IDE support** ([editors](https://docs.ritely.io/install/editors.html))
+  - [x] VS Code and IntelliJ extensions with diagnostics, completion, hover, navigation, references, and symbols
+  - [x] Initial semantic highlighting for expressions and reference categories, and inlay hints for step labels
+  - [x] Live script preview in VS Code follows unsaved edits
+  - [ ] Code lens for `check`, dry-run, and run
   - [ ] Code actions for common diagnostics
 - [x] **Isolation and deployment**
-  - [x] Docker image for containerised execution
-  - [x] Rite Live: run a ceremony from a USB drive, on a read-only system that runs only Rite ([Rite Live](https://github.com/rite-ly/rite/blob/main/docs/development/img.md))
-    - [x] A Live system with each release, with build attestations; `rite-img` adds the ceremony as its own layer, reproducibly
-    - [x] Participants check the written drive against a published hash, and dm-verity checks every block the system reads
-    - [x] YubiKey PIV, and a toolbox in a second terminal (`openssl`, `ykman`, `pkcs11-tool`, `qrencode`, ...)
-    - [x] Outputs on a partition that Linux, macOS and Windows read
-    - [ ] Live system identity and network state recorded in the transcript
+  - [x] Docker image for containerised execution ([Docker](https://docs.ritely.io/install/docker.html))
+  - [x] Rite Live runs ceremonies from USB ([Rite Live](https://github.com/rite-ly/rite/blob/main/docs/development/img.md))
+    - [x] Release images include build attestations; `rite-img` adds the ceremony as a reproducible layer
+    - [x] Participants can check the written drive against a published hash; dm-verity checks every block the system reads
+    - [x] Includes YubiKey PIV support, a toolbox terminal, and an output partition readable by Linux, macOS, and Windows
     - [ ] Secure Boot signing
 
 ## Design

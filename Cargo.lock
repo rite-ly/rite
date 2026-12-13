@@ -2018,7 +2018,7 @@ dependencies = [
 
 [[package]]
 name = "rite"
-version = "0.10.0"
+version = "0.11.0"
 dependencies = [
  "assert_cmd",
  "clap",
@@ -2044,7 +2044,7 @@ dependencies = [
 
 [[package]]
 name = "rite-ls"
-version = "0.10.0"
+version = "0.11.0"
 dependencies = [
  "dashmap",
  "rite-model",
@@ -2056,7 +2056,7 @@ dependencies = [
 
 [[package]]
 name = "rite-model"
-version = "0.10.0"
+version = "0.11.0"
 dependencies = [
  "base16ct",
  "base64ct",
@@ -2075,7 +2075,7 @@ dependencies = [
 
 [[package]]
 name = "rite-openssl"
-version = "0.10.0"
+version = "0.11.0"
 dependencies = [
  "base16ct",
  "openssl",
@@ -2087,7 +2087,7 @@ dependencies = [
 
 [[package]]
 name = "rite-piv"
-version = "0.10.0"
+version = "0.11.0"
 dependencies = [
  "der",
  "openssl",
@@ -2104,7 +2104,7 @@ dependencies = [
 
 [[package]]
 name = "rite-pkcs11"
-version = "0.10.0"
+version = "0.11.0"
 dependencies = [
  "cryptoki",
  "der",
@@ -2113,7 +2113,7 @@ dependencies = [
 
 [[package]]
 name = "rite-render"
-version = "0.10.0"
+version = "0.11.0"
 dependencies = [
  "base64ct",
  "insta",
@@ -2126,7 +2126,7 @@ dependencies = [
 
 [[package]]
 name = "rite-resolver"
-version = "0.10.0"
+version = "0.11.0"
 dependencies = [
  "indexmap",
  "jsonschema",
@@ -2142,7 +2142,7 @@ dependencies = [
 
 [[package]]
 name = "rite-runtime"
-version = "0.10.0"
+version = "0.11.0"
 dependencies = [
  "base16ct",
  "base32ct",
@@ -2165,7 +2165,7 @@ dependencies = [
 
 [[package]]
 name = "rite-sdk"
-version = "0.10.0"
+version = "0.11.0"
 dependencies = [
  "base16ct",
  "base64ct",
@@ -2181,7 +2181,7 @@ dependencies = [
 
 [[package]]
 name = "rite-stdlib"
-version = "0.10.0"
+version = "0.11.0"
 dependencies = [
  "base16ct",
  "jiff",
@@ -2208,7 +2208,7 @@ dependencies = [
 
 [[package]]
 name = "rite-tui"
-version = "0.10.0"
+version = "0.11.0"
 dependencies = [
  "crossbeam-channel",
  "crossterm",
@@ -2222,7 +2222,7 @@ dependencies = [
 
 [[package]]
 name = "rite-yubikey"
-version = "0.10.0"
+version = "0.11.0"
 dependencies = [
  "rite-piv",
  "rite-sdk",

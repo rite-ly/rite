@@ -1,12 +1,57 @@
 # Certificates
 
+`generate_csr` creates a certificate signing request, `issue_certificate` signs an X.509
+certificate, and `piv_read_certificate` reads a certificate from a PIV slot.
+
+- [`generate_csr`](#generate_csr) creates a CSR signed by a key the backend holds.
+- [`issue_certificate`](#issue_certificate) signs a certificate for the key in a CSR.
+- [`piv_read_certificate`](#piv_read_certificate) reads the certificate a PIV slot holds.
+
+## `generate_csr`
+
+`generate_csr` creates a DER-encoded PKCS#10 certificate signing request.
+
+- **Reads:** `signing_key`, a key held by the backend.
+- **Parameters:**
+  - `subject`, an RFC 4514 name, such as `CN=Example Root CA,O=Example Org`.
+  - `san` (optional), a list of subject alternative names with `DNS:`, `IP:`, or `email:`
+    prefixes.
+- **Creates:** a CSR (optional).
+- **Backends:** the backend holding `signing_key` signs the CSR and must export the key's public
+  half.
+- **Transcript:** a public `backend_operation` fact recording the subject as written, the signing
+  key artifact by name, and the signature algorithm.
+
+```yaml
+create_root_csr:
+  action: generate_csr
+  backend: openssl
+  reads:
+    signing_key: ${artifact.root_key}
+  with:
+    subject: "CN=Example Root CA,O=Example Org"
+  creates: root_csr
+```
+
+The CSR contains the key's public half. RSA keys sign with PKCS#1 v1.5 and SHA-256. ECDSA P-256
+uses SHA-256, and ECDSA P-384 uses SHA-384. Ed25519 and ML-DSA keys sign with their own
+algorithms. A key that cannot sign, such as an ML-KEM or AES key, fails the step.
+
+Rite writes `san` names into the CSR as a non-critical subjectAltName extension using PKCS#9
+extensionRequest. `generate_csr` accepts only `DNS:`, `IP:`, and `email:` prefixes and refuses
+others, including `URI:`.
+
+The transcript does not record the SANs or the CSR's digest. Without `creates`, the transcript
+still records the step's fact, and Rite keeps no CSR artifact.
+
 ## `issue_certificate`
 
 `issue_certificate` signs an X.509 v3 certificate for the key in a CSR.
 
 - **Reads:**
   - `signing_key`, the issuing key held by the backend.
-  - `csr`, a PKCS#10 CSR in DER or PEM, bytes, or the artifact created by `generate_csr`.
+  - `csr`, a PKCS#10 CSR in DER or PEM, bytes, or the artifact created by
+    [`generate_csr`](#generate_csr).
   - `issuer_cert`, the issuer's certificate (optional).
 - **Parameters:**
   - `profile`, the certificate profile. Defaults to `end_entity`. `intermediate_ca` is an alias for
@@ -59,8 +104,6 @@ issue_tls_ca:
 
 Without `creates`, the transcript still records what the certificate says, and Rite keeps no
 artifact.
-
-`generate_csr` creates a CSR for this action.
 
 ### Choosing a profile
 
@@ -180,3 +223,38 @@ MUST NOT rules. It leaves SHOULD requirements to the CA.
 
 Rite does not check subject attribute values, the meaning of policies, name constraint contents,
 or SCT lists. The CA remains responsible for the other Baseline Requirements.
+
+## `piv_read_certificate`
+
+`piv_read_certificate` reads the X.509 certificate stored in a PIV slot.
+
+- **Reads:** none.
+- **Parameters:**
+  - `slot`, a PIV slot: `9a`, `9c`, `9d`, `9e`, or a retired slot from `82` to `95`.
+  - `message` (optional), shown to the operator when the step starts.
+- **Creates:** a certificate (optional).
+- **Backends:** PIV or YubiKey (see [Slot certificates](../backends/piv.md#slot-certificates)).
+  Needs a build with PIV support (see [Install Rite](../install/install.md)).
+- **Transcript:** a public `backend_operation` fact recording the slot, the certificate's digest,
+  and its size in bytes.
+
+```yaml
+read_issuer_certificate:
+  action: piv_read_certificate
+  backend: token
+  with:
+    slot: "9a"
+  creates: issuer_certificate
+```
+
+Use `piv_read_certificate` to pass a card's CA certificate to
+[`issue_certificate`](#issue_certificate) as `issuer_cert`, or to export a slot certificate for
+publication. `piv_read_certificate` needs no PIN.
+
+An empty slot or an unreadable certificate fails the step. `rite check` refuses any other `slot`
+value. Without `creates`, the transcript still records the step's fact, and Rite keeps no
+artifact.
+
+An OpenSSL backend passes `rite check`, but fails at run time because OpenSSL cannot read a PIV
+slot certificate. In a dry run, the mock backend returns a fixed self-signed certificate, so the
+step succeeds even when it names an OpenSSL backend.

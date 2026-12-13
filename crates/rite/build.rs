@@ -43,6 +43,7 @@ fn features() -> String {
         ("CARGO_FEATURE_OPENSSL", "openssl"),
         ("CARGO_FEATURE_OPENSSL_VENDORED", "openssl-vendored"),
         ("CARGO_FEATURE_PIV", "piv"),
+        ("CARGO_FEATURE_PKCS11", "pkcs11"),
         ("CARGO_FEATURE_PKI", "pki"),
         ("CARGO_FEATURE_RENDER", "render"),
         ("CARGO_FEATURE_VERIFICATION", "verification"),

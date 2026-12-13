@@ -23,7 +23,6 @@ pub mod bundle;
 mod canonical;
 pub mod commitment;
 mod credential;
-mod digest;
 pub mod display;
 mod event_time;
 pub mod expression;
@@ -51,9 +50,9 @@ pub use credential::{
     CredentialGrant, CredentialSource, enforces_access, generates_in_admin_session,
     opens_admin_session, supports_credential,
 };
-pub use digest::{DigestFormatError, Sha256Digest};
 pub use event_time::{EventTime, EventTimeFormatError, EventTimeRangeError};
 pub use material::MaterialSource;
+pub use rite_sdk::{DigestFormatError, Sha256Digest};
 
 pub use safe_path::{PathSafetyError, confine, is_safe_component, safe_join, validate_component};
 

@@ -67,7 +67,8 @@ use std::sync::Arc;
 use rite_runtime::{ActionRegistry, BackendFactory};
 
 pub use backend::{
-    MockBackend, create_backend, default_backend_factory, is_built, rehearsal_anchors,
+    MockBackend, check_backend_config, create_backend, default_backend_factory, is_built,
+    rehearsal_anchors,
 };
 
 #[cfg(all(feature = "attestation", feature = "openssl"))]

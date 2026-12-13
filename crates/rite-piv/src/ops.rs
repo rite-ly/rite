@@ -35,7 +35,7 @@ pub fn map_error(e: yubikey::Error) -> BackendError {
     match e {
         Error::NotFound => BackendError::HardwareFailure("No PIV device found".to_string()),
         Error::AuthenticationError => BackendError::PinRequired,
-        Error::WrongPin { tries } => BackendError::PinFailed(u32::from(tries)),
+        Error::WrongPin { tries } => BackendError::PinFailed(Some(u32::from(tries))),
         Error::PinLocked => BackendError::PinBlocked,
         Error::NotSupported => {
             BackendError::UnsupportedOperation("operation not supported by device".to_string())
@@ -1700,11 +1700,11 @@ mod tests {
     fn map_error_wrong_pin_carries_retry_count() {
         assert!(matches!(
             map_error(yubikey::Error::WrongPin { tries: 3 }),
-            BackendError::PinFailed(3)
+            BackendError::PinFailed(Some(3))
         ));
         assert!(matches!(
             map_error(yubikey::Error::WrongPin { tries: 0 }),
-            BackendError::PinFailed(0)
+            BackendError::PinFailed(Some(0))
         ));
     }
 

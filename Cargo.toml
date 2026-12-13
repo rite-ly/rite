@@ -36,6 +36,7 @@ rite-runtime = { path = "crates/rite-runtime", version = "0.11" }
 rite-openssl = { path = "crates/rite-openssl", version = "0.11" }
 rite-piv = { path = "crates/rite-piv", version = "0.11" }
 rite-yubikey = { path = "crates/rite-yubikey", version = "0.11" }
+rite-pkcs11 = { path = "crates/rite-pkcs11", version = "0.11" }
 # Sole consumer (the `rite` CLI) builds it without default features.
 rite-stdlib = { path = "crates/rite-stdlib", version = "0.11", default-features = false }
 rite-render = { path = "crates/rite-render", version = "0.11" }

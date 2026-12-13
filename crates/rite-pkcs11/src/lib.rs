@@ -22,5 +22,8 @@
 #![warn(missing_docs)]
 
 mod backend;
+mod config;
+mod error;
 
-pub use backend::{Pkcs11Config, Pkcs11TokenBackend};
+pub use backend::Pkcs11TokenBackend;
+pub use config::Pkcs11Config;

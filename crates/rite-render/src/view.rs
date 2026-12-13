@@ -454,7 +454,7 @@ impl ScriptView {
             .map(|(name, cfg)| BackendView {
                 name: name.clone(),
                 provider: cfg.provider.to_string(),
-                serial: cfg.serial().ok().flatten().map(|s| s.get().to_string()),
+                serial: declared_serial(cfg),
             })
             .collect();
         backends.sort_by(|a, b| a.name.cmp(&b.name));
@@ -1995,10 +1995,25 @@ fn format_datetime(dt: &EventTime) -> String {
     dt.timestamp().strftime("%Y-%m-%d %H:%M:%S UTC").to_string()
 }
 
+/// The serial a backend's entry pins, as the operator reads it on the device.
+///
+/// A PKCS#11 token's serial is the token's own string, often hex, and is shown
+/// as written. Other providers name a device by a decimal number.
+fn declared_serial(config: &rite_model::BackendConfig) -> Option<String> {
+    match config.provider {
+        rite_model::Provider::Pkcs11 => config
+            .extra
+            .get("serial")
+            .and_then(serde_json::Value::as_str)
+            .map(str::to_owned),
+        _ => config.serial().ok().flatten().map(|s| s.get().to_string()),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::{
-        ScriptView, SpecParamKind, StepPromptKind, abbrev_of, css_string_escape,
+        ScriptView, SpecParamKind, StepPromptKind, abbrev_of, css_string_escape, declared_serial,
         flatten_spec_param, format_time_range, render_digest_html, render_expr_text,
         render_prose_html, short_digest, traffic, truncate_chars,
     };
@@ -2062,6 +2077,29 @@ mod tests {
         .map(|(name, moved)| (name.to_string(), moved.to_string()));
         assert_eq!(rows, expected);
         assert!(traffic(&network[..1]).is_empty(), "no closing, no traffic");
+    }
+
+    /// A PKCS#11 serial is shown as written, not read as a number.
+    #[test]
+    fn declared_serial_keeps_a_pkcs11_serial_as_written() {
+        let config = |provider, serial: &str| rite_model::BackendConfig {
+            provider,
+            extra: serde_json::json!({ "serial": serial }),
+        };
+        let pkcs11 = rite_model::Provider::Pkcs11;
+        let piv = rite_model::Provider::Piv;
+        assert_eq!(
+            declared_serial(&config(pkcs11, "6a3f0c2e9b1d4f80")).as_deref(),
+            Some("6a3f0c2e9b1d4f80")
+        );
+        assert_eq!(
+            declared_serial(&config(pkcs11, "0012")).as_deref(),
+            Some("0012")
+        );
+        assert_eq!(
+            declared_serial(&config(piv, "0032456360")).as_deref(),
+            Some("32456360")
+        );
     }
 
     #[test]

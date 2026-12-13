@@ -226,6 +226,28 @@ pub fn is_built(provider: Provider) -> bool {
         Provider::Openssl => cfg!(feature = "openssl"),
         Provider::Piv => cfg!(feature = "piv"),
         Provider::Yubikey => cfg!(feature = "yubikey"),
+        Provider::Pkcs11 => cfg!(feature = "pkcs11"),
+    }
+}
+
+/// Check that `config` is one the provider of backend `name` can open,
+/// without opening anything: no device, no module loaded.
+///
+/// `rite run` asks before the first step, so a misspelt key or a missing
+/// PKCS#11 module stops the run rather than the step that first uses the
+/// backend. Only a PKCS#11 entry is read here, by the same parse
+/// [`create_backend`] uses; another provider's entry is read when it opens,
+/// until one needs checking early too.
+///
+/// # Errors
+///
+/// Returns the [`BackendError::Configuration`] creating the backend would.
+#[cfg_attr(not(feature = "pkcs11"), expect(unused_variables))]
+pub fn check_backend_config(name: &str, config: &BackendConfig) -> Result<(), BackendError> {
+    match config.provider {
+        #[cfg(feature = "pkcs11")]
+        Provider::Pkcs11 => rite_pkcs11::Pkcs11Config::from_backend(name, config).map(|_| ()),
+        _ => Ok(()),
     }
 }
 
@@ -309,6 +331,18 @@ pub fn create_backend(
                 Err(not_built(Provider::Yubikey))
             }
         }
+        Provider::Pkcs11 => {
+            #[cfg(feature = "pkcs11")]
+            {
+                rite_pkcs11::Pkcs11Config::from_backend(&name, config)
+                    .and_then(|pkcs11| rite_pkcs11::Pkcs11TokenBackend::try_new(&name, &pkcs11))
+                    .map(|b| Box::new(b) as Box<dyn rite_sdk::Backend>)
+            }
+            #[cfg(not(feature = "pkcs11"))]
+            {
+                Err(not_built(Provider::Pkcs11))
+            }
+        }
     }
 }
 
@@ -327,6 +361,59 @@ pub fn default_backend_factory() -> BackendFactory {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The factory creates a PKCS#11 backend from its ceremony entry, which
+    /// must name a module; no token is needed to see it ask for one.
+    #[cfg(feature = "pkcs11")]
+    #[test]
+    fn creates_a_pkcs11_backend_that_asks_for_its_module() {
+        let config = BackendConfig {
+            provider: Provider::Pkcs11,
+            extra: serde_json::json!({"token_label": "root-ca"}),
+        };
+        let Err(error) = create_backend("hsm".to_string(), &config) else {
+            panic!("no module was named");
+        };
+        assert!(
+            error.to_string().contains("--backend-module hsm=PATH"),
+            "{error}"
+        );
+    }
+
+    /// A misspelt key in a PKCS#11 entry is found before the run opens
+    /// anything; another provider's entry is not read.
+    #[cfg(feature = "pkcs11")]
+    #[test]
+    fn checks_a_pkcs11_entry_without_opening_it() {
+        let misspelt = BackendConfig {
+            provider: Provider::Pkcs11,
+            extra: serde_json::json!({"module": "/lib.so", "module_digets": "sha256:00"}),
+        };
+        let error = check_backend_config("hsm", &misspelt).unwrap_err();
+        assert!(error.to_string().contains("`module_digets`"), "{error}");
+
+        let fine = BackendConfig {
+            provider: Provider::Pkcs11,
+            extra: serde_json::json!({"module": "/no/such/lib.so"}),
+        };
+        assert!(
+            check_backend_config("hsm", &fine).is_ok(),
+            "nothing is opened"
+        );
+
+        let card = BackendConfig {
+            provider: Provider::Piv,
+            extra: serde_json::json!({"anything": 1}),
+        };
+        assert!(check_backend_config("card", &card).is_ok());
+    }
+
+    /// Without the feature, the provider is named as missing from the build.
+    #[cfg(not(feature = "pkcs11"))]
+    #[test]
+    fn a_build_without_pkcs11_says_so() {
+        assert!(!is_built(Provider::Pkcs11));
+    }
 
     /// Whatever this build carries, `is_built` and the factory agree: a
     /// provider it says is missing is refused as missing, and one it says is

@@ -63,17 +63,18 @@ cargo fmt --all
 **Clippy**:
 ```sh
 cargo clippy --workspace --all-targets -- -D warnings
-cargo clippy -p rite-stdlib --features piv,yubikey --all-targets -- -D warnings
+cargo clippy -p rite-stdlib --features piv,yubikey,pkcs11 --all-targets -- -D warnings
+cargo clippy -p rite --features piv,yubikey,pkcs11 --all-targets -- -D warnings
 cargo clippy -p rite-pkcs11 --all-targets -- -D warnings
 ```
 
-The PIV and YubiKey actions compile only with their features, so the workspace command does not
-check them. On Linux they need `libpcsclite-dev`.
+The PIV, YubiKey and PKCS#11 backends compile into `rite` only with their features, so the
+workspace command does not check them. On Linux they need `libpcsclite-dev`.
 
 **Tests**:
 ```sh
 cargo test --workspace
-cargo test -p rite-stdlib -p rite --features piv,yubikey
+cargo test -p rite-stdlib -p rite --features piv,yubikey,pkcs11
 ```
 
 **Dependencies**, when a change touches a `Cargo.toml` or `Cargo.lock`
@@ -89,10 +90,11 @@ be on its `allow` list.
 ```sh
 cargo fmt --all -- --check \
   && cargo clippy --workspace --all-targets -- -D warnings \
-  && cargo clippy -p rite-stdlib --features piv,yubikey --all-targets -- -D warnings \
+  && cargo clippy -p rite-stdlib --features piv,yubikey,pkcs11 --all-targets -- -D warnings \
+  && cargo clippy -p rite --features piv,yubikey,pkcs11 --all-targets -- -D warnings \
   && cargo clippy -p rite-pkcs11 --all-targets -- -D warnings \
   && cargo test --workspace \
-  && cargo test -p rite-stdlib -p rite --features piv,yubikey
+  && cargo test -p rite-stdlib -p rite --features piv,yubikey,pkcs11
 ```
 
 ## Testing

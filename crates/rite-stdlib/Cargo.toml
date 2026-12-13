@@ -26,6 +26,9 @@ openssl-vendored = ["openssl", "rite-openssl/vendored"]
 # the static musl artifacts. `yubikey` implies `piv` (it extends it).
 piv              = ["dep:rite-piv"]
 yubikey          = ["dep:rite-yubikey", "piv"]
+# PKCS#11 tokens. Opt-in: the backend loads the vendor's module at run time,
+# which the static musl artifacts cannot do.
+pkcs11           = ["dep:rite-pkcs11"]
 full             = ["verification", "attestation", "crypto", "pki", "openssl"]
 
 [dependencies]
@@ -35,6 +38,7 @@ rite-runtime = { workspace = true }
 rite-openssl = { workspace = true, optional = true }
 rite-piv     = { workspace = true, optional = true }
 rite-yubikey = { workspace = true, optional = true }
+rite-pkcs11  = { workspace = true, optional = true }
 
 serde      = { workspace = true }
 serde_json = { workspace = true }

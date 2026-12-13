@@ -4,6 +4,8 @@ A DSL and runtime for describing, executing, and reviewing cryptographic key cer
 
 > **Beta** — Breaking changes between 0.x versions.
 
+**Documentation:** [docs.ritely.io](https://docs.ritely.io/)
+
 <p align="center"><img src="docs/demo/demo.gif" alt="Executing a ceremony with rite run" width="700"></p>
 <p align="center"><sub>Guided execution with <code>rite run</code>, one phase of the <a href="#lifecycle">ceremony lifecycle</a>.</sub></p>
 
@@ -112,11 +114,13 @@ rite bundle disclose root-ca-bundle --level public -o root-ca-public
 rite verify root-ca-public
 ```
 
-[Evidence bundles](docs/evidence/evidence-bundles.md) covers bundles and disclosures, and
-[the transcript format](docs/evidence/transcript-format.md) specifies the transcript for anyone writing
+[Evidence bundles](https://docs.ritely.io/evidence/evidence-bundles.html) covers bundles and disclosures, and
+[the transcript format](https://docs.ritely.io/evidence/transcript-format.html) specifies the transcript for anyone writing
 their own verifier.
 
 ## Installation
+
+Every option, with its requirements, is in [Install Rite](https://docs.ritely.io/install/install.html).
 
 Install with Homebrew:
 
@@ -138,7 +142,7 @@ docker run --rm -it --init \
   ghcr.io/rite-ly/rite check ceremony.rite.yaml
 ```
 
-Run a ceremony from a USB drive with Rite Live, a read-only system that runs only Rite on the ceremony machine: add the ceremony definition to the Live system from the [release files](https://github.com/rite-ly/rite/releases/latest), write the image to a USB drive, and boot the machine from it ([Rite Live](docs/development/img.md)):
+Run a ceremony from a USB drive with Rite Live, a read-only system that runs only Rite on the ceremony machine: add the ceremony definition to the Live system from the [release files](https://github.com/rite-ly/rite/releases/latest), write the image to a USB drive, and boot the machine from it ([Rite Live](https://github.com/rite-ly/rite/blob/main/docs/development/img.md)):
 
 ```sh
 docker run --rm -v "$PWD:/work" ghcr.io/rite-ly/rite-img:<version> build-img \
@@ -159,7 +163,7 @@ Install the official IDE extensions:
 - [VS Code](https://marketplace.visualstudio.com/items?itemName=rite-ly.rite) (Visual Studio Marketplace)
 - [IntelliJ IDEA and other JetBrains IDEs](https://plugins.jetbrains.com/plugin/31139-rite-language) (JetBrains Marketplace)
 
-Both bundle the `rite-ls` language server. For other LSP-aware editors, run `rite-ls` directly from the binaries attached to each release.
+Both bundle the `rite-ls` language server. For other LSP-aware editors, run `rite-ls` directly from the binaries attached to each release ([Editors](https://docs.ritely.io/install/editors.html)).
 
 ## Features
 
@@ -180,8 +184,8 @@ Both bundle the `rite-ls` language server. For other LSP-aware editors, run `rit
     - [ ] TPM 2.0
     - [ ] PKCS#11
   - [ ] Plugin system for out-of-process backends
-- [x] **Secret sharing** — Shamir split and combine, shares written on paper and typed back ([secret sharing](docs/actions/secret-sharing.md))
-- [x] **Manual entry** — values and secrets typed at the keyboard, BIP-39 phrases included ([manual entry](docs/actions/manual-entry.md))
+- [x] **Secret sharing** — Shamir split and combine, shares written on paper and typed back ([secret sharing](https://docs.ritely.io/actions/secret-sharing.html))
+- [x] **Manual entry** — values and secrets typed at the keyboard, BIP-39 phrases included ([manual entry](https://docs.ritely.io/actions/manual-entry.html))
 - [x] **Evidence and verification**
   - [x] Transcript generation and `rite verify`
   - [x] Evidence bundles (`rite bundle create`) and verifiable partial disclosure (`rite bundle disclose`)
@@ -201,7 +205,7 @@ Both bundle the `rite-ls` language server. For other LSP-aware editors, run `rit
   - [ ] Code actions for common diagnostics
 - [x] **Isolation and deployment**
   - [x] Docker image for containerised execution
-  - [x] Rite Live: run a ceremony from a USB drive, on a read-only system that runs only Rite ([Rite Live](docs/development/img.md))
+  - [x] Rite Live: run a ceremony from a USB drive, on a read-only system that runs only Rite ([Rite Live](https://github.com/rite-ly/rite/blob/main/docs/development/img.md))
     - [x] A Live system with each release, with build attestations; `rite-img` adds the ceremony as its own layer, reproducibly
     - [x] Participants check the written drive against a published hash, and dm-verity checks every block the system reads
     - [x] YubiKey PIV, and a toolbox in a second terminal (`openssl`, `ykman`, `pkcs11-tool`, `qrencode`, ...)

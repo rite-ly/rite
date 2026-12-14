@@ -1,7 +1,7 @@
 # Key generation
 
-`generate_key` creates a key in a backend, and `export_public` exports a key pair's public key as
-a standalone artifact. Key pairs can sign, receive wrapped keys, or decrypt data. AES keys can
+`generate_key` creates a key in a backend, `export_public` exports a key pair's public key as a
+standalone artifact, and `delete_key` deletes a key from its backend. Key pairs can sign, receive wrapped keys, or decrypt data. AES keys can
 wrap other keys and encrypt data. To install an existing key, see [Key wrapping](key-wrapping.md).
 
 ## `generate_key`
@@ -59,6 +59,39 @@ export_root_public_key:
 
 The exported public key is a standalone artifact, written to `artifacts/` when the ceremony
 declares it as an output. An AES key has no public half, so `export_public` refuses one.
+
+## `delete_key`
+
+`delete_key` deletes a key from the backend that holds it.
+
+- **Reads:** a key held by the backend, as a lone reference.
+- **Parameters:** none.
+- **Creates:** none.
+- **Backends:** OpenSSL. Rite does not delete keys on PIV or YubiKey, and `rite check` refuses the
+  step on them.
+- **Transcript:** a public `backend_operation` fact recording:
+  - The key artifact, the key's ID and algorithm, and its fingerprint or check value.
+  - What the device reports it did with the key, as `outcome`.
+
+```yaml
+destroy_old_signing_key:
+  action: delete_key
+  backend: openssl
+  reads: ${artifact.old_signing_key}
+```
+
+The key can be one a step created or one the backend held before the run, declared as a
+`backend_key` material (see [Materials](../writing/artifacts-and-credentials.md#materials)).
+
+The `outcome` is `destroyed` when the device reports that it destroyed the key. This covers the
+device's own copy only. A backup made elsewhere, such as a wrapped copy or a share, is destroyed in
+steps of its own. Rite records the operator's word for those, through `confirm` or `attest`.
+
+`rite check` refuses a later step that uses the deleted key, a second `delete_key` included. A step
+that reads only the key's public half, such as `${artifact.<id>.public}`, is accepted.
+
+The step does not ask before it deletes. Precede it with a `confirm` or `attest` step when the
+ceremony needs an approval on record.
 
 ## Algorithms
 

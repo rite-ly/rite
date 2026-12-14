@@ -24,9 +24,9 @@ use openssl::x509::{X509Builder, X509Extension, X509NameBuilder};
 use rite_sdk::cms;
 use rite_sdk::{
     AgreedSecret, Backend, BackendError, DataKey, KeyAgreementBackend, KeyAlgorithm, KeyCheckValue,
-    KeyDecryptBackend, KeyId, KeyMetadata, KeyPolicy, KeyProtection, KeySpec, KeyStoreBackend,
-    KeyTransportBackend, KeyUsages, PublicKeyDer, RandomBackend, SecretKeyValue, SignAlgorithm,
-    SignBackend, VerifyBackend, WrapScheme, WrappedKey,
+    KeyDecryptBackend, KeyDeletion, KeyId, KeyMetadata, KeyPolicy, KeyProtection, KeySpec,
+    KeyStoreBackend, KeyTransportBackend, KeyUsages, PublicKeyDer, RandomBackend, SecretKeyValue,
+    SignAlgorithm, SignBackend, VerifyBackend, WrapScheme, WrappedKey,
 };
 use std::collections::HashMap;
 use zeroize::Zeroizing;
@@ -869,11 +869,12 @@ impl KeyStoreBackend for OpenSslBackend {
             .collect()
     }
 
-    fn delete_key(&mut self, key_id: &KeyId) -> Result<(), BackendError> {
+    /// The key leaves this process's memory. Nothing else held it.
+    fn delete_key(&mut self, key_id: &KeyId) -> Result<KeyDeletion, BackendError> {
         self.keys
             .remove(key_id)
             .ok_or_else(|| BackendError::KeyNotFound(key_id.to_string()))?;
-        Ok(())
+        Ok(KeyDeletion::Destroyed)
     }
 }
 
@@ -2801,7 +2802,10 @@ mod tests {
         let metadata = backend
             .generate_key(spec(KeyAlgorithm::Rsa2048, "key1"))
             .unwrap();
-        backend.delete_key(&metadata.key_id).unwrap();
+        assert_eq!(
+            backend.delete_key(&metadata.key_id).unwrap(),
+            KeyDeletion::Destroyed
+        );
         assert_eq!(backend.list_keys().unwrap().len(), 0);
     }
 

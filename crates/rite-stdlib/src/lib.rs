@@ -5,7 +5,7 @@
 //! - **Verification**: `clock_check`, `confirm`, `check_value`, `oral_readback`, `machine_info`
 //! - **Entry**: `enter_value`, `enter_secret`
 //! - **Attestation**: `attest`
-//! - **Crypto**: `generate_key`, `export_public`, `wrap_key`, `unwrap_key`,
+//! - **Crypto**: `generate_key`, `export_public`, `delete_key`, `wrap_key`, `unwrap_key`,
 //!   `sign_data`, `verify_signature`
 //! - **PKI**: `generate_csr`, `issue_certificate`
 //! - **Sharing**: `split_secret`, `combine_shares`, `reveal`, `enter_share`
@@ -21,8 +21,8 @@
 //! - `verification`: verification actions (requires `subtle`, `sysinfo`)
 //! - `attestation`: the `attest` statement, `attest_key`, and with `openssl`
 //!   `verify_attestation`
-//! - `crypto`: crypto actions (`generate_key`, `export_public`, `wrap_key`, `unwrap_key`,
-//!   `sign_data`, `verify_signature`)
+//! - `crypto`: crypto actions (`generate_key`, `export_public`, `delete_key`, `wrap_key`,
+//!   `unwrap_key`, `sign_data`, `verify_signature`)
 //! - `pki`: PKI actions (`generate_csr`, `issue_certificate`; requires `x509-cert`, `signature`)
 //! - `piv`: PIV smart-card actions (`piv_read_certificate`; requires PC/SC)
 //! - `yubikey`: the `YubiKey` backend, which `attest_key` reaches (implies `piv`; requires PC/SC)
@@ -77,8 +77,8 @@ pub use attestation::VerifyAttestationAction;
 pub use attestation::{AttestAction, AttestKeyAction};
 #[cfg(feature = "crypto")]
 pub use crypto::{
-    DecryptDataAction, EncryptDataAction, ExportPublicAction, GenerateKeyAction, ImportKeyAction,
-    SignDataAction, UnwrapKeyAction, VerifySignatureAction, WrapKeyAction,
+    DecryptDataAction, DeleteKeyAction, EncryptDataAction, ExportPublicAction, GenerateKeyAction,
+    ImportKeyAction, SignDataAction, UnwrapKeyAction, VerifySignatureAction, WrapKeyAction,
 };
 pub use entropy::GatherEntropyAction;
 pub use entry::{AuthenticateAction, EnterSecretAction, EnterValueAction};
@@ -143,6 +143,7 @@ pub fn register_stdlib(registry: &mut ActionRegistry) {
         registry.register(Arc::new(GenerateKeyAction));
         registry.register(Arc::new(ImportKeyAction));
         registry.register(Arc::new(ExportPublicAction));
+        registry.register(Arc::new(DeleteKeyAction));
         registry.register(Arc::new(WrapKeyAction));
         registry.register(Arc::new(UnwrapKeyAction));
         registry.register(Arc::new(EncryptDataAction));

@@ -51,8 +51,8 @@ pub use backend::{
 pub use types::{
     AccessAxis, AccessPolicy, AccessWhen, AgreedSecret, BackendConfig, CertRef,
     CertificateFingerprint, DataKey, DeviceInfo, DeviceSerial, EncryptedData, FromCmsError,
-    IncoherentContainer, InvalidSerial, KeyAlgorithm, KeyCheckValue, KeyFingerprint, KeyId,
-    KeyMetadata, KeyPolicy, KeyProtection, KeySecurityAttributes, KeySpec, KeyUsages,
+    IncoherentContainer, InvalidSerial, KeyAlgorithm, KeyCheckValue, KeyDeletion, KeyFingerprint,
+    KeyId, KeyMetadata, KeyPolicy, KeyProtection, KeySecurityAttributes, KeySpec, KeyUsages,
     ManagementKey, ManagementKeyAlgorithm, ManagementSession, Oid, ParseError, PcrValue,
     PinDefaults, PinLengthBounds, PivDeviceInfo, PivKeyOrigin, PivPinPolicy, PivSlot, PivSlotInfo,
     PivTouchPolicy, Pkcs11Mechanism, Pkcs11TokenFlags, Pkcs11TokenInfo, Provider,

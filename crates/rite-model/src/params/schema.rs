@@ -114,7 +114,10 @@ impl ActionType {
             ActionType::IssueCertificate => generator.subschema_for::<IssueCertificateParams>(),
             ActionType::GenerateCsr => generator.subschema_for::<GenerateCsrParams>(),
             // These take their inputs through `reads:` alone.
-            ActionType::ExportPublic | ActionType::DecryptData | ActionType::CombineShares => {
+            ActionType::ExportPublic
+            | ActionType::DeleteKey
+            | ActionType::DecryptData
+            | ActionType::CombineShares => {
                 json_schema!({
                     "type": "object",
                     "properties": {},

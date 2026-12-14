@@ -283,7 +283,9 @@ fn unsupported(name: &str, trait_name: &str) -> BackendError {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use rite_sdk::{Backend, BackendError, KeyId, KeyMetadata, KeySpec, KeyStoreBackend};
+    use rite_sdk::{
+        Backend, BackendError, KeyDeletion, KeyId, KeyMetadata, KeySpec, KeyStoreBackend,
+    };
 
     // -------------------------------------------------------------------------
     // Minimal mock backend for registry tests
@@ -341,8 +343,8 @@ mod tests {
         fn list_keys(&self) -> Result<Vec<KeyMetadata>, BackendError> {
             Ok(vec![])
         }
-        fn delete_key(&mut self, _key_id: &KeyId) -> Result<(), BackendError> {
-            Ok(())
+        fn delete_key(&mut self, _key_id: &KeyId) -> Result<KeyDeletion, BackendError> {
+            Ok(KeyDeletion::Destroyed)
         }
     }
 

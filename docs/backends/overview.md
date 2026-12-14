@@ -58,6 +58,7 @@ by any backend. For `verify_signature`, omit `backend` or name an OpenSSL backen
 | Enter a PIN or management key | No | PIN | PIN and management key |
 | Read a slot certificate | No | Yes | Yes |
 | Attest a key | No | No | Yes |
+| Delete a key ([Key generation](../actions/key-generation.md#delete_key)) | Yes | No | No |
 
 A ceremony can use several backends. For example, a YubiKey can hold and use the signing key while
 OpenSSL verifies the signature or wraps a key for backup.

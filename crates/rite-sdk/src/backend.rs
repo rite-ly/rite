@@ -31,9 +31,9 @@ use zeroize::Zeroizing;
 use crate::attestation::Attestation;
 use crate::key_material::PublicKeyDer;
 use crate::types::{
-    AccessPolicy, AgreedSecret, CertRef, DataKey, KeyAlgorithm, KeyId, KeyMetadata, KeyPolicy,
-    KeyProtection, KeySecurityAttributes, KeySpec, ManagementKey, ManagementSession, PcrValue,
-    PinDefaults, PivDeviceInfo, PivSlot, PivSlotInfo, Pkcs11Mechanism, Pkcs11TokenInfo,
+    AccessPolicy, AgreedSecret, CertRef, DataKey, KeyAlgorithm, KeyDeletion, KeyId, KeyMetadata,
+    KeyPolicy, KeyProtection, KeySecurityAttributes, KeySpec, ManagementKey, ManagementSession,
+    PcrValue, PinDefaults, PivDeviceInfo, PivSlot, PivSlotInfo, Pkcs11Mechanism, Pkcs11TokenInfo,
     SecretKeyValue, SignAlgorithm, TpmInfo, WrapScheme, WrappedKey, YubikeySlotMetadata,
 };
 
@@ -247,8 +247,13 @@ pub trait KeyStoreBackend: Backend {
     /// List all keys managed by this backend.
     fn list_keys(&self) -> Result<Vec<KeyMetadata>, BackendError>;
 
-    /// Delete a key permanently.
-    fn delete_key(&mut self, key_id: &KeyId) -> Result<(), BackendError>;
+    /// Delete a key, and say what the device did with it.
+    ///
+    /// # Errors
+    ///
+    /// [`BackendError::KeyNotFound`] when the device holds no such key, and
+    /// [`BackendError::UnsupportedOperation`] when it cannot delete keys.
+    fn delete_key(&mut self, key_id: &KeyId) -> Result<KeyDeletion, BackendError>;
 
     /// The access policy the device reports for `key_id`, read from the
     /// device rather than from what generation asked for. `None` where the

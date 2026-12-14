@@ -7,7 +7,7 @@ use std::collections::HashMap;
 
 use rite_model::{
     ArtifactId, ArtifactRef, NamedInput, Prompt, ResponseRecord, SharingScheme, StepFact, StepId,
-    StepInputs,
+    StepInputs, StepOutcome,
 };
 use rite_runtime::{
     Action, ArtifactValue, ExecutionState, Response, Share, ShareSet, StepInfo,
@@ -17,9 +17,10 @@ use rite_sdk::{KeyAlgorithm, KeyPolicy, KeySpec, KeyStoreBackend};
 use rite_stdlib::sharing::{gf256, paper, wire};
 use rite_stdlib::{
     AttestAction, CheckValueAction, ClockCheckAction, CombineSharesAction, ConfirmAction,
-    DecryptDataAction, EncryptDataAction, EnterSecretAction, EnterShareAction, EnterValueAction,
-    ExportPublicAction, GatherEntropyAction, ImportKeyAction, MachineInfoAction, MockBackend,
-    OralReadbackAction, RevealAction, SplitSecretAction, UnwrapKeyAction, WrapKeyAction,
+    DecryptDataAction, DeleteKeyAction, EncryptDataAction, EnterSecretAction, EnterShareAction,
+    EnterValueAction, ExportPublicAction, GatherEntropyAction, ImportKeyAction, MachineInfoAction,
+    MockBackend, OralReadbackAction, RevealAction, SplitSecretAction, UnwrapKeyAction,
+    WrapKeyAction,
 };
 use secrecy::{ExposeSecret, SecretBox, SecretString};
 
@@ -705,6 +706,97 @@ fn export_public_produces_a_public_key_artifact() {
             ArtifactValue::PublicKey { .. }
         ),
         "export_public must produce a PublicKey artifact"
+    );
+}
+
+/// Run `delete_key` on `backend` over the key `key`, and return the
+/// step's result.
+fn delete_key(
+    backend: &mut MockBackend,
+    harness: &mut ReporterHarness,
+    (key_id, key): (ArtifactId, ArtifactValue),
+) -> Result<rite_runtime::StepResult, rite_runtime::ActionError> {
+    let state = make_state().with_material(key_id.clone(), key);
+    let step = step_single("destroy", "unused", key_id);
+    let ctx = state.handler_context();
+    let mut reporter = harness.reporter(step.id.clone());
+    DeleteKeyAction.execute(
+        &step,
+        &ctx,
+        &serde_json::json!({}),
+        &mut reporter,
+        Some(backend),
+    )
+}
+
+#[test]
+fn delete_key_records_what_the_device_did_with_the_key_it_names() {
+    let mut backend = MockBackend::new("mock".to_string(), "seed".to_string());
+    let key = backend_key(&mut backend, "ca_key", KeyAlgorithm::EcdsaP256);
+    let ArtifactValue::BackendKey {
+        key_id, public_key, ..
+    } = &key.1
+    else {
+        unreachable!("backend_key makes a backend key")
+    };
+    let deleted = key_id.clone();
+    let expected = public_key.as_ref().unwrap().fingerprint().to_string();
+    let mut harness = ReporterHarness::new();
+
+    let result = delete_key(&mut backend, &mut harness, key).unwrap();
+
+    assert!(
+        matches!(
+            &result.outcome,
+            StepOutcome::Completed { message }
+                if message == "The device reports key 'ca_key' destroyed"
+        ),
+        "{:?}",
+        result.outcome
+    );
+    let (inputs, outputs, fingerprint) = harness
+        .facts()
+        .iter()
+        .find_map(|fact| match fact {
+            StepFact::BackendOperation {
+                kind,
+                inputs,
+                outputs,
+                fingerprint,
+                ..
+            } if kind == "delete_key" => Some((inputs, outputs, fingerprint)),
+            _ => None,
+        })
+        .expect("delete_key records a BackendOperation fact");
+    assert_eq!(inputs["key_artifact"], "ca_key");
+    assert_eq!(inputs["key_algorithm"], "ECDSA-P256");
+    assert_eq!(outputs, &serde_json::json!({ "outcome": "destroyed" }));
+    assert_eq!(fingerprint.as_deref(), Some(expected.as_str()));
+    assert!(
+        !backend
+            .list_keys()
+            .unwrap()
+            .iter()
+            .any(|listed| listed.key_id == deleted)
+    );
+}
+
+#[test]
+fn delete_key_refuses_a_key_another_backend_holds_before_any_record() {
+    let mut holder = MockBackend::new("mock".to_string(), "seed".to_string());
+    let key = backend_key(&mut holder, "ca_key", KeyAlgorithm::EcdsaP256);
+    let mut other = MockBackend::new("spare".to_string(), "seed".to_string());
+    let mut harness = ReporterHarness::new();
+
+    let error = delete_key(&mut other, &mut harness, key).unwrap_err();
+
+    assert!(error.to_string().contains("'mock'"), "{error}");
+    assert!(
+        !harness
+            .facts()
+            .iter()
+            .any(|fact| matches!(fact, StepFact::BackendOperation { .. })),
+        "a refused step records no operation"
     );
 }
 

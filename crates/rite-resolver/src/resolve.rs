@@ -98,7 +98,8 @@ pub(crate) fn resolve_ceremony(
     ctx.check_admin_steps(&execution_plan, &ceremony.backends);
     ctx.check_access_policies(&execution_plan, &ceremony.backends);
     ctx.check_piv_key_policies(&execution_plan, &ceremony.backends);
-    ctx.check_attesting_backends(&execution_plan, &ceremony.backends);
+    ctx.check_backend_capabilities(&execution_plan, &ceremony.backends);
+    ctx.check_reads_after_deletion(&execution_plan);
     ctx.check_attestations_verified(&execution_plan);
     ctx.validate_output_kinds(&execution_plan);
     ctx.validate_input_kinds(&execution_plan);
@@ -1342,28 +1343,61 @@ impl ResolveContext {
         })
     }
 
-    /// Refuse an `attest_key` step on a backend whose provider does not
-    /// attest, until backends answer capability queries.
-    fn check_attesting_backends(
+    /// Refuse an `attest_key` or `delete_key` step on a backend whose
+    /// provider cannot do it, until backends answer capability queries. A
+    /// dry run swaps in the mock, which can, so only this check stops a
+    /// rehearsal passing a step the real run would fail.
+    fn check_backend_capabilities(
         &mut self,
         execution_plan: &[Step],
         backends: &HashMap<String, rite_sdk::BackendConfig>,
     ) {
         for step in execution_plan {
-            if step.action != ActionType::AttestKey {
-                continue;
-            }
             let Some(backend) = step.backend.as_deref() else {
                 continue;
             };
-            if let Some(config) = backends.get(backend)
-                && !config.provider.attests()
-            {
-                self.errors.push(ResolveError::BackendCannotAttest {
-                    step: step.id.clone(),
-                    backend: backend.to_string(),
-                    provider: config.provider,
-                });
+            let Some(provider) = backends.get(backend).map(|config| config.provider) else {
+                continue;
+            };
+            match step.action {
+                ActionType::AttestKey if !provider.attests() => {
+                    self.errors.push(ResolveError::BackendCannotAttest {
+                        step: step.id.clone(),
+                        backend: backend.to_string(),
+                        provider,
+                    });
+                }
+                ActionType::DeleteKey if !provider.deletes_keys() => {
+                    self.errors.push(ResolveError::BackendCannotDeleteKeys {
+                        step: step.id.clone(),
+                        backend: backend.to_string(),
+                        provider,
+                    });
+                }
+                _ => {}
+            }
+        }
+    }
+
+    /// Refuse a step that uses a key an earlier `delete_key` step deleted.
+    /// The run would fail there, after a deletion it cannot undo. Its public
+    /// half stays readable: the artifact carries it.
+    fn check_reads_after_deletion(&mut self, execution_plan: &[Step]) {
+        let mut deleted: HashMap<ArtifactId, StepId> = HashMap::new();
+        for step in execution_plan {
+            for (_, reference, accepts) in read_inputs(step, &step.action.spec().reads) {
+                if let Some(deleted_by) = deleted.get(&reference.artifact_id())
+                    && !reads_only_public_half(reference, accepts)
+                {
+                    self.errors.push(ResolveError::ReadsDeletedKey {
+                        step: step.id.clone(),
+                        artifact: reference.artifact_id(),
+                        deleted_by: deleted_by.clone(),
+                    });
+                }
+                if step.action == ActionType::DeleteKey {
+                    deleted.insert(reference.artifact_id(), step.id.clone());
+                }
             }
         }
     }

@@ -103,6 +103,7 @@ pub fn cross_field(action: ActionType, with: &serde_json::Value) -> Vec<ParamErr
         | ActionType::CombineShares
         | ActionType::EnterShare
         | ActionType::ExportPublic
+        | ActionType::DeleteKey
         | ActionType::SignData
         | ActionType::VerifySignature
         | ActionType::AttestKey

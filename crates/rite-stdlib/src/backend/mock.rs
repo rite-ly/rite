@@ -354,12 +354,21 @@ impl KeyStoreBackend for MockBackend {
         self.crypto.list_keys()
     }
 
-    fn delete_key(&mut self, key_id: &KeyId) -> Result<(), BackendError> {
-        self.crypto.delete_key(key_id)?;
+    /// A declared held key loses its stand-in. The key backing it goes too,
+    /// unless it is the slot key, which every P-256 stand-in and the slot
+    /// certificate share.
+    fn delete_key(&mut self, key_id: &KeyId) -> Result<rite_sdk::KeyDeletion, BackendError> {
+        if let Some(backing) = self.stand_in_keys.remove(key_id.as_str()) {
+            if backing != self.slot_key {
+                self.crypto.delete_key(&backing)?;
+            }
+            return Ok(rite_sdk::KeyDeletion::Destroyed);
+        }
+        let deletion = self.crypto.delete_key(key_id)?;
         self.access.remove(key_id);
         #[cfg(feature = "pki")]
         self.imported.remove(key_id);
-        Ok(())
+        Ok(deletion)
     }
 }
 
@@ -957,6 +966,47 @@ mod tests {
                 .generate_key(spec(KeyAlgorithm::EcdsaP256, "key2"))
                 .unwrap();
             assert_eq!(backend.list_keys().unwrap().len(), before + 2);
+        }
+
+        /// Deleting a declared P-256 key forgets its stand-in and keeps the
+        /// slot key, which another declared key and the slot certificate
+        /// still stand on.
+        #[test]
+        fn deleting_a_held_key_keeps_the_slot_key_it_shares() {
+            let retired = KeyId::new("piv:9c");
+            let kept = KeyId::new("piv:9a");
+            let mut backend = MockBackend::new("token".to_string(), "seed".to_string())
+                .with_held_keys(&[
+                    (retired.clone(), KeyAlgorithm::EcdsaP256),
+                    (kept.clone(), KeyAlgorithm::EcdsaP256),
+                ])
+                .unwrap();
+
+            assert_eq!(
+                backend.delete_key(&retired).unwrap(),
+                rite_sdk::KeyDeletion::Destroyed
+            );
+
+            assert!(!backend.stand_in_keys.contains_key(retired.as_str()));
+            assert_eq!(
+                backend.export_public_key(&kept).unwrap().as_bytes(),
+                MOCK_SLOT_PUBLIC_KEY
+            );
+        }
+
+        /// A declared key of another algorithm has a stand-in of its own,
+        /// which goes with it.
+        #[test]
+        fn deleting_a_held_key_destroys_its_own_stand_in() {
+            let retired = KeyId::new("piv:9d");
+            let mut backend = MockBackend::new("token".to_string(), "seed".to_string())
+                .with_held_keys(&[(retired.clone(), KeyAlgorithm::EcdsaP384)])
+                .unwrap();
+            let before = backend.list_keys().unwrap().len();
+
+            backend.delete_key(&retired).unwrap();
+
+            assert_eq!(backend.list_keys().unwrap().len(), before - 1);
         }
     }
 }

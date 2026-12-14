@@ -2,6 +2,7 @@
 
 mod content;
 mod decrypt_data;
+mod delete_key;
 mod encrypt_data;
 mod export_public;
 mod generate_key;
@@ -12,6 +13,7 @@ mod verify_signature;
 mod wrap_key;
 
 pub use decrypt_data::DecryptDataAction;
+pub use delete_key::DeleteKeyAction;
 pub use encrypt_data::EncryptDataAction;
 pub use export_public::ExportPublicAction;
 pub use generate_key::GenerateKeyAction;

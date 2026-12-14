@@ -11,9 +11,9 @@ use rite_piv::{convert, ops};
 use rite_sdk::{
     AccessPolicy, AgreedSecret, Attestation, AttestationBackend, AttestationFormat, Backend,
     BackendConfig, BackendError, CertRef, CertStoreBackend, CertificateDer, KeyAgreementBackend,
-    KeyDecryptBackend, KeyId, KeyMetadata, KeyProtection, KeySpec, KeyStoreBackend, ManagementKey,
-    ManagementSession, PinDefaults, PivBackend, PivDeviceInfo, PivSlot, PivSlotInfo, PublicKeyDer,
-    SignAlgorithm, SignBackend, YubikeyBackend, YubikeySlotMetadata,
+    KeyDecryptBackend, KeyDeletion, KeyId, KeyMetadata, KeyProtection, KeySpec, KeyStoreBackend,
+    ManagementKey, ManagementSession, PinDefaults, PivBackend, PivDeviceInfo, PivSlot, PivSlotInfo,
+    PublicKeyDer, SignAlgorithm, SignBackend, YubikeyBackend, YubikeySlotMetadata,
 };
 use zeroize::Zeroizing;
 
@@ -122,7 +122,7 @@ impl KeyStoreBackend for YubikeyDevice {
         ops::list_keys(&mut yk)
     }
 
-    fn delete_key(&mut self, _key_id: &KeyId) -> Result<(), BackendError> {
+    fn delete_key(&mut self, _key_id: &KeyId) -> Result<KeyDeletion, BackendError> {
         Err(BackendError::UnsupportedOperation(
             "PIV does not support key deletion".to_string(),
         ))

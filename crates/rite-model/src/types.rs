@@ -183,6 +183,12 @@ pub enum ActionType {
     ImportKey,
     /// Export a keypair's public key as an artifact.
     ExportPublic,
+    /// Delete a key held by a backend.
+    ///
+    /// The transcript records what the device reports it did with the key.
+    /// Only the device's own copy is covered. A backup made elsewhere is
+    /// destroyed in steps of its own.
+    DeleteKey,
     /// Sign data with a key held by a backend.
     ///
     /// The key determines the signature algorithm unless `algorithm` names
@@ -904,6 +910,7 @@ impl ActionType {
         ActionType::CombineShares,
         ActionType::EnterShare,
         ActionType::ExportPublic,
+        ActionType::DeleteKey,
         ActionType::SignData,
         ActionType::VerifySignature,
         ActionType::AttestKey,
@@ -1144,6 +1151,11 @@ impl ActionType {
                 reads: ReadsContract::single(BACKEND_KEY),
                 creates: &[ArtifactKind::File(FileKind::PublicKey)],
             },
+            ActionType::DeleteKey => ActionSpec {
+                backend: BackendUsage::Required,
+                reads: ReadsContract::single(BACKEND_KEY),
+                creates: &[],
+            },
             ActionType::SignData => ActionSpec {
                 backend: BackendUsage::Required,
                 reads: ReadsContract::required(&[
@@ -1350,6 +1362,7 @@ impl std::fmt::Display for ActionType {
             ActionType::CombineShares => write!(f, "combine_shares"),
             ActionType::EnterShare => write!(f, "enter_share"),
             ActionType::ExportPublic => write!(f, "export_public"),
+            ActionType::DeleteKey => write!(f, "delete_key"),
             ActionType::SignData => write!(f, "sign_data"),
             ActionType::VerifySignature => write!(f, "verify_signature"),
             ActionType::AttestKey => write!(f, "attest_key"),
@@ -1675,6 +1688,7 @@ mod tests {
             (ActionType::CombineShares, "\"combine_shares\""),
             (ActionType::EnterShare, "\"enter_share\""),
             (ActionType::ExportPublic, "\"export_public\""),
+            (ActionType::DeleteKey, "\"delete_key\""),
             (ActionType::Attest, "\"attest\""),
             (ActionType::AttestKey, "\"attest_key\""),
             (ActionType::VerifyAttestation, "\"verify_attestation\""),
@@ -1707,6 +1721,7 @@ mod tests {
             ActionType::UnwrapKey,
             ActionType::ImportKey,
             ActionType::ExportPublic,
+            ActionType::DeleteKey,
             ActionType::AttestKey,
             ActionType::VerifyAttestation,
             ActionType::Attest,
@@ -1904,6 +1919,7 @@ mod tests {
                 | ActionType::CombineShares
                 | ActionType::EnterShare
                 | ActionType::ExportPublic
+                | ActionType::DeleteKey
                 | ActionType::SignData
                 | ActionType::VerifySignature
                 | ActionType::AttestKey

@@ -417,6 +417,31 @@ pub enum ResolveError {
         provider: rite_sdk::Provider,
     },
 
+    /// A `delete_key` step names a backend that cannot delete keys.
+    #[error(
+        "Step '{step}' asks backend '{backend}' to delete a key, and provider '{provider}' \
+         cannot delete keys"
+    )]
+    BackendCannotDeleteKeys {
+        /// The step.
+        step: StepId,
+        /// The backend it names.
+        backend: String,
+        /// The backend's provider.
+        provider: rite_sdk::Provider,
+    },
+
+    /// A step uses a key that an earlier `delete_key` step deletes.
+    #[error("Step '{step}' reads '{artifact}', which step '{deleted_by}' deletes before it")]
+    ReadsDeletedKey {
+        /// The step.
+        step: StepId,
+        /// The key it reads.
+        artifact: ArtifactId,
+        /// The step that deletes the key.
+        deleted_by: StepId,
+    },
+
     /// Step references a backend not declared in the ceremony.
     #[error("Step '{step}' references undeclared backend '{backend}'")]
     UndeclaredBackend {

@@ -78,6 +78,30 @@ pub struct KeyMetadata {
     pub check_value: Option<KeyCheckValue>,
 }
 
+/// What a device did when asked to delete a key.
+///
+/// Devices differ: a token destroys a key at once, a cloud service may only
+/// schedule its destruction or disable it. The caller records the variant,
+/// so a transcript says what happened rather than "deleted" for all of them.
+/// Each variant comes with the first backend that reports it, and every
+/// caller has to decide how to word it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum KeyDeletion {
+    /// The device reports that it destroyed the key. This covers its own
+    /// copy only: a backup made elsewhere is outside what it can report.
+    Destroyed,
+}
+
+impl KeyDeletion {
+    /// The name the transcript records.
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Destroyed => "destroyed",
+        }
+    }
+}
+
 /// What a symmetric key answers to, in place of a public key.
 ///
 /// AES-CMAC over a 16-byte zero block under the key, leftmost three bytes, as
@@ -2591,6 +2615,17 @@ impl Provider {
     #[must_use]
     pub const fn attests(self) -> bool {
         matches!(self, Provider::Yubikey | Provider::Mock)
+    }
+
+    /// Whether the backend can delete a key it holds.
+    ///
+    /// Standard PIV has no command for it: a slot is overwritten, or the
+    /// whole application reset. YubiKey firmware 5.7 adds one, which the
+    /// `yubikey` backend does not use. A PKCS#11 token deletes once its key
+    /// store exists. The mock deletes, so a rehearsal walks the step.
+    #[must_use]
+    pub const fn deletes_keys(self) -> bool {
+        matches!(self, Provider::Openssl | Provider::Mock)
     }
 }
 

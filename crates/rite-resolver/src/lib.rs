@@ -1776,6 +1776,61 @@ sections:
             assert_eq!(messages(&mock), Vec::<String>::new());
         }
 
+        /// A key is deleted only on a provider that can delete one. A dry run
+        /// swaps in the mock, which can, so the rehearsal would pass a step
+        /// the device refuses.
+        #[test]
+        fn refuses_deleting_on_a_provider_that_cannot() {
+            let yaml = ceremony(DECLARED, "        backend: token")
+                + "      retire:\n        action: delete_key\n        backend: token\n        \
+                   reads: \"${artifact.signing_key}\"\n";
+            assert_eq!(messages(&yaml), Vec::<String>::new());
+
+            for provider in ["piv", "yubikey"] {
+                let on_card = replaced(
+                    &yaml,
+                    "    provider: mock",
+                    &format!("    provider: {provider}"),
+                );
+                assert!(
+                    messages(&on_card).contains(&format!(
+                        "Step 'retire' asks backend 'token' to delete a key, and provider \
+                         '{provider}' cannot delete keys"
+                    )),
+                    "{:?}",
+                    messages(&on_card)
+                );
+            }
+        }
+
+        /// A step that uses a key after the step deleting it is refused, a
+        /// second deletion included. Its public half stays readable.
+        #[test]
+        fn refuses_using_a_key_after_its_deletion() {
+            let yaml = ceremony(DECLARED, "        backend: token")
+                + "      retire:\n        action: delete_key\n        backend: token\n        \
+                   reads: \"${artifact.signing_key}\"\n";
+            let used_later = yaml.clone()
+                + "      sign_again:\n        action: sign_data\n        backend: token\n        \
+                   reads:\n          key: \"${artifact.signing_key}\"\n          data: \
+                   \"${artifact.manifest}\"\n"
+                + "      retire_again:\n        action: delete_key\n        backend: token\n        \
+                   reads: \"${artifact.signing_key}\"\n";
+            assert_eq!(
+                messages(&used_later),
+                [
+                    "Step 'sign_again' reads 'signing_key', which step 'retire' deletes before it",
+                    "Step 'retire_again' reads 'signing_key', which step 'retire' deletes before it",
+                ]
+            );
+
+            let public_half = yaml
+                + "      seal:\n        action: encrypt_data\n        backend: software\n        \
+                   reads:\n          recipient: \"${artifact.signing_key.public}\"\n          \
+                   data: \"${artifact.manifest}\"\n";
+            assert_eq!(messages(&public_half), Vec::<String>::new());
+        }
+
         /// The ceremony attesting `signing_key`, with `roots` declared as a
         /// material of `roots_type`.
         fn attested(roots_type: &str) -> String {

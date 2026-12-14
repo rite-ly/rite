@@ -288,6 +288,11 @@
           "const": "export_public"
         },
         {
+          "description": "Delete a key held by a backend.\n\nThe transcript records what the device reports it did with the key. Only the device's own copy is covered. A backup made elsewhere is destroyed in steps of its own.",
+          "type": "string",
+          "const": "delete_key"
+        },
+        {
           "description": "Sign data with a key held by a backend.\n\nThe key determines the signature algorithm unless `algorithm` names another one supported by the key.",
           "type": "string",
           "const": "sign_data"
@@ -3798,6 +3803,45 @@
                   "backend"
                 ],
                 "x-message": "action 'export_public' requires a backend; add a 'backend:' field"
+              },
+              {
+                "properties": {
+                  "with": {
+                    "anyOf": [
+                      {
+                        "type": "object",
+                        "properties": {},
+                        "additionalProperties": false
+                      },
+                      {
+                        "$ref": "#/$defs/Expression"
+                      }
+                    ]
+                  }
+                }
+              }
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "action": {
+                "const": "delete_key"
+              }
+            },
+            "required": [
+              "action"
+            ]
+          },
+          "then": {
+            "allOf": [
+              {
+                "errorMessage": "action 'delete_key' requires a backend; add a 'backend:' field",
+                "required": [
+                  "backend"
+                ],
+                "x-message": "action 'delete_key' requires a backend; add a 'backend:' field"
               },
               {
                 "properties": {

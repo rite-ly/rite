@@ -7,8 +7,8 @@ use std::sync::{Mutex, MutexGuard};
 
 use rite_sdk::{
     AccessPolicy, AgreedSecret, Backend, BackendConfig, BackendError, CertRef, CertStoreBackend,
-    KeyAgreementBackend, KeyDecryptBackend, KeyId, KeyMetadata, KeyProtection, KeySpec,
-    KeyStoreBackend, PivBackend, PivDeviceInfo, PivSlotInfo, PublicKeyDer, SignAlgorithm,
+    KeyAgreementBackend, KeyDecryptBackend, KeyDeletion, KeyId, KeyMetadata, KeyProtection,
+    KeySpec, KeyStoreBackend, PivBackend, PivDeviceInfo, PivSlotInfo, PublicKeyDer, SignAlgorithm,
     SignBackend,
 };
 use zeroize::Zeroizing;
@@ -129,7 +129,7 @@ impl KeyStoreBackend for PivCardBackend {
         ops::list_keys(&mut yk)
     }
 
-    fn delete_key(&mut self, _key_id: &KeyId) -> Result<(), BackendError> {
+    fn delete_key(&mut self, _key_id: &KeyId) -> Result<KeyDeletion, BackendError> {
         Err(BackendError::UnsupportedOperation(
             "PIV does not support key deletion".to_string(),
         ))

@@ -20,7 +20,7 @@ use rite_sdk::{
     Provider,
 };
 #[cfg(feature = "crypto")]
-use rite_sdk::{KeyAgreementBackend, KeyDecryptBackend};
+use rite_sdk::{KeyAgreementBackend, KeyDecryptBackend, KeyStoreBackend};
 
 /// The roots the mock attests under. A dry run, which puts the mock in place
 /// of every backend, hands them to its steps as rehearsal anchors. Their
@@ -90,6 +90,24 @@ pub(crate) fn transport_backend<'a>(
         .as_transport_mut()
         .ok_or_else(|| ActionError::Failed(format!("Backend '{name}' cannot {operation}")))?;
     Ok((transport, name))
+}
+
+/// [`transport_backend`] for a step that needs the backend's key store.
+///
+/// # Errors
+///
+/// As [`transport_backend`], and the same "Backend '<name>' cannot <operation>"
+/// when the backend stores no keys.
+#[cfg(feature = "crypto")]
+pub(crate) fn keystore_backend<'a>(
+    backend: Option<&'a mut dyn Backend>,
+    key_backend: &str,
+    operation: &str,
+) -> Result<&'a mut dyn KeyStoreBackend, ActionError> {
+    let (backend, name) = holding_backend(backend, key_backend, operation)?;
+    backend
+        .as_keystore_mut()
+        .ok_or_else(|| ActionError::Failed(format!("Backend '{name}' cannot {operation}")))
 }
 
 /// [`transport_backend`] for a step that needs the backend to agree a key.

@@ -194,7 +194,7 @@ A command-line flag takes precedence over the matching variable.
 ```text
 Verify a ceremony transcript's integrity
 
-Re-checks the append-only hash chain, re-derives the recorded entropy, and, for a run directory or a bundle, re-hashes the artifacts against their recorded digests and reads each wrapped key back to confirm it was produced the way the transcript says. For a bundle, it also checks the index and the ceremony definition, and for a disclosure, that exactly the facts above its level are withheld. Verification shows internal consistency only: compare the printed fingerprint with the one the operators wrote down to tie the transcript to the ceremony they witnessed.
+Re-checks the append-only hash chain, re-derives the recorded entropy, checks that each issued certificate carries the serial drawn for it, and, for a run directory or a bundle, re-hashes the artifacts against their recorded digests and reads each wrapped key back to confirm it was produced the way the transcript says. For a bundle, it also checks the index and the ceremony definition, and for a disclosure, that exactly the facts above its level are withheld. Verification shows internal consistency only: compare the printed fingerprint with the one the operators wrote down to tie the transcript to the ceremony they witnessed.
 
 Usage: rite verify [OPTIONS] <FILE>
 

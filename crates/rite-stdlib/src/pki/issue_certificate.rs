@@ -308,7 +308,7 @@ impl Action for IssueCertificateAction {
         // 128 bits, the conventional CA serial size and well above the 64-bit
         // CA/Browser Forum floor. An all-zero draw (p = 2^-128) would yield
         // serial 0; negligible, so it is not guarded.
-        let serial_bytes = reporter.draw("cert-serial", 16)?;
+        let serial_bytes = reporter.draw(rite_model::CERT_SERIAL_PURPOSE, 16)?;
         let serial = SerialNumber::new(&serial_bytes)
             .map_err(|e| ActionError::Failed(format!("Failed to build serial number: {e}")))?;
 

@@ -100,6 +100,10 @@ where bytes appear:
    `HKDF-Expand(seed_epoch, info, len)` from the recorded path, taking `len`
    from the recorded value's byte length, and confirm it equals the recorded
    value.
+4. For each `issue_certificate` operation, find the `cert-serial` draw of the
+   same step and compare it, as an unsigned number, with the `serial` the
+   operation records and with the serial of the certificate file the step
+   wrote, when the file is present. A missing draw or a different value fails.
 
 A tampered seed, contribution, path, or value fails the check, as does a fact
 stream the runtime could never have produced (a re-seed, an epoch skip, a

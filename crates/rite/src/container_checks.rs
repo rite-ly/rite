@@ -22,8 +22,7 @@ use rite_model::StepFact;
 use rite_sdk::cms::RecipientIdentifier;
 use rite_sdk::{KeyCheckValue, KeyFingerprint, RecipientInfoKind, WrapDescription, WrapScheme};
 
-use crate::verify::digest_hex;
-use rite_model::bundle::artifact_path;
+use crate::verify::{digest_hex, read_artifact};
 
 /// What was concluded about one wrap step.
 #[derive(Debug)]
@@ -308,12 +307,8 @@ impl<'a> Index<'a> {
     }
 
     /// The bytes of the artifact whose recorded digest is `fingerprint`.
-    ///
-    /// The transcript is untrusted input, so the recorded path is never
-    /// followed: [`artifact_path`] confines it to the run directory.
     fn artifact_bytes(&self, dir: &Path, fingerprint: &str) -> Option<Vec<u8>> {
-        let file = self.artifacts.get(digest_hex(fingerprint))?;
-        std::fs::read(dir.join(artifact_path(file)?)).ok()
+        read_artifact(dir, self.artifacts.get(digest_hex(fingerprint))?)
     }
 }
 

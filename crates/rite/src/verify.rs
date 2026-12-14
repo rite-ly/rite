@@ -3,6 +3,7 @@
 use std::path::{Path, PathBuf};
 
 use crate::container_checks::{ContainerCheck, check_containers};
+use crate::serial_checks::{SerialCheck, check_serials};
 use clap::Args as ClapArgs;
 use rite_model::{Sha256Digest, StepFact};
 use rite_runtime::{TimedFact, VerifyError, read_verified_transcript, verify_entropy};
@@ -11,6 +12,11 @@ use rite_runtime::{TimedFact, VerifyError, read_verified_transcript, verify_entr
 /// whether the run was a dry run; a seed from the public sentinel means the
 /// same thing whatever the header says, so either one marks the transcript.
 const DRY_RUN_SOURCE: &str = "dry-run";
+
+/// Why verification fails when a certificate's serial is not the drawn one,
+/// after the blank line that sets each failure apart.
+const SERIAL_FAILURE: &str = "\nVerification failed: a certificate does not carry the serial \
+     drawn for it\nfrom the ceremony entropy source.";
 
 #[derive(ClapArgs, Debug)]
 pub struct Args {
@@ -71,6 +77,7 @@ pub fn run(args: &Args) {
     };
 
     let containers_failed = summarize_containers(&container_checks);
+    let serials_failed = summarize_serials(source_dir.as_deref(), &facts);
 
     // The chain check proves internal consistency only: a complete substitute
     // transcript verifies just as cleanly. Tying it to the witnessed ceremony
@@ -131,6 +138,11 @@ pub fn run(args: &Args) {
             "Verification failed: an artifact contradicts what the transcript records\n\
              about the step that produced it."
         );
+        failed = true;
+    }
+
+    if serials_failed {
+        eprintln!("{SERIAL_FAILURE}");
         failed = true;
     }
 
@@ -510,6 +522,22 @@ fn summarize_containers(checks: &[ContainerCheck]) -> bool {
     checks.iter().any(ContainerCheck::failed)
 }
 
+/// Check each issued certificate's serial against the value drawn for it,
+/// print the result lines, and report whether any disagrees.
+///
+/// A re-derived serial proves nothing unless the certificate carries it.
+fn summarize_serials(dir: Option<&Path>, facts: &[&StepFact]) -> bool {
+    let checks = check_serials(dir, facts);
+    if checks.is_empty() {
+        return false;
+    }
+    println!("  Certificate serials:");
+    for check in &checks {
+        println!("    {}", check.describe());
+    }
+    checks.iter().any(SerialCheck::failed)
+}
+
 /// Print the per-artifact result lines and fold the statuses into
 /// `(any_failed, any_missing)`. A mismatch or an uncheckable artifact fails
 /// verification; a missing one only warns, since artifacts are routinely
@@ -643,6 +671,15 @@ fn check_one_artifact(
         location,
         status,
     }
+}
+
+/// The bytes of the artifact file the transcript names, if it is present.
+///
+/// The transcript is untrusted input, so the recorded name is never followed
+/// as a path: [`rite_model::bundle::artifact_path`] confines it to the run
+/// directory.
+pub(crate) fn read_artifact(dir: &Path, file: &str) -> Option<Vec<u8>> {
+    std::fs::read(dir.join(rite_model::bundle::artifact_path(file)?)).ok()
 }
 
 /// Bare hex digest, tolerant of the `sha256:` prefix the runtime records.

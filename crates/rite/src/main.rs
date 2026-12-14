@@ -13,6 +13,7 @@ mod report;
 mod run;
 #[cfg(feature = "render")]
 mod script;
+mod serial_checks;
 mod system;
 mod system_info;
 mod verify;
@@ -84,6 +85,7 @@ enum Commands {
     /// Verify a ceremony transcript's integrity
     ///
     /// Re-checks the append-only hash chain, re-derives the recorded entropy,
+    /// checks that each issued certificate carries the serial drawn for it,
     /// and, for a run directory or a bundle, re-hashes the artifacts against
     /// their recorded digests and reads each wrapped key back to confirm it was
     /// produced the way the transcript says. For a bundle, it also checks the

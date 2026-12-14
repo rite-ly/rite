@@ -451,6 +451,11 @@ impl Format {
     }
 }
 
+/// The purpose `issue_certificate` draws its serial number under, in the
+/// path of its [`StepFact::EntropyDrawn`]. `rite verify` finds the draw by it
+/// to check that the certificate carries the drawn value.
+pub const CERT_SERIAL_PURPOSE: &str = "cert-serial";
+
 /// The longest stand-in a [`Format::placeholder`] builds, in the format's
 /// units. Large enough for any value a person would type or paste, and the
 /// entry itself is not bounded by it.

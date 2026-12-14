@@ -189,8 +189,8 @@ the fact instead of reading it. `rite verify` reports the count with its result.
 `rite verify` accepts a run directory, a transcript file, or an evidence bundle. It checks:
 
 - The header and that every line's `leaf` and `chain` recompute, up to the fingerprint it prints.
-- Every drawn entropy value re-derives from the recorded seed and contributions (see
-  [Randomness](randomness.md)).
+- Every drawn entropy value re-derives from the recorded seed and contributions, and each issued
+  certificate carries the serial drawn for it (see [Randomness](randomness.md)).
 - Each artifact present against its recorded digest, and each wrapped key against what the
   transcript says produced it.
 - For a bundle, the index, the definition against the digest recorded by `ceremony_started`, and,

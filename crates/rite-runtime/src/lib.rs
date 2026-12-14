@@ -74,7 +74,7 @@ pub use display::{fact_summary, signal_summary, truncate_for_display};
 // the pure `rite-kdf/v1` derivation used by both the draw path and `rite verify`.
 pub use entropy::{
     CeremonyRandom, DERIVATION_V1, Draw, MAX_DRAW_LEN, build_path, derive_value, fold_seed,
-    initial_seed,
+    initial_seed, path_draws,
 };
 
 // Reporter: action-facing handle for facts, signals, and prompts.

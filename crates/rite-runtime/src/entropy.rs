@@ -130,6 +130,17 @@ pub fn build_path(epoch: u32, step: &StepId, purpose: &str) -> String {
     format!("{epoch}/{step}/{purpose}", step = step.as_str())
 }
 
+/// Whether `path` derives the value `step` drew for `purpose`, at any epoch.
+/// The reading counterpart to [`build_path`], for a verifier that looks a draw
+/// up by what it was for.
+#[must_use]
+pub fn path_draws(path: &str, step: &StepId, purpose: &str) -> bool {
+    path.split_once('/')
+        .and_then(|(_epoch, rest)| rest.strip_prefix(step.as_str()))
+        .and_then(|rest| rest.strip_prefix('/'))
+        == Some(purpose)
+}
+
 /// A value drawn from the source, paired with the path that derives it.
 #[derive(Debug, Clone)]
 pub struct Draw {
@@ -224,6 +235,15 @@ mod tests {
         let vs2 = derive_value(&seed, &build_path(0, &step("s2"), "p"), 16);
         assert_ne!(vp, vq);
         assert_ne!(vp, vs2);
+    }
+
+    #[test]
+    fn path_draws_reads_back_what_build_path_writes() {
+        let path = build_path(3, &step("issue"), "cert-serial");
+        assert!(path_draws(&path, &step("issue"), "cert-serial"));
+        assert!(!path_draws(&path, &step("issu"), "cert-serial"));
+        assert!(!path_draws(&path, &step("issue"), "cert"));
+        assert!(!path_draws(&path, &step("other"), "cert-serial"));
     }
 
     #[test]

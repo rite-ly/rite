@@ -74,12 +74,14 @@ choose, but it does not prevent the machine from rewriting the transcript before
 is written down. Re-derivation does not show that the machine seed was random, or that a drawn
 value is secret or unpredictable to someone who can read the transcript.
 
-`rite verify` does not compare a drawn value with the artifact that used it. For
-`issue_certificate`, the serial drawn by Rite and the serial in the certificate are recorded
-separately. `rite verify` checks the certificate file against its recorded digest, and the
-`backend_operation` serial is also recorded by Rite. Compare the drawn value with the serial in the
-certificate itself, as integers. DER strips leading zero bytes, so the encoded serial can be shorter
-than the 16-byte draw. `rite verify` cannot check backend randomness.
+`rite verify` also checks that each certificate carries the serial drawn for it. It compares the
+drawn value with the serial the `issue_certificate` step recorded. When the run directory or bundle
+holds the certificate file, it compares the drawn value with the serial in that file too.
+Verification fails when a certificate has no drawn serial or carries another value. The comparison
+is between numbers. DER strips leading zero bytes, so the encoded serial can be shorter than the
+16-byte draw.
+
+`rite verify` cannot check backend randomness.
 
 ## Dry runs
 

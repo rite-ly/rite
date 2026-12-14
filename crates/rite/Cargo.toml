@@ -43,6 +43,7 @@ rite-sdk = { workspace = true }
 rite-render = { workspace = true, optional = true }
 rite-stdlib = { workspace = true }
 rite-tui = { workspace = true, optional = true }
+base16ct = { workspace = true }
 openssl = { workspace = true, optional = true }
 clap = { workspace = true }
 clap_complete = { workspace = true }

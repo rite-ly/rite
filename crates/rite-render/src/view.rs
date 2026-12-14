@@ -18,6 +18,7 @@ use base64ct::{Base64, Encoding};
 use minijinja::HtmlEscape;
 use rite_model::EventTime;
 use rite_model::expression::{ExprValue, Expression, Literal, RefType, StringPart};
+use rite_model::params::DEFAULT_ENTROPY_INSTRUCTION;
 use rite_model::{
     ActionType, Ceremony, MaterialKind, MaterialSource, ParamId, RetryPolicy, RevealFormat, RoleId,
     Step, StepInputs,
@@ -765,21 +766,22 @@ fn worksheet_view(step: &Step) -> Option<WorksheetView> {
 /// Resolve the human-readable instruction and optional distinct prompt/statement
 /// for a step, substituting `${param.…}` values already known at script time.
 fn step_prose_and_prompt(step: &Step, resolved: &Ceremony) -> (String, Option<StepPromptView>) {
-    let desc = step
-        .description
-        .as_ref()
-        .map(|d| render_expr_text(d, resolved).trim().to_string())
-        .filter(|s| !s.is_empty());
+    let text = |value: &ExprValue| {
+        Some(render_expr_text(value, resolved).trim().to_string()).filter(|s| !s.is_empty())
+    };
+    let desc = step.description.as_ref().and_then(text);
+    // What the participant is told at the prompt. `gather_entropy` shows its
+    // default when the step sets none, so the printed script names the method
+    // the participant will be asked for.
     let msg = step
         .with
-        .get("message")
-        .map(|v| render_expr_text(v, resolved).trim().to_string())
-        .filter(|s| !s.is_empty());
-    let stmt = step
-        .with
-        .get("statement")
-        .map(|v| render_expr_text(v, resolved).trim().to_string())
-        .filter(|s| !s.is_empty());
+        .get(prompt_key(step.action))
+        .and_then(text)
+        .or_else(|| {
+            (step.action == ActionType::GatherEntropy)
+                .then(|| DEFAULT_ENTROPY_INSTRUCTION.to_string())
+        });
+    let stmt = step.with.get("statement").and_then(text);
 
     if step.action == ActionType::Attest {
         let prompt = stmt.map(|text| StepPromptView {
@@ -807,6 +809,20 @@ fn step_prose_and_prompt(step: &Step, resolved: &Ceremony) -> (String, Option<St
         (Some(desc), _) => (desc, None),
         (None, Some(msg)) => (msg, None),
         (None, None) => (step.action.summary().to_string(), None),
+    }
+}
+
+/// Whether `key` is a parameter the script prints as the step's text rather
+/// than in its list of parameters.
+fn is_printed_as_prose(action: ActionType, key: &str) -> bool {
+    matches!(key, "statement" | "note") || key == prompt_key(action)
+}
+
+/// The parameter holding what the participant is told at the step's prompt.
+fn prompt_key(action: ActionType) -> &'static str {
+    match action {
+        ActionType::GatherEntropy => "instruction",
+        _ => "message",
     }
 }
 
@@ -847,7 +863,7 @@ fn step_spec_params(step: &Step, resolved: &Ceremony) -> Vec<SpecParamView> {
     if let ExprValue::Object(map) = &step.with {
         let mut entries: Vec<_> = map
             .iter()
-            .filter(|(k, _)| !matches!(k.as_str(), "message" | "statement" | "note"))
+            .filter(|(k, _)| !is_printed_as_prose(step.action, k))
             .collect();
         entries.sort_by(|a, b| a.0.cmp(b.0));
         for (key, value) in entries {
@@ -2330,6 +2346,56 @@ sections:
         let (prose, prompt) = super::step_prose_and_prompt(&bare_attest, &ceremony);
         assert!(!prose.is_empty());
         assert!(prompt.is_none());
+    }
+
+    #[test]
+    fn an_entropy_instruction_is_the_steps_prose_default_included() {
+        let yaml = r#"
+version: "0.3"
+name: "Entropy Prose Test"
+roles:
+  witness:
+    name: "Witness"
+sections:
+  main:
+    name: "Main"
+    role: ${role.witness}
+    steps:
+      roll:
+        action: gather_entropy
+        with:
+          instruction: "Roll the red die 10 times."
+      default:
+        action: gather_entropy
+      blank:
+        action: gather_entropy
+        with:
+          instruction: " "
+"#;
+        let ceremony = rite_resolver::resolve(yaml, None)
+            .value
+            .expect("valid ceremony");
+        let view = ScriptView::from_ceremony(&ceremony);
+        let steps = &view
+            .acts
+            .first()
+            .expect("act")
+            .sections
+            .first()
+            .expect("section")
+            .steps;
+        let [roll, default, blank] = steps.as_slice() else {
+            panic!("expected 3 steps");
+        };
+
+        assert_eq!(roll.prose, "Roll the red die 10 times.");
+        assert!(roll.params.iter().all(|p| p.key != "instruction"));
+        // The script shows what the prompt will ask, though the step sets nothing.
+        assert_eq!(
+            default.prose,
+            rite_model::params::DEFAULT_ENTROPY_INSTRUCTION
+        );
+        assert_eq!(blank.prose, default.prose);
     }
 
     #[test]

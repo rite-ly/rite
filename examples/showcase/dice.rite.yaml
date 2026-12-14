@@ -34,10 +34,9 @@ sections:
         # machine chooses it. The roll goes into the public transcript, so it
         # must never be a secret. It affects only values drawn after this
         # step, so it comes before issue_cert. The instruction is shown at the
-        # prompt; the description prints the method in the script.
+        # prompt and printed in the script.
         action: gather_entropy
         role: ${role.witness}
-        description: "Roll a die 10 times and enter the results in order."
         with:
           instruction: "Roll a die 10 times and enter the results in order (for example: 3 1 6 4 2 5 2 6 1 4)."
       generate_key:
@@ -58,10 +57,8 @@ sections:
         creates: csr
       issue_cert:
         # The serial is drawn here, from the seed that includes the roll. An
-        # entropy_drawn fact records it, and rite verify re-derives it. The
-        # backend_operation fact records the serial read back from the
-        # certificate. rite verify does not compare the two, so an auditor
-        # compares the drawn value with the certificate's serial.
+        # entropy_drawn fact records it. rite verify re-derives it and checks
+        # that the certificate carries it.
         action: issue_certificate
         backend: openssl
         reads:

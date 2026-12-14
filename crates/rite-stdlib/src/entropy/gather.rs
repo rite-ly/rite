@@ -7,13 +7,7 @@ use rite_runtime::{
 };
 use rite_sdk::Backend;
 
-use rite_model::params::GatherEntropyParams;
-
-/// Default instruction. Dice is only a suggestion: the operator may type any
-/// random value, and the method can be made mandatory by overriding
-/// `instruction` in the ceremony.
-const DEFAULT_INSTRUCTION: &str =
-    "Generate a random value, for example roll a die 10 times and type the result.";
+use rite_model::params::{DEFAULT_ENTROPY_INSTRUCTION, GatherEntropyParams};
 
 /// Fold a human entropy contribution into the ceremony entropy source.
 ///
@@ -31,7 +25,7 @@ impl Action for GatherEntropyAction {
     fn apply_defaults(&self, params: &mut serde_json::Value, _step: &StepInfo) {
         if let Some(obj) = params.as_object_mut() {
             obj.entry("instruction".to_string())
-                .or_insert_with(|| serde_json::json!(DEFAULT_INSTRUCTION));
+                .or_insert_with(|| serde_json::json!(DEFAULT_ENTROPY_INSTRUCTION));
         }
     }
 
@@ -44,9 +38,11 @@ impl Action for GatherEntropyAction {
         _backend: Option<&mut dyn Backend>,
     ) -> Result<StepResult, ActionError> {
         let typed: GatherEntropyParams = parse_params(params)?;
+        // A blank instruction counts as unset, as it does in the printed script.
         let instruction = typed
             .instruction
-            .unwrap_or_else(|| DEFAULT_INSTRUCTION.to_string());
+            .filter(|text| !text.trim().is_empty())
+            .unwrap_or_else(|| DEFAULT_ENTROPY_INSTRUCTION.to_string());
 
         let role_display = ctx.resolve_role_name(step.role_str().unwrap_or("Participant"));
 

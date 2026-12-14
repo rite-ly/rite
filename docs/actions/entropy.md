@@ -31,9 +31,8 @@ value and does not judge its quality. Rite folds the accepted value verbatim as 
 contribution is public and must not contain a secret.
 
 Put the contribution method in `instruction`, such as the dice to roll or a specific device to
-use. The terminal shows the instruction at the prompt. `rite script` lists `instruction` among
-the step's parameters only when the definition sets it. To show the method as prose in the
-printed script, put it in the step's `description`.
+use. The terminal shows the instruction at the prompt. `rite script` prints it as the step's text,
+or the default instruction when the step sets none.
 
 Place `gather_entropy` before the steps whose drawn values the contribution should affect. Each
 contribution advances the epoch, so several `gather_entropy` steps can add contributions, for

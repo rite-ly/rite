@@ -11,6 +11,7 @@
 //! - [`BackendRegistry`] / [`BackendFactory`], lazy backend store.
 //! - [`Reporter`], action-facing handle for facts, signals, and prompts.
 //! - [`TranscriptSink`], durable JSONL audit log with hash chaining.
+//! - [`terminal`], escaping of untrusted text before it reaches a terminal.
 //!
 //! # Stability
 //!
@@ -36,6 +37,7 @@ mod runner;
 mod state;
 mod step_info;
 mod system_info;
+pub mod terminal;
 pub mod test_support;
 mod transcript;
 mod transcript_sink;

@@ -4,15 +4,19 @@
 #[cfg(feature = "verification")]
 pub fn run() {
     let build = crate::system_info::build_info();
-    println!(
+    outln!(
         "rite {} commit {} target {}",
-        build.version, build.commit, build.target
+        build.version,
+        build.commit,
+        build.target
     );
-    print!("{}", rite_stdlib::probe_report());
+    for line in rite_stdlib::probe_report().lines() {
+        outln!("{line}");
+    }
 }
 
 #[cfg(not(feature = "verification"))]
 pub fn run() {
-    eprintln!("error: this build has no probes (the `verification` feature is off)");
+    eoutln!("error: this build has no probes (the `verification` feature is off)");
     std::process::exit(1);
 }

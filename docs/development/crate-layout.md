@@ -95,5 +95,30 @@ also open it with `create_new` (see `executor::write_new_file`) so a
 pre-planted symlink cannot redirect the write and an existing file is never
 clobbered.
 
+## Terminal safety
+
+Strings from ceremony files, transcripts and bundles may be written by someone
+else. Terminal controls can change what the operator sees or make a forged
+line appear. Bidirectional controls can reorder displayed text.
+
+Use [`rite_runtime::terminal`](../../crates/rite-runtime/src/terminal.rs) when
+displaying these strings. It escapes C1 controls and bidirectional controls
+as well as other unsafe terminal characters.
+
+- `terminal::line` for single-line values such as names, identifiers, labels
+  and paths. It escapes line feeds.
+- `terminal::text` for messages that may span lines. It keeps line feeds.
+- `terminal::Writer` for a stream written by a frontend. It keeps line feeds
+  and zeroes temporary copies when they are freed.
+
+In `crates/rite`, use `outln!`, `eoutln!` and `eout!` for single-line output.
+They pass formatted text through `terminal::line`. Use `outln_text!` and
+`eoutln_text!` only for the CLI's own multi-line prose; they keep line feeds.
+Do not include outside values in that prose. The `print_stdout` and
+`print_stderr` lints reject direct printing elsewhere in the crate.
+
+The live summaries in `rite_runtime::display` escape their fields when they
+are built.
+
 For the contract between the runtime and a frontend, see
 [`runtime-and-frontend.md`](./runtime-and-frontend.md).

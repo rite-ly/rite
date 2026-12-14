@@ -39,18 +39,18 @@ pub struct Args {
 pub fn run(args: &Args) {
     match create(args) {
         Ok(created) => {
-            println!("Bundle written: {}", args.output.display());
+            outln!("Bundle written: {}", args.output.display());
             for file in &created.index.files {
-                println!("  {}", file.path);
+                outln!("  {}", &file.path);
             }
             for note in &created.left_out {
-                println!("  left out: {note}");
+                outln!("  left out: {}", note);
             }
-            println!();
-            println!("Transcript fingerprint: {}", created.index.fingerprint);
+            outln!();
+            outln!("Transcript fingerprint: {}", created.index.fingerprint);
         }
         Err(e) => {
-            eprintln!("Error: {e}");
+            eoutln!("Error: {}", &e);
             std::process::exit(1);
         }
     }

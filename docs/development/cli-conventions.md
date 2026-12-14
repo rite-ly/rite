@@ -12,6 +12,10 @@ Scope: `crates/rite`.
 
 - `stdout`: successful user-consumable command output
 - `stderr`: diagnostics, warnings, errors, and progress/status messages
+- Use `outln!`, `eoutln!` and `eout!` for single-line output; they escape
+  control characters and line feeds. Use `outln_text!` or `eoutln_text!` for
+  the CLI's own multi-line prose; they keep line feeds. See
+  [Terminal safety](./crate-layout.md#terminal-safety).
 
 ## Input key normalization
 

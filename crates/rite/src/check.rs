@@ -34,20 +34,20 @@ pub fn run(args: &Args) {
     // left is what this binary in particular cannot carry out.
     let unsupported_params = unsupported_step_params(&resolved);
 
-    println!("Valid ceremony: {}", resolved.metadata.name);
-    println!("  Roles: {}", resolved.roles.len());
-    println!("  Steps: {}", resolved.execution_plan.len());
+    outln!("Valid ceremony: {}", &resolved.metadata.name);
+    outln!("  Roles: {}", resolved.roles.len());
+    outln!("  Steps: {}", resolved.execution_plan.len());
     if !resolved.parameters.is_empty() {
-        println!("  Parameters: {}", resolved.parameters.len());
+        outln!("  Parameters: {}", resolved.parameters.len());
     }
     if !resolved.materials.is_empty() {
-        println!("  Materials: {}", resolved.materials.len());
+        outln!("  Materials: {}", resolved.materials.len());
     }
     if !resolved.outputs.is_empty() {
-        println!("  Outputs: {}", resolved.outputs.len());
+        outln!("  Outputs: {}", resolved.outputs.len());
     }
     if !resolved.after.is_empty() {
-        println!("  Post-ceremony duties: {}", resolved.after.len());
+        outln!("  Post-ceremony duties: {}", resolved.after.len());
     }
 
     // Build-relative, not a definition error: the ceremony is valid, but this
@@ -55,18 +55,18 @@ pub fn run(args: &Args) {
     // executes may be a fuller build, so warn rather than fail. `rite run`
     // makes both checks fatal.
     for issue in &unsupported_params {
-        eprintln!("{}", param_diagnostic(&args.file, &spans, issue));
+        eoutln!("{}", &param_diagnostic(&args.file, &spans, issue));
     }
 
     let unsupported = unsupported_action_names(&resolved);
     if !unsupported.is_empty() {
-        eprintln!();
-        eprintln!(
+        eoutln!();
+        eoutln!(
             "Note: this build cannot execute {} action(s): {}",
             unsupported.len(),
             unsupported.join(", ")
         );
-        eprintln!("Run it with a build that includes the required feature(s).");
+        eoutln!("Run it with a build that includes the required feature(s).");
     }
 }
 

@@ -29,6 +29,7 @@ use crossbeam_channel::{Receiver, Sender};
 use secrecy::SecretString;
 
 use rite_model::{Prompt, StepFact};
+use rite_runtime::terminal::{self, line};
 use rite_runtime::{
     ExecEvent, Icon, MaterialOverview, MaterialOverviewKind, Response, UiCommand, UiSignal,
     fact_summary, signal_summary,
@@ -59,8 +60,8 @@ fn glyph(icon: Icon) -> &'static str {
 /// Returns an I/O error if stdin / stdout fail. Channel disconnects are
 /// treated as normal end-of-run (the executor has finished).
 pub fn run(cmd_tx: &Sender<UiCommand>, event_rx: &Receiver<ExecEvent>) -> io::Result<()> {
-    let stdout = io::stdout();
-    let mut stdout = stdout.lock();
+    // Escape control characters in the console stream.
+    let mut stdout = terminal::Writer::new(io::stdout().lock());
     let stdin = io::stdin();
     let mut stdin = stdin.lock();
 
@@ -82,7 +83,7 @@ pub fn run(cmd_tx: &Sender<UiCommand>, event_rx: &Receiver<ExecEvent>) -> io::Re
                 ..
             } => {
                 if let Some(reason) = &previous_attempt_rejected_because {
-                    writeln!(stdout, "{} {reason}", glyph(Icon::Warning))?;
+                    writeln!(stdout, "{} {}", glyph(Icon::Warning), line(reason))?;
                 }
                 let response = read_response(&mut stdin, &mut stdout, &prompt)?;
                 if cmd_tx
@@ -123,7 +124,7 @@ fn material_summary(material: &MaterialOverview) -> String {
                 parts.push(format!("x{q}"));
             }
             if let Some(id) = identifier {
-                parts.push(id.clone());
+                parts.push(line(id).to_string());
             }
             parts.join(" ")
         }
@@ -131,12 +132,17 @@ fn material_summary(material: &MaterialOverview) -> String {
             backend,
             key_id,
             algorithm,
-        } => format!("backend_key {algorithm}, {key_id} on {backend}"),
+        } => format!(
+            "backend_key {}, {} on {}",
+            line(algorithm),
+            line(key_id),
+            line(backend)
+        ),
         _ => "unknown".to_string(),
     };
     match &material.description {
-        Some(desc) => format!("{title} ({kind}), {desc}"),
-        None => format!("{title} ({kind})"),
+        Some(desc) => format!("{} ({kind}), {}", line(&title), line(desc)),
+        None => format!("{} ({kind})", line(&title)),
     }
 }
 
@@ -181,7 +187,7 @@ fn read_response<R: BufRead, W: Write>(
                 Some(false) => " [y/N] ",
                 None => " [y/n] ",
             };
-            write!(stdout, "{question}{suffix}")?;
+            write!(stdout, "{}{suffix}", line(question))?;
             stdout.flush()?;
             let line = read_line(stdin)?;
             let answered = match line.trim().to_lowercase().as_str() {
@@ -192,18 +198,19 @@ fn read_response<R: BufRead, W: Write>(
             Ok(Response::Bool(answered))
         }
         Prompt::Text { label, .. } | Prompt::Literal { label, .. } => {
-            write!(stdout, "{label}: ")?;
+            write!(stdout, "{}: ", line(label))?;
             stdout.flush()?;
             let line = read_line(stdin)?;
             Ok(Response::Text(line.trim().to_string()))
         }
         Prompt::Secret { label, .. } => {
-            let value = rpassword::prompt_password(format!("{label}: "))?;
+            // Escape the label because rpassword writes its prompt directly.
+            let value = rpassword::prompt_password(format!("{}: ", line(label)))?;
             Ok(Response::Secret(SecretString::from(value)))
         }
         Prompt::Continue { hint } => {
             match hint {
-                Some(h) => write!(stdout, "{h} ")?,
+                Some(h) => write!(stdout, "{} ", line(h))?,
                 None => write!(stdout, "Press Enter to continue… ")?,
             }
             stdout.flush()?;
@@ -242,7 +249,7 @@ fn read_reveal<R: BufRead, W: Write>(
     note: Option<&str>,
     shown: &rite_model::Shown,
 ) -> io::Result<Response> {
-    writeln!(stdout, "{label}")?;
+    writeln!(stdout, "{}", line(label))?;
     if let Some(note) = note {
         writeln!(stdout, "{note}")?;
     }
@@ -291,7 +298,7 @@ fn read_rows<R: BufRead, W: Write>(
     format: rite_model::RevealFormat,
     rows: Option<usize>,
 ) -> io::Result<Response> {
-    writeln!(stdout, "{label}")?;
+    writeln!(stdout, "{}", line(label))?;
     if let Some(note) = note {
         writeln!(stdout, "{note}")?;
     }

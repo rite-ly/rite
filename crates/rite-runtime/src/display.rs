@@ -10,7 +10,12 @@
 //! feed (currently `StepFact::PromptAnswered`, since the prompt itself
 //! was already surfaced by `AwaitPrompt` and the operator typed the
 //! answer in front of them).
+//!
+//! Summary fields may come from ceremony files or tokens. The summaries
+//! escape single-line values with [`crate::terminal::line`] and
+//! multi-line messages with [`crate::terminal::text`].
 
+use crate::terminal::{line, text};
 use rite_model::{ErrorClass, StepFact};
 
 use crate::protocol::{Icon, UiSignal};
@@ -30,10 +35,13 @@ const UNSUMMARISED: &str = "unknown fact variant";
 #[must_use]
 pub fn fact_summary(fact: &StepFact) -> Option<(Icon, String)> {
     match fact {
-        StepFact::CeremonyStarted { name, .. } => Some((Icon::Info, format!("Ceremony: {name}"))),
-        StepFact::ActStarted { label, .. } => Some((Icon::Info, format!("Act: {label}"))),
+        StepFact::CeremonyStarted { name, .. } => Some((Icon::Info, format!("Ceremony: {}", line(name)))),
+        StepFact::ActStarted { label, .. } => Some((Icon::Info, format!("Act: {}", line(label)))),
         StepFact::StepStarted { id, label, role } => {
-            Some((Icon::Info, format!("Step {label} ({id}), role: {role}")))
+            Some((
+            Icon::Info,
+            format!("Step {} ({}), role: {}", line(label), line(id), line(role)),
+        ))
         }
         StepFact::PromptAnswered { .. }
         | StepFact::BackendOperation { .. }
@@ -44,23 +52,25 @@ pub fn fact_summary(fact: &StepFact) -> Option<(Icon, String)> {
         | StepFact::RoleDeclared { .. }
         | StepFact::CeremonyCompleted { .. } => None,
         StepFact::RoleAssigned { role, person } => {
-            Some((Icon::Info, format!("Role {role}: {person}")))
+            Some((Icon::Info, format!("Role {}: {}", line(role), line(person))))
         }
         StepFact::ParameterBound { name, value } => {
-            Some((Icon::Info, format!("Parameter {name} = {value}")))
+            Some((Icon::Info, format!("Parameter {} = {}", line(name), line(value))))
         }
         StepFact::MaterialLoaded { name, identifier } => Some((
             Icon::Checkmark,
             match identifier {
-                Some(identifier) => format!("Material loaded: {name} ({identifier})"),
-                None => format!("Material loaded: {name}"),
+                Some(identifier) => {
+                    format!("Material loaded: {} ({})", line(name), line(identifier))
+                }
+                None => format!("Material loaded: {}", line(name)),
             },
         )),
         StepFact::MaterialDigest { name, digest } => {
-            Some((Icon::Info, format!("Material {name}: {digest}")))
+            Some((Icon::Info, format!("Material {}: {digest}", line(name))))
         }
         StepFact::BackendBound { name, identity, .. } => {
-            Some((Icon::Info, format!("Backend {name}: {identity}")))
+            Some((Icon::Info, format!("Backend {}: {}", line(name), line(identity))))
         }
         StepFact::KeyBound {
             name,
@@ -71,63 +81,56 @@ pub fn fact_summary(fact: &StepFact) -> Option<(Icon, String)> {
             ..
         } => Some((
             Icon::Checkmark,
-            format!("Key {name}: {algorithm} {fingerprint}, {key_id} on {backend}"),
+            format!(
+                "Key {}: {algorithm} {fingerprint}, {} on {}",
+                line(name),
+                line(key_id),
+                line(backend)
+            ),
         )),
         StepFact::ArtifactWritten { file, .. } => Some((
             Icon::Checkmark,
-            format!("Artifact written: artifacts/{file}"),
+            format!("Artifact written: artifacts/{}", line(file)),
         )),
-        StepFact::DeviationRecorded { text, .. } => {
-            Some((Icon::Warning, format!("Deviation: {text}")))
+        StepFact::DeviationRecorded { text: deviation, .. } => {
+            Some((Icon::Warning, format!("Deviation: {}", text(deviation))))
         }
         StepFact::StepCompleted { outcome, .. } => match outcome {
             rite_model::StepOutcome::Completed { message } => {
-                Some((Icon::Checkmark, message.clone()))
+                Some((Icon::Checkmark, text(message).to_string()))
             }
             _ => Some((Icon::Checkmark, "Step completed".to_string())),
         },
         StepFact::StepAttemptFailed { attempt, error, .. } => Some((
             Icon::Cross,
-            format!("Attempt {attempt} failed: {}", error.message),
+            format!("Attempt {attempt} failed: {}", text(&error.message)),
         )),
         StepFact::CeremonyFailed { error, .. } => match error.class {
             // An abort is a deliberate operator decision, not a failure: show it
             // neutrally rather than with the failure cross.
-            ErrorClass::Abort => Some((Icon::Info, error.message.clone())),
-            _ => Some((Icon::Cross, format!("Ceremony failed: {}", error.message))),
+            ErrorClass::Abort => Some((Icon::Info, text(&error.message).to_string())),
+            _ => Some((
+                Icon::Cross,
+                format!("Ceremony failed: {}", text(&error.message)),
+            )),
         },
         StepFact::PlatformRecorded { platform } => {
-            Some((Icon::Info, format!("Platform: {platform}")))
+            Some((Icon::Info, format!("Platform: {}", line(platform))))
         }
         StepFact::NetworkStateRecorded { moment, network } => {
-            Some((Icon::Info, format!("Network at {moment}: {network}")))
+            Some((Icon::Info, format!("Network at {moment}: {}", line(network))))
         }
         StepFact::EntropySeeded { source, .. } => {
-            Some((Icon::Info, format!("Entropy source seeded ({source})")))
+            Some((Icon::Info, format!("Entropy source seeded ({})", line(source))))
         }
         StepFact::EntropyContributed { epoch, .. } => Some((
             Icon::Info,
             format!("Entropy contribution folded (epoch {epoch})"),
         )),
         StepFact::EntropyDrawn { path, .. } => {
-            Some((Icon::Info, format!("Random value drawn: {path}")))
+            Some((Icon::Info, format!("Random value drawn: {}", line(path))))
         }
-        // Who a wrap or an encryption is addressed to is the operator's last
-        // chance to stop one they cannot undo, so the fingerprint is shown,
-        // not summarised away.
-        StepFact::WrapRecipientRecorded {
-            source,
-            fingerprint,
-            declared,
-            ..
-        } => Some((
-            Icon::Info,
-            if *declared {
-                format!("Recipient {source} matches the declared {fingerprint}")
-            } else {
-                format!("Recipient {source} is {fingerprint}, undeclared")
-            },
-        )),
+        StepFact::WrapRecipientRecorded { .. } => wrap_recipient(fact),
         StepFact::KeyAttested { .. } => key_attested(fact),
         // `StepFact` is `#[non_exhaustive]`, so this arm is unavoidable in a
         // crate downstream of the one defining it. A variant reaching it is a
@@ -135,6 +138,28 @@ pub fn fact_summary(fact: &StepFact) -> Option<(Icon, String)> {
         // mid-ceremony; give every new variant an arm above.
         _ => Some((Icon::Info, UNSUMMARISED.to_string())),
     }
+}
+
+/// Summarizes the recipient and its fingerprint for a wrap or encryption.
+fn wrap_recipient(fact: &StepFact) -> Option<(Icon, String)> {
+    let StepFact::WrapRecipientRecorded {
+        source,
+        fingerprint,
+        declared,
+        ..
+    } = fact
+    else {
+        return None;
+    };
+    let source = line(source);
+    Some((
+        Icon::Info,
+        if *declared {
+            format!("Recipient {source} matches the declared {fingerprint}")
+        } else {
+            format!("Recipient {source} is {fingerprint}, undeclared")
+        },
+    ))
 }
 
 /// A checked attestation: what it attests and how many requirements held, a
@@ -157,21 +182,24 @@ fn key_attested(fact: &StepFact) -> Option<(Icon, String)> {
         rite_model::AttestationAnchor::Trusted if met == total => (
             Icon::Checkmark,
             format!(
-                "Attestation {attestation} verified for {key}, {met} of {total} requirements met"
+                "Attestation {} verified for {key}, {met} of {total} requirements met",
+                line(attestation)
             ),
         ),
         rite_model::AttestationAnchor::Trusted => (
             Icon::Warning,
             format!(
-                "Attestation {attestation} for {key} chains to a trusted root, but only {met} of \
-                 {total} requirements met"
+                "Attestation {} for {key} chains to a trusted root, but only {met} of \
+                 {total} requirements met",
+                line(attestation)
             ),
         ),
         rite_model::AttestationAnchor::Rehearsal => (
             Icon::Warning,
             format!(
-                "Attestation {attestation} chains to the rehearsal root, which proves nothing; \
-                 requirements not exercised"
+                "Attestation {} chains to the rehearsal root, which proves nothing; \
+                 requirements not exercised",
+                line(attestation)
             ),
         ),
     })
@@ -186,13 +214,15 @@ fn key_attested(fact: &StepFact) -> Option<(Icon, String)> {
 #[must_use]
 pub fn signal_summary(signal: &UiSignal) -> Option<(Icon, String)> {
     match signal {
-        UiSignal::LogLine { icon, text, .. } => Some((*icon, text.clone())),
+        UiSignal::LogLine {
+            icon, text: log, ..
+        } => Some((*icon, text(log).to_string())),
         UiSignal::Progress {
             phase, fraction, ..
         } => {
             let text = match fraction {
-                Some(f) => format!("{phase}: {:>5.1}%", f * 100.0),
-                None => format!("{phase}…"),
+                Some(f) => format!("{}: {:>5.1}%", line(phase), f * 100.0),
+                None => format!("{}…", line(phase)),
             };
             Some((Icon::Spinner, text))
         }

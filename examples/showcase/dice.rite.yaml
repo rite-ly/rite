@@ -1,10 +1,11 @@
 version: "0.3"
 name: "Dice Entropy"
 description: |
-  Mix participant-supplied dice rolls into the ceremony seed, then issue a
-  certificate with a serial drawn from that seed. `rite verify` re-derives the
-  recorded entropy and serial from the transcript, so no one has to trust the
-  machine's randomness alone.
+  A witness rolls dice and adds the result to the ceremony entropy source.
+  The certificate serial is then drawn from that source. `rite verify`
+  re-derives the serial from the machine seed and the roll recorded in the
+  transcript. The roll affects only values drawn from the source: the key
+  comes from the OpenSSL backend's own random generator.
 
 backends:
   openssl:
@@ -13,12 +14,15 @@ backends:
 output:
   certificate:
     type: certificate
-    description: "Certificate with a serial derived from the ceremony seed"
+    description: "Certificate whose serial is drawn after the dice roll"
 
 roles:
   operator:
     name: "Operator"
     person: "Alice Smith"
+  witness:
+    name: "Witness"
+    person: "Ben Okafor"
 
 sections:
   ceremony:
@@ -26,10 +30,19 @@ sections:
     role: ${role.operator}
     steps:
       roll_dice:
+        # The witness supplies the roll, so neither the operator nor the
+        # machine chooses it. The roll goes into the public transcript, so it
+        # must never be a secret. It affects only values drawn after this
+        # step, so it comes before issue_cert. The instruction is shown at the
+        # prompt; the description prints the method in the script.
         action: gather_entropy
+        role: ${role.witness}
+        description: "Roll a die 10 times and enter the results in order."
         with:
           instruction: "Roll a die 10 times and enter the results in order (for example: 3 1 6 4 2 5 2 6 1 4)."
       generate_key:
+        # The OpenSSL backend generates the key with its own random generator.
+        # The roll does not affect it, and rite verify cannot re-check it.
         action: generate_key
         backend: openssl
         with:
@@ -44,6 +57,11 @@ sections:
           subject: "CN=Example,O=Example Org"
         creates: csr
       issue_cert:
+        # The serial is drawn here, from the seed that includes the roll. An
+        # entropy_drawn fact records it, and rite verify re-derives it. The
+        # backend_operation fact records the serial read back from the
+        # certificate. rite verify does not compare the two, so an auditor
+        # compares the drawn value with the certificate's serial.
         action: issue_certificate
         backend: openssl
         reads:

@@ -1,10 +1,10 @@
 # Ceremony entropy and verifiable randomness
 
-Every random value a ceremony consumes (a certificate serial, a nonce, a
-challenge) is drawn from one auditable source and recorded in the transcript,
-so `rite verify` can re-derive it and confirm it was not cherry-picked. This
+Rite derives public values such as certificate serials from a ceremony entropy
+source and records them in the transcript. Backends produce other random
+values, including key material, which `rite verify` cannot re-derive. This
 document specifies the `rite-kdf/v1` derivation so an independent verifier, in
-any language, can reproduce every value from the transcript alone.
+any language, can reproduce each drawn value from the transcript alone.
 
 ## Two kinds of randomness
 
@@ -14,6 +14,9 @@ any language, can reproduce every value from the transcript alone.
 - **Protocol values** (serials, nonces, challenges) must be fresh and
   unpredictable but are *not secret*. These are what the source derives,
   records, and lets `rite verify` re-check.
+
+Rite also uses the operating system's random source for the machine seed, run
+ID, and transcript salts.
 
 ## The source
 

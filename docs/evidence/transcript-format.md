@@ -79,7 +79,7 @@ Test vectors are in `rite_model::commitment` (the module example and `constructi
 Each fact gets a new salt from the operating system's random source. The salt hides a withheld
 fact. Without the salt, anyone with the leaf could test guesses of the fact against it. The salt
 never comes from the ceremony's entropy source because that source is public so `rite verify` can
-re-derive it.
+re-derive it. See [Randomness](randomness.md).
 
 ## Confidentiality levels
 
@@ -189,7 +189,8 @@ the fact instead of reading it. `rite verify` reports the count with its result.
 `rite verify` accepts a run directory, a transcript file, or an evidence bundle. It checks:
 
 - The header and that every line's `leaf` and `chain` recompute, up to the fingerprint it prints.
-- Every drawn entropy value re-derives from the recorded seed and contributions.
+- Every drawn entropy value re-derives from the recorded seed and contributions (see
+  [Randomness](randomness.md)).
 - Each artifact present against its recorded digest, and each wrapped key against what the
   transcript says produced it.
 - For a bundle, the index, the definition against the digest recorded by `ceremony_started`, and,

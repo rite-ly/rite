@@ -14,6 +14,8 @@ test of the `rite` crate generates it from the command definitions and fails whe
   link. Owners of facts several pages need:
   - confidentiality levels, withheld facts, and what `rite verify` proves:
     [Transcripts](../evidence/transcript-format.md);
+  - the kinds of randomness, their sources, and which ones `rite verify` re-derives:
+    [Randomness](../evidence/randomness.md);
   - bundle layout and disclosure: [Evidence bundles](../evidence/evidence-bundles.md);
   - the `paper32` format and row-by-row entry: [Secret sharing](../actions/secret-sharing.md);
   - typing values, the `bip39` format included: [Manual entry](../actions/manual-entry.md);

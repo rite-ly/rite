@@ -72,7 +72,8 @@ as 9-of-20. Accepted examples include 2-of-100, 3-of-85, 4-of-40, 5-of-26, and 8
 exceeds the limit.
 
 A split needs randomness from the step's backend, so `split_secret` names a backend. A biased draw
-would leak the secret. The backend supplies randomness as it does for a generated key. Rite
+would leak the secret. The backend supplies randomness as it does for a generated key. Rite never
+draws it from the ceremony entropy source. See [Randomness](../evidence/randomness.md). Rite
 implements the arithmetic in one file intended to be read in full. See [Cryptographic
 dependencies](https://github.com/rite-ly/rite/blob/main/docs/development/cryptographic-dependencies.md)
 for why Rite does not take this primitive from a provider.

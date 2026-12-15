@@ -34,7 +34,7 @@ pub use crypto::{
     KeyPolicyParams, KeyUsage, SignDataParams, UnwrapKeyParams, VerifySignatureParams,
     WrapKeyParams,
 };
-pub use entropy::GatherEntropyParams;
+pub use entropy::{DEFAULT_ENTROPY_INSTRUCTION, GatherEntropyParams};
 pub use entry::EntryParams;
 pub use extensions::{
     AltName, AuthorityInfoAccess, BasicConstraints, CertificateExtensions, CertificatePolicy,

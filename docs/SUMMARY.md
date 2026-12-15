@@ -25,7 +25,7 @@ Writing it means adding the file there and moving the path into the link.
 # Actions
 
 - [Human steps and checks]() <!-- actions/human-steps.md -->
-- [Entropy]() <!-- actions/entropy.md -->
+- [Entropy](actions/entropy.md)
 - [Manual entry](actions/manual-entry.md)
 - [Key generation](actions/key-generation.md)
 - [Signatures](actions/signatures.md)
@@ -55,6 +55,7 @@ Writing it means adding the file there and moving the path into the link.
 
 - [Trust boundaries]() <!-- evidence/trust-boundaries.md -->
 - [Transcripts](evidence/transcript-format.md)
+- [Randomness](evidence/randomness.md)
 - [Evidence bundles](evidence/evidence-bundles.md)
 - [Reports]() <!-- evidence/reports.md -->
 

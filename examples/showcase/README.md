@@ -29,9 +29,11 @@ prompts on a transient failure. See [the retry model](../../docs/writing/error-h
 
 ### `dice.rite.yaml`
 
-A participant mixes physical dice rolls into the ceremony seed, and a
-certificate serial is drawn from that seed. `rite verify` re-derives the seed,
-the dice contribution, and the serial from the transcript.
+A witness adds a dice roll to the ceremony entropy source, and the certificate
+serial is drawn from that source afterward. `rite verify` re-derives the drawn
+serial from the machine seed and the roll recorded in the transcript. The roll does not affect
+the key, which comes from the OpenSSL backend. See
+[Randomness](../../docs/evidence/randomness.md).
 
 ### `sign_and_verify.rite.yaml`
 

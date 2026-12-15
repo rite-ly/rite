@@ -72,11 +72,14 @@ still records the step's fact, and Rite keeps no CSR artifact.
     entries stay in place.
 - **Creates:** a certificate (optional).
 - **Backends:** the backend holding `signing_key` signs the certificate.
-- **Transcript:** a public `backend_operation` fact recording:
-  - The profile, its `standard`, the validity as given (or `validity_days`), and
-    `outlive_issuer` when set.
-  - The extensions given in the step and any `csr_extensions_dropped` value.
-  - What the signed certificate says.
+- **Transcript:**
+  - A public `entropy_drawn` fact recording the serial drawn from the ceremony entropy source (see
+    [Randomness](../evidence/randomness.md)).
+  - A public `backend_operation` fact recording:
+    - The profile, its `standard`, the validity as given (or `validity_days`), and
+      `outlive_issuer` when set.
+    - The extensions given in the step and any `csr_extensions_dropped` value.
+    - What the signed certificate says.
 
 See [Transcript format](../evidence/transcript-format.md).
 

@@ -2021,6 +2021,7 @@ name = "rite"
 version = "0.11.0"
 dependencies = [
  "assert_cmd",
+ "base16ct",
  "clap",
  "clap_complete",
  "crossbeam-channel",

@@ -1,10 +1,10 @@
 # Ceremony entropy and verifiable randomness
 
-Every random value a ceremony consumes (a certificate serial, a nonce, a
-challenge) is drawn from one auditable source and recorded in the transcript,
-so `rite verify` can re-derive it and confirm it was not cherry-picked. This
+Rite derives public values such as certificate serials from a ceremony entropy
+source and records them in the transcript. Backends produce other random
+values, including key material, which `rite verify` cannot re-derive. This
 document specifies the `rite-kdf/v1` derivation so an independent verifier, in
-any language, can reproduce every value from the transcript alone.
+any language, can reproduce each drawn value from the transcript alone.
 
 ## Two kinds of randomness
 
@@ -14,6 +14,9 @@ any language, can reproduce every value from the transcript alone.
 - **Protocol values** (serials, nonces, challenges) must be fresh and
   unpredictable but are *not secret*. These are what the source derives,
   records, and lets `rite verify` re-check.
+
+Rite also uses the operating system's random source for the machine seed, run
+ID, and transcript salts.
 
 ## The source
 
@@ -97,6 +100,10 @@ where bytes appear:
    `HKDF-Expand(seed_epoch, info, len)` from the recorded path, taking `len`
    from the recorded value's byte length, and confirm it equals the recorded
    value.
+4. For each `issue_certificate` operation, find the `cert-serial` draw of the
+   same step and compare it, as an unsigned number, with the `serial` the
+   operation records and with the serial of the certificate file the step
+   wrote, when the file is present. A missing draw or a different value fails.
 
 A tampered seed, contribution, path, or value fails the check, as does a fact
 stream the runtime could never have produced (a re-seed, an epoch skip, a

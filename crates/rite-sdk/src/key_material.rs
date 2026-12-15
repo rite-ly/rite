@@ -445,9 +445,7 @@ impl CertificateDer {
     /// Returns [`BackendError::InvalidKeyFormat`] when the bytes are not an
     /// X.509 certificate.
     pub fn new(der: Vec<u8>) -> Result<Self, BackendError> {
-        Certificate::from_der(&der).map_err(|e| {
-            BackendError::InvalidKeyFormat(format!("not an X.509 certificate: {e}"))
-        })?;
+        parse_certificate(&der)?;
         Ok(Self(der))
     }
 
@@ -534,6 +532,24 @@ impl CertificateDer {
         certificate_public_key(&self.0)
     }
 
+    /// The serial number's content octets, as the certificate encodes them.
+    ///
+    /// DER writes an INTEGER in its fewest octets, with a zero octet in front
+    /// when the high bit is set, so these octets are not a fixed width:
+    /// compare them as a number.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`BackendError::InvalidKeyFormat`] when the bytes no longer
+    /// parse as a certificate.
+    pub fn serial_number(&self) -> Result<Vec<u8>, BackendError> {
+        Ok(parse_certificate(&self.0)?
+            .tbs_certificate()
+            .serial_number()
+            .as_bytes()
+            .to_vec())
+    }
+
     /// The subject key identifier, if the certificate carries one: the name
     /// the holder's tools look for when a container is addressed to it.
     ///
@@ -546,10 +562,7 @@ impl CertificateDer {
     /// Returns [`BackendError::InvalidKeyFormat`] when the extension is there
     /// and does not decode.
     pub fn subject_key_identifier(&self) -> Result<Option<Vec<u8>>, BackendError> {
-        let certificate = Certificate::from_der(&self.0).map_err(|e| {
-            BackendError::InvalidKeyFormat(format!("not an X.509 certificate: {e}"))
-        })?;
-        certificate
+        parse_certificate(&self.0)?
             .tbs_certificate()
             .get_extension::<SubjectKeyIdentifier>()
             .map(|found| found.map(|(_, identifier)| identifier.0.as_bytes().to_vec()))
@@ -561,15 +574,19 @@ impl CertificateDer {
     }
 }
 
+/// Parse certificate DER, with the error every reader here reports.
+fn parse_certificate(der: &[u8]) -> Result<Certificate, BackendError> {
+    Certificate::from_der(der)
+        .map_err(|e| BackendError::InvalidKeyFormat(format!("not an X.509 certificate: {e}")))
+}
+
 /// Read the subject public key out of certificate DER.
 ///
 /// Takes bytes rather than a [`CertificateDer`] so a caller that only wants the
 /// key does not have to build, and validate, a certificate wrapper it will drop
 /// on the next line.
 fn certificate_public_key(der: &[u8]) -> Result<PublicKeyDer, BackendError> {
-    let certificate = Certificate::from_der(der)
-        .map_err(|e| BackendError::InvalidKeyFormat(format!("not an X.509 certificate: {e}")))?;
-    let spki = certificate
+    let spki = parse_certificate(der)?
         .tbs_certificate()
         .subject_public_key_info()
         .to_der()
@@ -966,6 +983,16 @@ mod tests {
                 expected
             );
         }
+    }
+
+    #[test]
+    fn reads_the_serial_number_of_a_certificate() {
+        let certificate = CertificateDer::new(vectors::CERTIFICATE.to_vec()).unwrap();
+        // `openssl x509 -serial` on the vector.
+        assert_eq!(
+            base16ct::lower::encode_string(&certificate.serial_number().unwrap()),
+            "6f09b22b460a9e8f5e8bfea6a0ba04b504c967f4"
+        );
     }
 
     #[test]

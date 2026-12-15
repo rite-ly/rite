@@ -133,6 +133,29 @@ fn gather_entropy_completes_with_a_contribution() {
     result.expect("a non-empty contribution is folded and the step completes");
 }
 
+#[test]
+fn gather_entropy_asks_with_the_default_when_the_instruction_is_blank() {
+    let mut harness = ReporterHarness::new();
+    harness.enqueue_response(Response::Text("3 1 4 1 5 9 2 6".to_string()));
+    let state = make_state();
+    let step = bare_step("entropy");
+
+    {
+        let ctx = state.handler_context();
+        let mut reporter = harness.reporter(step.id.clone());
+        let params = serde_json::json!({ "instruction": "  " });
+        GatherEntropyAction
+            .execute(&step, &ctx, &params, &mut reporter, None)
+            .expect("the step completes");
+    }
+
+    assert!(
+        harness
+            .logged()
+            .contains(&rite_model::params::DEFAULT_ENTROPY_INSTRUCTION.to_string())
+    );
+}
+
 // ── typed entry ─────────────────────────────────────────────────────────────
 
 /// A step that creates `produces` and reads nothing, as an entry step does.

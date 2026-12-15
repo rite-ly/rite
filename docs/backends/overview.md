@@ -32,7 +32,7 @@ steps:
 | `piv` | The PIV application of a smart card | [PIV](piv.md) |
 | `yubikey` | A YubiKey's PIV application, with the YubiKey extensions | [YubiKey](yubikey.md) |
 | `pkcs11` | A token reached through its vendor's PKCS#11 module | [PKCS#11 tokens](#pkcs11-tokens) |
-| `mock` | Software keys from a fixed seed, for tests and dry runs | |
+| `mock` | Mock backend for tests and dry runs | |
 
 `rite check` refuses providers outside this list. The `piv` and `yubikey` providers need a build
 with PC/SC support. Every release build includes it except the static musl Linux archives (see
@@ -94,8 +94,8 @@ itself as hardware, and the module's digest. It does not record the module path.
 ## Dry runs
 
 `rite run --dry-run` replaces every backend with the `mock` provider. A definition written for a
-YubiKey can then be rehearsed without one. The mock generates keys from a fixed seed and answers
-PIN prompts. Its output is not evidence about a real device.
+YubiKey can then be rehearsed without one. The mock delegates key generation to an embedded
+OpenSSL backend and answers PIN prompts. Its output is not evidence about a real device.
 
 ## What the transcript records
 

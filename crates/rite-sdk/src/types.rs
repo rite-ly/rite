@@ -2608,15 +2608,6 @@ impl Provider {
         matches!(self, Provider::Piv | Provider::Yubikey)
     }
 
-    /// Whether the device behind it signs statements about its own keys.
-    ///
-    /// A standard PIV card has no attestation; a YubiKey does. The mock
-    /// attests under a rehearsal root so a rehearsal walks the step.
-    #[must_use]
-    pub const fn attests(self) -> bool {
-        matches!(self, Provider::Yubikey | Provider::Mock)
-    }
-
     /// Whether the backend can delete a key it holds.
     ///
     /// Standard PIV has no command for it: a slot is overwritten, or the
@@ -2625,6 +2616,15 @@ impl Provider {
     /// store exists. The mock deletes, so a rehearsal walks the step.
     #[must_use]
     pub const fn deletes_keys(self) -> bool {
+        matches!(self, Provider::Openssl | Provider::Mock)
+    }
+
+    /// Whether the backend can import a key from its bytes.
+    ///
+    /// The PIV and YubiKey backends do not implement it. A PKCS#11 token has
+    /// no key store yet. The mock imports, so a rehearsal walks the step.
+    #[must_use]
+    pub const fn imports_keys(self) -> bool {
         matches!(self, Provider::Openssl | Provider::Mock)
     }
 }

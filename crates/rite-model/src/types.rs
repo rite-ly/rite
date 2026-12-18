@@ -5,6 +5,8 @@ use std::collections::HashMap;
 use std::fmt;
 use std::sync::OnceLock;
 
+use rite_sdk::Capability;
+
 /// Ceremony metadata (name and optional description).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Metadata {
@@ -581,6 +583,45 @@ pub struct ActionSpec {
     /// none. One kind but for an action whose `with:` decides between them,
     /// as `enter_value` makes text, or bytes when it decodes an encoding.
     pub creates: &'static [ArtifactKind],
+    /// What the backend the step names must be able to do, empty when the
+    /// action uses none. Every need applies; see [`BackendNeed`].
+    pub needs: &'static [BackendNeed],
+}
+
+/// One capability an action needs of its step's backend.
+///
+/// Data rather than a function of the step, so a description of an action
+/// that does not come from this crate can carry it too. What the inputs'
+/// algorithms would narrow, as which of `decrypt_data`'s three paths a key
+/// takes, stays a choice between capabilities here.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct BackendNeed {
+    /// The backend must have at least one of these.
+    pub any_of: &'static [rite_sdk::Capability],
+    /// The input that brings the need, for an action whose paths differ in
+    /// what they ask of the backend; `None` when every step has it.
+    pub when_reads: Option<&'static str>,
+}
+
+impl BackendNeed {
+    /// A need every step of the action has.
+    #[must_use]
+    pub const fn always(any_of: &'static [rite_sdk::Capability]) -> Self {
+        Self {
+            any_of,
+            when_reads: None,
+        }
+    }
+
+    /// A need only a step naming `input` in its `reads:` has.
+    #[must_use]
+    pub const fn when_reads(input: &'static str, any_of: &'static [rite_sdk::Capability]) -> Self {
+        Self {
+            any_of,
+            when_reads: Some(input),
+        }
+    }
 }
 
 /// What an action requires of its step's `reads:` map.
@@ -821,6 +862,41 @@ const SHARE_OR_BYTES: Accepts = Accepts {
     key_use: KeyUse::Private,
 };
 
+/// A backend that generates, imports and exports keys.
+const KEY_STORE: &[BackendNeed] = &[BackendNeed::always(&[Capability::KeyStore])];
+/// A backend that signs.
+const SIGN: &[BackendNeed] = &[BackendNeed::always(&[Capability::Sign])];
+/// A backend that wraps and unwraps keys.
+const KEY_TRANSPORT: &[BackendNeed] = &[BackendNeed::always(&[Capability::KeyTransport])];
+/// A backend that verifies inside its boundary.
+const VERIFY: &[BackendNeed] = &[BackendNeed::always(&[Capability::Verify])];
+/// A PIV device, whose PIN or management key a credential is.
+const PIV: &[BackendNeed] = &[BackendNeed::always(&[Capability::Piv])];
+/// A device that attests its keys.
+const ATTEST: &[BackendNeed] = &[BackendNeed::always(&[Capability::Attest])];
+/// A device that stores certificates.
+const CERT_STORE: &[BackendNeed] = &[BackendNeed::always(&[Capability::CertStore])];
+/// A key the backend holds protects the data key; or the content key is drawn
+/// from the backend and sealed to a recipient in software.
+const ENCRYPT: &[BackendNeed] = &[
+    BackendNeed::when_reads("encryption_key", &[Capability::KeyTransport]),
+    BackendNeed::when_reads("recipient", &[Capability::Random]),
+];
+/// One of the three ways a backend opens a content key, which the key's
+/// algorithm decides: unwrap under a symmetric key, decrypt under RSA, agree
+/// under EC.
+const DECRYPT: &[BackendNeed] = &[BackendNeed::always(&[
+    Capability::KeyTransport,
+    Capability::KeyDecrypt,
+    Capability::KeyAgreement,
+])];
+/// The polynomial's coefficients are drawn from the backend, and a key it
+/// holds is exported from it to be split.
+const SPLIT: &[BackendNeed] = &[
+    BackendNeed::always(&[Capability::Random]),
+    BackendNeed::when_reads("key", &[Capability::KeyTransport]),
+];
+
 impl ReadsContract {
     /// The contract of an action that constrains its inputs in neither way.
     pub const NONE: Self = Self::required(&[]);
@@ -945,6 +1021,7 @@ impl ActionType {
                 backend: BackendUsage::Unused,
                 reads: ReadsContract::NONE,
                 creates: &[],
+                needs: &[],
             },
             ActionType::Reveal => ActionSpec {
                 backend: BackendUsage::Unused,
@@ -954,6 +1031,7 @@ impl ActionType {
                     accepts: SHARE_OR_BYTES,
                 }]),
                 creates: &[],
+                needs: &[],
             },
             ActionType::EnterValue => ActionSpec {
                 backend: BackendUsage::Unused,
@@ -962,16 +1040,19 @@ impl ActionType {
                     ArtifactKind::File(FileKind::Text),
                     ArtifactKind::File(FileKind::Bytes),
                 ],
+                needs: &[],
             },
             ActionType::EnterSecret => ActionSpec {
                 backend: BackendUsage::Unused,
                 reads: ReadsContract::NONE,
                 creates: &[ArtifactKind::File(FileKind::Secret)],
+                needs: &[],
             },
             ActionType::GenerateKey => ActionSpec {
                 backend: BackendUsage::Required,
                 reads: ReadsContract::NONE,
                 creates: &[ArtifactKind::BackendKey],
+                needs: KEY_STORE,
             },
             ActionType::WrapKey => ActionSpec {
                 backend: BackendUsage::Required,
@@ -998,6 +1079,7 @@ impl ActionType {
                     single: None,
                 },
                 creates: &[ArtifactKind::File(FileKind::WrappedKey)],
+                needs: KEY_TRANSPORT,
             },
             ActionType::UnwrapKey => ActionSpec {
                 backend: BackendUsage::Required,
@@ -1016,6 +1098,7 @@ impl ActionType {
                     },
                 ]),
                 creates: &[ArtifactKind::BackendKey],
+                needs: KEY_TRANSPORT,
             },
             ActionType::ImportKey => ActionSpec {
                 backend: BackendUsage::Required,
@@ -1050,6 +1133,7 @@ impl ActionType {
                     single: None,
                 },
                 creates: &[ArtifactKind::BackendKey],
+                needs: KEY_STORE,
             },
             ActionType::EncryptData => ActionSpec {
                 backend: BackendUsage::Required,
@@ -1076,6 +1160,7 @@ impl ActionType {
                     single: None,
                 },
                 creates: &[ArtifactKind::File(FileKind::EncryptedData)],
+                needs: ENCRYPT,
             },
             ActionType::DecryptData => ActionSpec {
                 backend: BackendUsage::Required,
@@ -1099,6 +1184,7 @@ impl ActionType {
                     },
                 ]),
                 creates: &[ArtifactKind::File(FileKind::Secret)],
+                needs: DECRYPT,
             },
             ActionType::SplitSecret => ActionSpec {
                 backend: BackendUsage::Required,
@@ -1120,6 +1206,7 @@ impl ActionType {
                     single: None,
                 },
                 creates: &[ArtifactKind::Shares],
+                needs: SPLIT,
             },
             ActionType::CombineShares => ActionSpec {
                 backend: BackendUsage::Unused,
@@ -1140,21 +1227,25 @@ impl ActionType {
                     single: None,
                 },
                 creates: &[ArtifactKind::File(FileKind::Secret)],
+                needs: &[],
             },
             ActionType::EnterShare => ActionSpec {
                 backend: BackendUsage::Unused,
                 reads: ReadsContract::NONE,
                 creates: &[ArtifactKind::Share],
+                needs: &[],
             },
             ActionType::ExportPublic => ActionSpec {
                 backend: BackendUsage::Required,
                 reads: ReadsContract::single(BACKEND_KEY),
                 creates: &[ArtifactKind::File(FileKind::PublicKey)],
+                needs: KEY_STORE,
             },
             ActionType::DeleteKey => ActionSpec {
                 backend: BackendUsage::Required,
                 reads: ReadsContract::single(BACKEND_KEY),
                 creates: &[],
+                needs: KEY_STORE,
             },
             ActionType::SignData => ActionSpec {
                 backend: BackendUsage::Required,
@@ -1169,6 +1260,7 @@ impl ActionType {
                     },
                 ]),
                 creates: &[ArtifactKind::File(FileKind::Signature)],
+                needs: SIGN,
             },
             ActionType::VerifySignature => ActionSpec {
                 backend: BackendUsage::SoftwareUnlessNamed,
@@ -1194,6 +1286,7 @@ impl ActionType {
                     },
                 ]),
                 creates: &[],
+                needs: VERIFY,
             },
             // A credential opens a session and makes nothing. A held
             // credential's value comes from an artifact, as `value`.
@@ -1211,6 +1304,7 @@ impl ActionType {
                     ..ReadsContract::NONE
                 },
                 creates: &[],
+                needs: PIV,
             },
 
             // The key is named, not used: attesting needs no PIN.
@@ -1221,6 +1315,7 @@ impl ActionType {
                     accepts: NAMED_BACKEND_KEY,
                 }]),
                 creates: &[ArtifactKind::File(FileKind::Attestation)],
+                needs: ATTEST,
             },
             // Only the public half of `key` is compared, so no device is
             // asked for anything.
@@ -1251,11 +1346,13 @@ impl ActionType {
                     single: None,
                 },
                 creates: &[],
+                needs: &[],
             },
             ActionType::PivReadCertificate => ActionSpec {
                 backend: BackendUsage::Required,
                 reads: ReadsContract::NONE,
                 creates: &[ArtifactKind::File(FileKind::Certificate)],
+                needs: CERT_STORE,
             },
             ActionType::IssueCertificate => ActionSpec {
                 backend: BackendUsage::Required,
@@ -1294,6 +1391,7 @@ impl ActionType {
                     single: None,
                 },
                 creates: &[ArtifactKind::File(FileKind::Certificate)],
+                needs: SIGN,
             },
             ActionType::GenerateCsr => ActionSpec {
                 backend: BackendUsage::Required,
@@ -1302,6 +1400,7 @@ impl ActionType {
                     accepts: BACKEND_KEY,
                 }]),
                 creates: &[ArtifactKind::File(FileKind::Csr)],
+                needs: SIGN,
             },
         }
     }

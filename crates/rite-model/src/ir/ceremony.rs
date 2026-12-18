@@ -173,6 +173,26 @@ pub struct Step {
     pub retry: RetryPolicy,
 }
 
+impl Step {
+    /// What this step needs of its backend: for each need of its action that
+    /// applies to it, the capabilities of which the backend must have one.
+    ///
+    /// A need tied to an input applies when the step's `reads:` names it, so
+    /// the path the author chose decides, as it does at run time.
+    pub fn backend_needs(&self) -> impl Iterator<Item = &'static [rite_sdk::Capability]> + '_ {
+        let named = self.reads_resolved.as_ref().and_then(StepInputs::as_named);
+        self.action
+            .spec()
+            .needs
+            .iter()
+            .filter(move |need| {
+                need.when_reads
+                    .is_none_or(|input| named.is_some_and(|inputs| inputs.contains_key(input)))
+            })
+            .map(|need| need.any_of)
+    }
+}
+
 /// How the runtime treats a transient (retriable) failure of a step.
 ///
 /// Rite ceremonies always have a human at the console, so the default is to

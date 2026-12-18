@@ -23,7 +23,7 @@ use rite_model::{
     PostCeremonyDuty, RetryPolicy, Role, RoleId, Section, SectionId, Step, StepId, StepInputs,
     SymbolTable,
 };
-use rite_sdk::KeyAlgorithm;
+use rite_sdk::{Capability, KeyAlgorithm};
 use std::collections::{HashMap, HashSet};
 
 /// Schema versions this resolver understands.
@@ -1343,10 +1343,15 @@ impl ResolveContext {
         })
     }
 
-    /// Refuse an `attest_key` or `delete_key` step on a backend whose
-    /// provider cannot do it, until backends answer capability queries. A
-    /// dry run swaps in the mock, which can, so only this check stops a
-    /// rehearsal passing a step the real run would fail.
+    /// Refuse a step whose backend's provider lacks a capability its action
+    /// needs, as `attest_key` on a backend that does not attest, and a
+    /// `delete_key` or `import_key` on a provider whose key store cannot
+    /// delete or import.
+    ///
+    /// The provider answers without a device, so this holds for every build;
+    /// whether the device itself offers a capability is asked when it is
+    /// bound. A dry run swaps in the mock, which has them all, so only this
+    /// check stops a rehearsal passing a step the real run would fail.
     fn check_backend_capabilities(
         &mut self,
         execution_plan: &[Step],
@@ -1356,19 +1361,36 @@ impl ResolveContext {
             let Some(backend) = step.backend.as_deref() else {
                 continue;
             };
-            let Some(provider) = backends.get(backend).map(|config| config.provider) else {
+            let Some(config) = backends.get(backend) else {
                 continue;
             };
+            let provider = config.provider;
+            for needs in step.backend_needs() {
+                if !needs.iter().any(|&need| provider.can(need)) {
+                    self.errors.push(ResolveError::BackendLacksCapability {
+                        step: step.id.clone(),
+                        action: step.action,
+                        backend: backend.to_string(),
+                        provider,
+                        needs,
+                    });
+                }
+            }
+            // Support inside the key store capability, which a provider
+            // states on its own until capabilities carry it.
+            if !provider.can(Capability::KeyStore) {
+                continue;
+            }
             match step.action {
-                ActionType::AttestKey if !provider.attests() => {
-                    self.errors.push(ResolveError::BackendCannotAttest {
+                ActionType::DeleteKey if !provider.deletes_keys() => {
+                    self.errors.push(ResolveError::BackendCannotDeleteKeys {
                         step: step.id.clone(),
                         backend: backend.to_string(),
                         provider,
                     });
                 }
-                ActionType::DeleteKey if !provider.deletes_keys() => {
-                    self.errors.push(ResolveError::BackendCannotDeleteKeys {
+                ActionType::ImportKey if !provider.imports_keys() => {
+                    self.errors.push(ResolveError::BackendCannotImportKeys {
                         step: step.id.clone(),
                         backend: backend.to_string(),
                         provider,

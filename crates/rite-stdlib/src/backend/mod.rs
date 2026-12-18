@@ -505,4 +505,25 @@ mod tests {
             [MOCK_ATTESTATION_ROOT]
         );
     }
+
+    /// What `rite check` says a provider can do is what its backend offers
+    /// once created, for every provider created without a device.
+    #[cfg(feature = "openssl")]
+    #[test]
+    fn a_provider_declares_what_its_backend_offers() {
+        for provider in [Provider::Mock, Provider::Openssl] {
+            let config = BackendConfig {
+                provider,
+                extra: serde_json::json!({}),
+            };
+            let mut backend = create_backend("b".to_string(), &config).unwrap();
+            for &capability in rite_sdk::Capability::ALL {
+                assert_eq!(
+                    capability.offered_by(backend.as_mut()),
+                    provider.can(capability),
+                    "{provider}: {capability:?}"
+                );
+            }
+        }
+    }
 }

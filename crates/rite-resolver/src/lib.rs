@@ -1754,8 +1754,8 @@ sections:
             );
             assert!(
                 found.iter().any(|m| m
-                    == "Step 'attest' asks backend 'software' to attest a key, and provider \
-                        'openssl' does not attest keys"),
+                    == "Step 'attest' runs attest_key on backend 'software', and provider \
+                        'openssl' cannot attest its keys"),
                 "{found:?}"
             );
 
@@ -1767,7 +1767,7 @@ sections:
             assert!(
                 messages(&piv)
                     .iter()
-                    .any(|m| m.contains("provider 'piv' does not attest")),
+                    .any(|m| m.contains("provider 'piv' cannot attest its keys")),
                 "{:?}",
                 messages(&piv)
             );
@@ -1799,6 +1799,52 @@ sections:
                     )),
                     "{:?}",
                     messages(&on_card)
+                );
+            }
+        }
+
+        /// A key is imported only on a provider that can import one, for the
+        /// same reason.
+        #[test]
+        fn refuses_importing_on_a_provider_that_cannot() {
+            let on = |provider: &str| {
+                format!(
+                    r#"
+version: "0.3"
+name: "Import"
+roles: {{}}
+backends:
+  token:
+    provider: {provider}
+materials:
+  raw:
+    type: secret
+    path: key.bin
+sections:
+  main:
+    steps:
+      import:
+        action: import_key
+        backend: token
+        reads:
+          key_material: "${{artifact.raw}}"
+        with:
+          algorithm: AES-256
+        creates: kek
+"#
+                )
+            };
+            for provider in ["mock", "openssl"] {
+                assert_eq!(messages(&on(provider)), Vec::<String>::new());
+            }
+            for provider in ["piv", "yubikey"] {
+                let found = messages(&on(provider));
+                assert!(
+                    found.contains(&format!(
+                        "Step 'import' asks backend 'token' to import a key, and provider \
+                         '{provider}' cannot import keys"
+                    )),
+                    "{found:?}"
                 );
             }
         }
@@ -1880,6 +1926,52 @@ sections:
             );
             let bytes = messages(&(attested("bytes") + VERIFY));
             assert!(bytes.iter().any(|m| m.contains("'roots'")), "{bytes:?}");
+        }
+
+        /// A step is refused on a backend whose provider lacks what its
+        /// action needs on the path the step takes, and passes where one of
+        /// the action's alternatives is there.
+        #[test]
+        fn refuses_a_step_its_provider_cannot_run() {
+            let steps = r#"      split:
+        action: split_secret
+        backend: token
+        with:
+          threshold: 2
+          shares: 3
+        reads:
+          key: "${artifact.signing_key}"
+        creates: shares
+      open:
+        action: decrypt_data
+        backend: token
+        reads:
+          encrypted_data: "${artifact.manifest}"
+          decryption_key: "${artifact.signing_key}"
+        creates: opened
+"#;
+            let yaml = on_card(DECLARED, "token") + steps;
+            let refused: Vec<String> = messages(&yaml)
+                .into_iter()
+                .filter(|m| m.contains("cannot"))
+                .collect();
+            assert_eq!(
+                refused,
+                [
+                    "Step 'split' runs split_secret on backend 'token', and provider 'yubikey' \
+                     cannot draw random bytes",
+                    "Step 'split' runs split_secret on backend 'token', and provider 'yubikey' \
+                     cannot wrap and unwrap keys",
+                ]
+            );
+
+            // The mock stands in for every provider and has every capability.
+            let mock = ceremony(DECLARED, "        backend: token") + steps;
+            assert!(
+                messages(&mock).iter().all(|m| !m.contains("cannot")),
+                "{:?}",
+                messages(&mock)
+            );
         }
 
         /// A key a step makes on the card, then signs with.
@@ -2335,7 +2427,6 @@ sections:
             let yaml = MADE_ON_CARD.to_string()
                 + r#"      check:
         action: verify_signature
-        backend: token
         reads:
           key: "${artifact.key}"
           data: "${artifact.manifest}"

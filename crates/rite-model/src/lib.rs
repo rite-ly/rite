@@ -57,10 +57,10 @@ pub use rite_sdk::{DigestFormatError, Sha256Digest};
 pub use safe_path::{PathSafetyError, confine, is_safe_component, safe_join, validate_component};
 
 pub use types::{
-    Accepts, ActionSpec, ActionType, ArtifactKind, BackendUsage, CertProfile, DutyType, FileKind,
-    KeyUse, ListInput, Metadata, ParameterType, ReadInput, ReadsContract, SharingScheme,
-    UnknownCertProfile, UnknownSharingScheme, View, derive_role_name, derive_step_name, role_type,
-    share_index,
+    Accepts, ActionSpec, ActionType, ArtifactKind, BackendNeed, BackendUsage, CertProfile,
+    DutyType, FileKind, KeyUse, ListInput, Metadata, ParameterType, ReadInput, ReadsContract,
+    SharingScheme, UnknownCertProfile, UnknownSharingScheme, View, derive_role_name,
+    derive_step_name, role_type, share_index,
 };
 
 pub use ir::{

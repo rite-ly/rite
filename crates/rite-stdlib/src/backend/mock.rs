@@ -23,9 +23,10 @@
 
 use rite_sdk::{
     Attestation, AttestationBackend, Backend, BackendError, CertRef, CertStoreBackend,
-    KeyAlgorithm, KeyId, ManagementKey, ManagementKeyAlgorithm, ManagementSession, PinDefaults,
-    PivBackend, PivDeviceInfo, PivKeyOrigin, PivPinPolicy, PivSlot, PivSlotInfo, PivTouchPolicy,
-    PublicKeyDer, YubikeyBackend, YubikeySlotMetadata,
+    KeyAlgorithm, KeyId, LoginBackend, LoginReport, LoginState, ManagementKey,
+    ManagementKeyAlgorithm, ManagementSession, PinDefaults, PivBackend, PivDeviceInfo,
+    PivKeyOrigin, PivPinPolicy, PivSlot, PivSlotInfo, PivTouchPolicy, Presented, Provider,
+    PublicKeyDer, TriesLeft, YubikeyBackend, YubikeySlotMetadata,
 };
 
 #[cfg(feature = "openssl")]
@@ -85,6 +86,10 @@ fn slot_policy() -> KeyPolicy {
 pub struct MockBackend {
     name: String,
     seed: String,
+    /// The provider a dry run stands the mock in for, whose login it
+    /// answers as. `None` for a mock the ceremony declares, which answers as
+    /// a `YubiKey`.
+    rehearses: Option<Provider>,
     /// Embedded software backend that performs the real cryptographic work.
     #[cfg(feature = "openssl")]
     crypto: OpenSslBackend,
@@ -169,7 +174,16 @@ impl MockBackend {
             imported: std::collections::HashSet::new(),
             name,
             seed,
+            rehearses: None,
         }
+    }
+
+    /// Answer a login as a device of `provider` would, for a dry run of a
+    /// ceremony that declares it.
+    #[must_use]
+    pub fn rehearsing(mut self, provider: Provider) -> Self {
+        self.rehearses = Some(provider);
+        self
     }
 
     /// Hold a stand-in for each key a ceremony declares this backend already
@@ -283,6 +297,7 @@ impl Backend for MockBackend {
         as_random_mut: RandomBackend,
         as_attest_mut: AttestationBackend,
         as_certstore_mut: CertStoreBackend,
+        as_login_mut: LoginBackend,
         as_piv_mut: PivBackend,
         as_yubikey_mut: YubikeyBackend,
     );
@@ -556,6 +571,27 @@ impl CertStoreBackend for MockBackend {
     }
 }
 
+impl LoginBackend for MockBackend {
+    /// A PIV card's state, three tries left, or for a PKCS#11 token one that
+    /// says nothing: a rehearsal cannot know the bounds and flags of a token
+    /// it never opened.
+    fn login_state(&mut self) -> Result<LoginState, BackendError> {
+        Ok(match self.rehearses {
+            Some(Provider::Pkcs11) => LoginState {
+                pin_length: None,
+                tries: TriesLeft::Unknown,
+                must_change: false,
+            },
+            _ => LoginState::piv(3),
+        })
+    }
+
+    /// Accepts any credential, as it is presented.
+    fn login(&mut self, _presented: Presented<'_>) -> Result<LoginReport, BackendError> {
+        Ok(LoginReport::default())
+    }
+}
+
 impl PivBackend for MockBackend {
     // Every slot reports the one committed slot keypair, so both are P-256.
     // Declaring an algorithm the mock cannot then sign or read a certificate
@@ -649,6 +685,20 @@ mod tests {
         let fingerprint = backend.fingerprint();
         assert!(fingerprint.contains("my-backend"));
         assert!(fingerprint.contains("my-seed"));
+    }
+
+    /// A dry run of a token asks for a PIN of any length, since the mock
+    /// cannot know the token's bounds; a declared mock answers as a card.
+    #[test]
+    fn a_login_is_answered_as_the_rehearsed_provider_would() {
+        let mut card = MockBackend::new("token".to_string(), "seed".to_string());
+        assert_eq!(card.login_state().ok(), Some(LoginState::piv(3)));
+        let mut token =
+            MockBackend::new("hsm".to_string(), "seed".to_string()).rehearsing(Provider::Pkcs11);
+        let state = token.login_state().expect("the mock has a PIN");
+        assert_eq!(state.pin_length, None);
+        assert_eq!(state.tries, TriesLeft::Unknown);
+        assert!(token.login(Presented::Secret(b"1234")).is_ok());
     }
 
     /// The committed fixtures must describe one keypair, or a rehearsal that

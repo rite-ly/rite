@@ -46,19 +46,19 @@ by any backend. For `verify_signature`, omit `backend` or name an OpenSSL backen
 
 ## Operations by provider
 
-| Operation | `openssl` | `piv` | `yubikey` |
-|---|---|---|---|
-| Generate a key ([Key generation](../actions/key-generation.md)) | Every algorithm | No | RSA and ECDSA |
-| Sign | Yes | Yes | Yes |
-| Verify a signature | Yes | No | No |
-| Wrap, unwrap, or import a key ([Key wrapping](../actions/key-wrapping.md)) | Yes | No | No |
-| Encrypt data ([Data encryption](../actions/data-encryption.md)) | Yes | No | No |
-| Decrypt data | Yes | RSA and EC recipients | RSA and EC recipients |
-| Split a secret ([Secret sharing](../actions/secret-sharing.md)) | Yes | No | No |
-| Enter a PIN or management key | No | PIN | PIN and management key |
-| Read a slot certificate | No | Yes | Yes |
-| Attest a key | No | No | Yes |
-| Delete a key ([Key generation](../actions/key-generation.md#delete_key)) | Yes | No | No |
+| Operation | `openssl` | `piv` | `yubikey` | `pkcs11` |
+|---|---|---|---|---|
+| Generate a key ([Key generation](../actions/key-generation.md)) | Every algorithm | No | RSA and ECDSA | RSA and ECDSA |
+| Sign | Yes | Yes | Yes | Yes |
+| Verify a signature | Yes | No | No | No |
+| Wrap, unwrap, or import a key ([Key wrapping](../actions/key-wrapping.md)) | Yes | No | No | No |
+| Encrypt data ([Data encryption](../actions/data-encryption.md)) | Yes | No | No | No |
+| Decrypt data | Yes | RSA and EC recipients | RSA and EC recipients | No |
+| Split a secret ([Secret sharing](../actions/secret-sharing.md)) | Yes | No | No | No |
+| Enter a PIN or management key | No | PIN | PIN and management key | PIN |
+| Read a slot certificate | No | Yes | Yes | No |
+| Attest a key | No | No | Yes | No |
+| Delete a key ([Key generation](../actions/key-generation.md#delete_key)) | Yes | No | No | Yes |
 
 `rite check` rejects a step whose provider cannot perform its operation. For example, it rejects
 `split_secret` on a YubiKey, which cannot draw random bytes for the split. When `rite run` first
@@ -71,8 +71,10 @@ OpenSSL verifies the signature or wraps a key for backup.
 ## PKCS#11 tokens
 
 The `pkcs11` provider reaches a token through its vendor's PKCS#11 module, a library loaded at run
-time. It needs a build with the `pkcs11` feature, which no release build includes. No action uses
-a `pkcs11` backend's keys.
+time. It needs a build with the `pkcs11` feature, which no release build includes. `authenticate`
+logs in to the token with its user PIN (see [Authentication](../actions/authentication.md)).
+After login, the token generates, signs with, and deletes RSA and ECDSA key pairs. See the
+[SoftHSM root CA example](https://github.com/rite-ly/rite/blob/main/examples/pkcs11/root_ca_softhsm.rite.yaml).
 
 ```yaml
 backends:
@@ -91,16 +93,22 @@ backends:
   refuses a file with another digest.
 - `token_label` and `serial` select the token. The label is the one set when the token was
   initialized, not the backend's name. Write the serial as a quoted string. Without either, the
-  module must present exactly one initialized token.
+  module must present exactly one initialized token. `token_label` names the token; `label` names a
+  key on it (see [Key generation](../actions/key-generation.md#generate_key)).
 
 The `backend_bound` fact records the token's label, serial, and firmware, whether its slot reports
 itself as hardware, and the module's digest. It does not record the module path.
+
+When the slot does not report itself as hardware, `rite report` and `rite verify` say so. The module
+makes this claim, and Rite does not check it. A software token such as SoftHSM leaves the claim
+unset, and so do some network HSM clients. The module's digest identifies the library that answered.
 
 ## Dry runs
 
 `rite run --dry-run` replaces every backend with the `mock` provider. A definition written for a
 YubiKey can then be rehearsed without one. The mock delegates key generation to an embedded
-OpenSSL backend and answers PIN prompts. Its output is not evidence about a real device.
+OpenSSL backend and answers PIN prompts. For a `pkcs11` backend, it accepts a PIN of any
+length because it cannot know the token's limits. Its output is not evidence about a real device.
 
 ## What the transcript records
 

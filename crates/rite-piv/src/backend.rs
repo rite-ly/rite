@@ -8,8 +8,8 @@ use std::sync::{Mutex, MutexGuard};
 use rite_sdk::{
     AccessPolicy, AgreedSecret, Backend, BackendConfig, BackendError, CertRef, CertStoreBackend,
     KeyAgreementBackend, KeyDecryptBackend, KeyDeletion, KeyId, KeyMetadata, KeyProtection,
-    KeySpec, KeyStoreBackend, PivBackend, PivDeviceInfo, PivSlotInfo, PublicKeyDer, SignAlgorithm,
-    SignBackend,
+    KeySpec, KeyStoreBackend, LoginBackend, LoginReport, LoginState, PivBackend, PivDeviceInfo,
+    PivSlotInfo, Presented, PublicKeyDer, SignAlgorithm, SignBackend,
 };
 use zeroize::Zeroizing;
 
@@ -77,6 +77,7 @@ impl Backend for PivCardBackend {
         as_key_decrypt_mut: KeyDecryptBackend,
         as_certstore_mut: CertStoreBackend,
         as_piv_mut: PivBackend,
+        as_login_mut: LoginBackend,
     );
 }
 
@@ -198,6 +199,17 @@ impl CertStoreBackend for PivCardBackend {
         Err(BackendError::UnsupportedOperation(
             "PIV does not support certificate deletion".to_string(),
         ))
+    }
+}
+
+impl LoginBackend for PivCardBackend {
+    fn login_state(&mut self) -> Result<LoginState, BackendError> {
+        Ok(LoginState::piv(self.pin_retries()?))
+    }
+
+    fn login(&mut self, presented: Presented<'_>) -> Result<LoginReport, BackendError> {
+        self.verify_pin(presented.secret()?)?;
+        Ok(LoginReport::default())
     }
 }
 

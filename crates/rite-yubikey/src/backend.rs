@@ -12,8 +12,9 @@ use rite_sdk::{
     AccessPolicy, AgreedSecret, Attestation, AttestationBackend, AttestationFormat, Backend,
     BackendConfig, BackendError, CertRef, CertStoreBackend, CertificateDer, KeyAgreementBackend,
     KeyDecryptBackend, KeyDeletion, KeyId, KeyMetadata, KeyProtection, KeySpec, KeyStoreBackend,
-    ManagementKey, ManagementSession, PinDefaults, PivBackend, PivDeviceInfo, PivSlot, PivSlotInfo,
-    PublicKeyDer, SignAlgorithm, SignBackend, YubikeyBackend, YubikeySlotMetadata,
+    LoginBackend, LoginReport, LoginState, ManagementKey, ManagementSession, PinDefaults,
+    PivBackend, PivDeviceInfo, PivSlot, PivSlotInfo, Presented, PublicKeyDer, SignAlgorithm,
+    SignBackend, YubikeyBackend, YubikeySlotMetadata,
 };
 use zeroize::Zeroizing;
 
@@ -80,6 +81,7 @@ impl Backend for YubikeyDevice {
         as_certstore_mut: CertStoreBackend,
         as_piv_mut: PivBackend,
         as_yubikey_mut: YubikeyBackend,
+        as_login_mut: LoginBackend,
     );
 }
 
@@ -237,6 +239,17 @@ impl CertStoreBackend for YubikeyDevice {
         Err(BackendError::UnsupportedOperation(
             "YubiKey does not support certificate deletion".to_string(),
         ))
+    }
+}
+
+impl LoginBackend for YubikeyDevice {
+    fn login_state(&mut self) -> Result<LoginState, BackendError> {
+        Ok(LoginState::piv(self.pin_retries()?))
+    }
+
+    fn login(&mut self, presented: Presented<'_>) -> Result<LoginReport, BackendError> {
+        self.verify_pin(presented.secret()?)?;
+        Ok(LoginReport::default())
     }
 }
 

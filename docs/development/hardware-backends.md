@@ -6,11 +6,11 @@ as two opt-in crates and a set of ceremony actions in `rite-stdlib`.
 
 ## Crates and features
 
-| Crate          | Provider string | Capabilities                                                              |
-|----------------|-----------------|---------------------------------------------------------------------------|
-| `rite-piv`     | `piv`           | `KeyStore`, `Sign`, `KeyAgreement`, `KeyDecrypt`, `CertStore`, `Piv`      |
-| `rite-yubikey` | `yubikey`       | the above plus `Attest` and `Yubikey`                                     |
-| `rite-pkcs11`  | `pkcs11`        | `Pkcs11`                                                                  |
+| Crate          | Provider string | Capabilities                                                                |
+|----------------|-----------------|-----------------------------------------------------------------------------|
+| `rite-piv`     | `piv`           | `KeyStore`, `Sign`, `KeyAgreement`, `KeyDecrypt`, `CertStore`, `Login`, `Piv` |
+| `rite-yubikey` | `yubikey`       | the above plus `Attest` and `Yubikey`                                       |
+| `rite-pkcs11`  | `pkcs11`        | `KeyStore`, `Sign`, `Login`, `Pkcs11`                                       |
 
 `Provider::capabilities` in `rite-sdk` holds this list, and `rite check` reads it:
 a step whose action needs a capability its backend's provider lacks is refused
@@ -43,7 +43,7 @@ binary are built.
 | Action                 | Feature       | Backend capability used                  | Produces      |
 |------------------------|---------------|------------------------------------------|---------------|
 | `piv_read_certificate` | `piv`         | `CertStoreBackend::read_cert`            | `Certificate` |
-| `authenticate`         | (none)        | `PivBackend::verify_pin`                 | nothing       |
+| `authenticate`         | (none)        | `LoginBackend::login`                    | nothing       |
 | `attest_key`           | `attestation` | `AttestationBackend::attest_key`         | `Attestation` |
 | `verify_attestation`   | `attestation`, `openssl` | none: the evidence and the roots | `key_attested` |
 

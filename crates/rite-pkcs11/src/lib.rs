@@ -2,9 +2,10 @@
 //!
 //! # Scope
 //!
-//! Read-only. This milestone opens a session against a vendor module and
-//! reports what the token is, what mechanisms it offers, and what a key it
-//! holds is permitted to do. It generates nothing and signs nothing yet.
+//! A session against a vendor module: it reports what the token is, what
+//! mechanisms it offers, and what a key it holds is permitted to do; it logs
+//! in as the token's user, generates and destroys EC and RSA key pairs, and
+//! signs with them.
 //!
 //! The reason to build it in this order is that the wrapping model rests on
 //! claims about PKCS#11 that nothing in this workspace could test: that
@@ -24,6 +25,7 @@
 mod backend;
 mod config;
 mod error;
+mod keys;
 
 pub use backend::Pkcs11TokenBackend;
 pub use config::Pkcs11Config;

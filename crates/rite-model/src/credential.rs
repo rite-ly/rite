@@ -98,10 +98,10 @@ impl<C: fmt::Display> fmt::Display for CredentialSource<C> {
 
 /// Whether Rite can authenticate, on a backend of `provider`, with a
 /// credential that grants `grants` and takes its value from `source`: a
-/// user credential its holder types on a PIV card, and on a `YubiKey` also
-/// its management key, from the factory default, held, or protected by a
-/// user credential. The mock answers what a `YubiKey` does, so a rehearsal
-/// walks it.
+/// user credential its holder types on a PIV card or a PKCS#11 token, and on
+/// a `YubiKey` also its management key, from the factory default, held, or
+/// protected by a user credential. The mock answers what a `YubiKey` does,
+/// so a rehearsal walks it.
 #[must_use]
 pub fn supports_credential<C>(
     provider: Provider,
@@ -120,9 +120,9 @@ pub fn supports_credential<C>(
                 | CredentialSource::ProtectedBy(_)
         );
     match provider {
-        Provider::Piv => user,
+        Provider::Piv | Provider::Pkcs11 => user,
         Provider::Yubikey | Provider::Mock => user || admin,
-        Provider::Openssl | Provider::Pkcs11 => false,
+        Provider::Openssl => false,
     }
 }
 
@@ -131,6 +131,13 @@ pub fn supports_credential<C>(
 #[must_use]
 pub fn generates_in_admin_session(provider: Provider) -> bool {
     matches!(provider, Provider::Piv | Provider::Yubikey)
+}
+
+/// Whether a backend of `provider` generates a key only once a user is
+/// logged in: a PKCS#11 token, whose private keys are private objects.
+#[must_use]
+pub fn generates_in_user_session(provider: Provider) -> bool {
+    matches!(provider, Provider::Pkcs11)
 }
 
 /// Whether Rite can open an admin session on a backend of `provider`.
@@ -145,13 +152,22 @@ pub fn opens_admin_session(provider: Provider) -> bool {
 
 /// Whether a backend of `provider` can enforce `value` on `axis` of a key's
 /// access policy: a `YubiKey` sets it as the key's PIN or touch policy, and
-/// the mock answers what a `YubiKey` does. A software key has no PIN and no
-/// touch, so it enforces no value, `never` included.
+/// the mock answers what a `YubiKey` does. A PKCS#11 token uses a key after
+/// one user login, which lasts for the run: `authentication: per_session`
+/// and nothing else. A software key has no PIN and no touch, so it enforces
+/// no value, `never` included.
 #[must_use]
 pub fn enforces_access(
     provider: Provider,
     axis: rite_sdk::AccessAxis,
     value: rite_sdk::AccessWhen,
 ) -> bool {
-    matches!(provider, Provider::Yubikey | Provider::Mock) && axis.piv_enforces(value)
+    match provider {
+        Provider::Yubikey | Provider::Mock => axis.piv_enforces(value),
+        Provider::Pkcs11 => {
+            axis == rite_sdk::AccessAxis::Authentication
+                && value == rite_sdk::AccessWhen::PerSession
+        }
+        Provider::Openssl | Provider::Piv => false,
+    }
 }

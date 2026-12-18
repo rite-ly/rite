@@ -17,7 +17,7 @@
 
 use serde::{Deserialize, Serialize};
 use x509_cert::Certificate;
-use x509_cert::der::asn1::UintRef;
+use x509_cert::der::asn1::{BitStringRef, UintRef};
 use x509_cert::der::oid::ObjectIdentifier;
 use x509_cert::der::oid::db::DB;
 use x509_cert::der::oid::db::fips203::{ID_ALG_ML_KEM_512, ID_ALG_ML_KEM_768, ID_ALG_ML_KEM_1024};
@@ -95,6 +95,74 @@ impl PublicKeyDer {
             return Ok(Self(canonical));
         }
         Ok(Self(der))
+    }
+
+    /// The public key of `curve` at `point`, in SEC 1 uncompressed form: what
+    /// a device that reports a bare point gives, such as PKCS#11
+    /// `CKA_EC_POINT`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`BackendError::InvalidKeyFormat`] when the point is not
+    /// uncompressed or not the curve's length.
+    pub fn from_ec_point(curve: EcCurve, point: &[u8]) -> Result<Self, BackendError> {
+        if point.len() != curve.point_len() {
+            return Err(BackendError::InvalidKeyFormat(format!(
+                "a {curve} point is {} bytes uncompressed, and this one is {}",
+                curve.point_len(),
+                point.len()
+            )));
+        }
+        let named = curve.oid();
+        let der = SubjectPublicKeyInfoRef {
+            algorithm: AlgorithmIdentifierRef {
+                oid: ID_EC_PUBLIC_KEY,
+                parameters: Some(AnyRef::from(&named)),
+            },
+            subject_public_key: BitStringRef::from_bytes(point).map_err(|e| {
+                BackendError::InvalidKeyFormat(format!("EC point cannot be encoded: {e}"))
+            })?,
+        }
+        .to_der()
+        .map_err(|e| BackendError::InvalidKeyFormat(format!("EC key cannot be encoded: {e}")))?;
+        Self::new(der)
+    }
+
+    /// The RSA public key with `modulus` and `exponent`, unsigned big-endian:
+    /// what a device that reports the two numbers gives, such as PKCS#11
+    /// `CKA_MODULUS` and `CKA_PUBLIC_EXPONENT`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`BackendError::InvalidKeyFormat`] when either number cannot
+    /// be encoded.
+    pub fn from_rsa(modulus: &[u8], exponent: &[u8]) -> Result<Self, BackendError> {
+        let invalid = |e: x509_cert::der::Error| {
+            BackendError::InvalidKeyFormat(format!("RSA key cannot be encoded: {e}"))
+        };
+        // An unsigned big-endian number as a DER INTEGER.
+        let integer = |bytes: &[u8]| -> Result<Vec<u8>, x509_cert::der::Error> {
+            let first = bytes.iter().position(|b| *b != 0).unwrap_or(bytes.len());
+            UintRef::new(bytes.get(first..).unwrap_or_default())?.to_der()
+        };
+        // `RSAPublicKey` (RFC 8017, A.1.1): a SEQUENCE of the two INTEGERs.
+        let mut body = integer(modulus).map_err(invalid)?;
+        body.extend(integer(exponent).map_err(invalid)?);
+        let length = x509_cert::der::Length::try_from(body.len()).map_err(invalid)?;
+        let mut key = x509_cert::der::Header::new(x509_cert::der::Tag::Sequence, length)
+            .to_der()
+            .map_err(invalid)?;
+        key.extend(body);
+        let der = SubjectPublicKeyInfoRef {
+            algorithm: AlgorithmIdentifierRef {
+                oid: RSA_ENCRYPTION,
+                parameters: Some(AnyRef::NULL),
+            },
+            subject_public_key: BitStringRef::from_bytes(&key).map_err(invalid)?,
+        }
+        .to_der()
+        .map_err(invalid)?;
+        Self::new(der)
     }
 
     /// Read a public key out of whatever a ceremony hands over.
@@ -254,12 +322,7 @@ impl PublicKeyDer {
                 rsa_algorithm(key)
             }
             ID_EC_PUBLIC_KEY => match spki.algorithm.parameters_oid() {
-                Ok(SECP_256_R_1) => Ok(KeyAlgorithm::EcdsaP256),
-                Ok(SECP_384_R_1) => Ok(KeyAlgorithm::EcdsaP384),
-                Ok(curve) => Err(BackendError::UnsupportedAlgorithm(format!(
-                    "EC curve {} is not supported (expected P-256 or P-384)",
-                    named(curve)
-                ))),
+                Ok(curve) => EcCurve::from_oid(curve).map(EcCurve::key_algorithm),
                 Err(e) => Err(BackendError::InvalidKeyFormat(format!(
                     "EC key does not name a curve: {e}"
                 ))),
@@ -381,6 +444,56 @@ impl EcCurve {
         match self {
             Self::P256 => 65,
             Self::P384 => 97,
+        }
+    }
+}
+
+impl EcCurve {
+    /// The curve's object identifier.
+    fn oid(self) -> ObjectIdentifier {
+        match self {
+            Self::P256 => SECP_256_R_1,
+            Self::P384 => SECP_384_R_1,
+        }
+    }
+
+    /// The curve as `ECParameters` naming it, in DER: PKCS#11
+    /// `CKA_EC_PARAMS`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`BackendError::Other`] if the identifier cannot be encoded,
+    /// which a fixed identifier never fails.
+    pub fn named_curve_der(self) -> Result<Vec<u8>, BackendError> {
+        self.oid()
+            .to_der()
+            .map_err(|e| BackendError::Other(format!("encode the {self} identifier: {e}")))
+    }
+
+    /// The curve `ECParameters` name, from their DER, such as PKCS#11
+    /// `CKA_EC_PARAMS`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`BackendError::InvalidKeyFormat`] when the parameters do not
+    /// name a curve, and [`BackendError::UnsupportedAlgorithm`] for a curve
+    /// other than P-256 and P-384.
+    pub fn from_named_curve_der(der: &[u8]) -> Result<Self, BackendError> {
+        let oid = ObjectIdentifier::from_der(der).map_err(|e| {
+            BackendError::InvalidKeyFormat(format!("the EC parameters name no curve: {e}"))
+        })?;
+        Self::from_oid(oid)
+    }
+
+    /// The curve the `namedCurve` `oid` names.
+    fn from_oid(oid: ObjectIdentifier) -> Result<Self, BackendError> {
+        match oid {
+            SECP_256_R_1 => Ok(Self::P256),
+            SECP_384_R_1 => Ok(Self::P384),
+            other => Err(BackendError::UnsupportedAlgorithm(format!(
+                "EC curve {} is not supported (expected P-256 or P-384)",
+                named(other)
+            ))),
         }
     }
 }
@@ -635,7 +748,27 @@ fn named(oid: ObjectIdentifier) -> String {
 /// `key` is the `subjectPublicKey` payload, an `RSAPublicKey` sequence of
 /// modulus and public exponent (RFC 8017 appendix A.1.1).
 fn rsa_algorithm(key: &[u8]) -> Result<KeyAlgorithm, BackendError> {
-    match rsa_modulus_bits(key)? {
+    rsa_algorithm_of_bits(rsa_modulus_bits(key)?)
+}
+
+/// Classify an RSA key by `modulus`, an unsigned big-endian number, as a
+/// PKCS#11 token reports `CKA_MODULUS`.
+///
+/// # Errors
+///
+/// Returns [`BackendError::UnsupportedAlgorithm`] for a size other than
+/// 2048 and 4096 bits.
+pub fn rsa_algorithm_of_modulus(modulus: &[u8]) -> Result<KeyAlgorithm, BackendError> {
+    let first = modulus
+        .iter()
+        .position(|byte| *byte != 0)
+        .unwrap_or(modulus.len());
+    rsa_algorithm_of_bits(bit_length(modulus.get(first..).unwrap_or_default()))
+}
+
+/// The RSA algorithm of a `bits`-long modulus.
+fn rsa_algorithm_of_bits(bits: u32) -> Result<KeyAlgorithm, BackendError> {
+    match bits {
         2048 => Ok(KeyAlgorithm::Rsa2048),
         4096 => Ok(KeyAlgorithm::Rsa4096),
         bits => Err(BackendError::UnsupportedAlgorithm(format!(
@@ -1081,11 +1214,76 @@ mod tests {
     }
 
     #[test]
+    fn classifies_an_rsa_modulus_with_or_without_a_leading_zero() {
+        let mut modulus = vec![0x80];
+        modulus.extend([0u8; 255]);
+        assert_eq!(
+            rsa_algorithm_of_modulus(&modulus).unwrap(),
+            KeyAlgorithm::Rsa2048
+        );
+        modulus.insert(0, 0x00);
+        assert_eq!(
+            rsa_algorithm_of_modulus(&modulus).unwrap(),
+            KeyAlgorithm::Rsa2048
+        );
+        assert!(rsa_algorithm_of_modulus(&[0x01]).is_err());
+        assert!(rsa_algorithm_of_modulus(&[]).is_err());
+    }
+
+    #[test]
     fn bit_length_counts_from_the_top_set_bit() {
         assert_eq!(bit_length(&[]), 0);
         assert_eq!(bit_length(&[0x01]), 1);
         assert_eq!(bit_length(&[0x80]), 8);
         assert_eq!(bit_length(&[0x80, 0x00]), 16);
         assert_eq!(bit_length(&[0x0f, 0xff]), 12);
+    }
+
+    /// A key rebuilt from the point a device reports is the key OpenSSL
+    /// wrote, byte for byte, so its fingerprint matches.
+    #[test]
+    fn an_ec_key_rebuilt_from_its_point_is_the_same_key() {
+        for (vector, curve) in [
+            (vectors::P256, EcCurve::P256),
+            (vectors::P384, EcCurve::P384),
+        ] {
+            let key = PublicKeyDer::new(vector.to_vec()).unwrap();
+            let point = key.ec_point().unwrap();
+            let rebuilt = PublicKeyDer::from_ec_point(curve, point.sec1_uncompressed()).unwrap();
+            assert_eq!(rebuilt, key, "{curve}");
+        }
+        assert!(PublicKeyDer::from_ec_point(EcCurve::P384, &[4; 65]).is_err());
+    }
+
+    /// The same for RSA, from the two numbers, with a leading zero on the
+    /// modulus as a device may send it.
+    #[test]
+    fn an_rsa_key_rebuilt_from_its_numbers_is_the_same_key() {
+        let key = PublicKeyDer::new(vectors::RSA_2048.to_vec()).unwrap();
+        let spki = SubjectPublicKeyInfoRef::from_der(key.as_bytes()).unwrap();
+        let mut reader = SliceReader::new(spki.subject_public_key.as_bytes().unwrap()).unwrap();
+        let (modulus, exponent) = reader
+            .sequence(|body| {
+                let modulus: UintRef<'_> = body.decode()?;
+                let exponent: UintRef<'_> = body.decode()?;
+                Ok::<_, x509_cert::der::Error>((
+                    modulus.as_bytes().to_vec(),
+                    exponent.as_bytes().to_vec(),
+                ))
+            })
+            .unwrap();
+        let mut padded = vec![0];
+        padded.extend(&modulus);
+        assert_eq!(PublicKeyDer::from_rsa(&padded, &exponent).unwrap(), key);
+    }
+
+    /// PKCS#11 names a curve by its identifier, and the two readings agree.
+    #[test]
+    fn a_curve_round_trips_through_its_parameters() {
+        for curve in [EcCurve::P256, EcCurve::P384] {
+            let der = curve.named_curve_der().unwrap();
+            assert_eq!(EcCurve::from_named_curve_der(&der).unwrap(), curve);
+        }
+        assert!(EcCurve::from_named_curve_der(&[0x05, 0x00]).is_err());
     }
 }

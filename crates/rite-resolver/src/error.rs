@@ -376,6 +376,108 @@ pub enum ResolveError {
         admin: Option<CredentialId>,
     },
 
+    /// A key is generated on a PKCS#11 token before any user login on it.
+    #[error(
+        "Step '{step}' generates a key on backend '{backend}' before a user login: add an \
+         'authenticate' step with {} before it",
+        user.as_ref().map_or_else(
+            || format!("a user credential for backend '{backend}'"),
+            |user| format!("'{user}'")
+        )
+    )]
+    UserSessionRequired {
+        /// The step.
+        step: StepId,
+        /// The backend.
+        backend: String,
+        /// The backend's user credential, when the ceremony declares one.
+        user: Option<CredentialId>,
+    },
+
+    /// `slot` on a backend that has no slots.
+    #[error(
+        "Step '{step}' gives 'slot' to backend '{backend}': the '{provider}' provider does not \
+         accept 'slot'; remove it or use a YubiKey backend"
+    )]
+    SlotRefused {
+        /// The step.
+        step: StepId,
+        /// The backend.
+        backend: String,
+        /// Its provider.
+        provider: rite_sdk::Provider,
+    },
+
+    /// `label` on a backend that keeps no name for a key.
+    #[error(
+        "Step '{step}' gives 'label' to backend '{backend}': the '{provider}' provider does not \
+         accept 'label'; remove it or use a PKCS#11 backend"
+    )]
+    LabelRefused {
+        /// The step.
+        step: StepId,
+        /// The backend.
+        backend: String,
+        /// Its provider.
+        provider: rite_sdk::Provider,
+    },
+
+    /// No `label` for a key generated on a device that names keys by it.
+    #[error(
+        "Step '{step}' generates a key on backend '{backend}' without 'label': add a 'label' so a \
+         later ceremony can find the key"
+    )]
+    LabelMissing {
+        /// The step.
+        step: StepId,
+        /// The backend.
+        backend: String,
+    },
+
+    /// A key generated on a PKCS#11 token under a label the token will
+    /// already hold.
+    #[error(
+        "Step '{step}' cannot use label '{label}' on backend '{backend}': {by} already uses it; \
+         choose a different label"
+    )]
+    LabelTaken {
+        /// The step.
+        step: StepId,
+        /// The backend.
+        backend: String,
+        /// The label.
+        label: String,
+        /// What names it first: a step or a material.
+        by: String,
+    },
+
+    /// Two PKCS#11 backends name one token.
+    #[error(
+        "Backends '{first}' and '{second}' select the same PKCS#11 token: declare one \
+         backend for the token and use it for both sets of steps"
+    )]
+    SharedToken {
+        /// The first backend, by name.
+        first: String,
+        /// The second.
+        second: String,
+    },
+
+    /// A second user login on a PKCS#11 token, which answers it without
+    /// checking the PIN.
+    #[error(
+        "Step '{step}' logs in to backend '{backend}' again, after step '{first}': the PKCS#11 \
+         token stays logged in until the run ends, so remove one of the two"
+    )]
+    SecondLogin {
+        /// The second login.
+        step: StepId,
+        /// The backend.
+        backend: String,
+        /// The first login.
+        first: StepId,
+    },
+
     /// A step reads a key or a credential of a backend without running on
     /// that backend.
     #[error(
@@ -853,8 +955,8 @@ impl std::fmt::Display for ResolveWarning {
             ResolveWarning::HeldKeyWithoutPin { step, key, backend } => write!(
                 f,
                 "step '{step}' uses key '{key}' on backend '{backend}', and no earlier \
-                 'authenticate' step unlocks it; the card refuses the key until its PIN is \
-                 entered, unless the slot's PIN policy is 'never'"
+                 'authenticate' step unlocks it; the device refuses the key until its PIN is \
+                 entered, unless the key needs none"
             ),
             ResolveWarning::PinSpentBySlot { step, key, backend } => write!(
                 f,

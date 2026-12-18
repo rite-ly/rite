@@ -870,8 +870,9 @@ const SIGN: &[BackendNeed] = &[BackendNeed::always(&[Capability::Sign])];
 const KEY_TRANSPORT: &[BackendNeed] = &[BackendNeed::always(&[Capability::KeyTransport])];
 /// A backend that verifies inside its boundary.
 const VERIFY: &[BackendNeed] = &[BackendNeed::always(&[Capability::Verify])];
-/// A PIV device, whose PIN or management key a credential is.
-const PIV: &[BackendNeed] = &[BackendNeed::always(&[Capability::Piv])];
+/// A device a user logs in to: with a PIN, or on a YubiKey with its
+/// management key, which only a device that also takes a PIN has.
+const LOGIN: &[BackendNeed] = &[BackendNeed::always(&[Capability::Login])];
 /// A device that attests its keys.
 const ATTEST: &[BackendNeed] = &[BackendNeed::always(&[Capability::Attest])];
 /// A device that stores certificates.
@@ -1304,7 +1305,7 @@ impl ActionType {
                     ..ReadsContract::NONE
                 },
                 creates: &[],
-                needs: PIV,
+                needs: LOGIN,
             },
 
             // The key is named, not used: attesting needs no PIN.

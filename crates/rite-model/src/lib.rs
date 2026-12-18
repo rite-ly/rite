@@ -48,7 +48,7 @@ pub use rite_sdk::{
 pub use canonical::{CanonicalJsonError, canonical_json, check_numbers};
 pub use credential::{
     CredentialGrant, CredentialSource, enforces_access, generates_in_admin_session,
-    opens_admin_session, supports_credential,
+    generates_in_user_session, opens_admin_session, supports_credential,
 };
 pub use event_time::{EventTime, EventTimeFormatError, EventTimeRangeError};
 pub use material::MaterialSource;

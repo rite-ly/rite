@@ -271,6 +271,15 @@ fn print_counts(loaded: &rite_runtime::LoadedTranscript, entropy: &rite_runtime:
     }) {
         outln!("  Platform:    {platform} (as reported, not checked)");
     }
+    for timed in &loaded.facts {
+        if let StepFact::BackendBound { name, .. } = &timed.fact
+            && timed.fact.claims_hardware_slot() == Some(false)
+        {
+            outln!(
+                "  Backend:     '{name}' does not claim a hardware slot (as reported, not checked)"
+            );
+        }
+    }
 }
 
 /// What checking a bundle's index and definition found.

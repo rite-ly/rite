@@ -26,8 +26,12 @@ fact records it.
 
 A `backend_key` material identifies a key already held by a backend. Set `backend`, `id`, and
 `algorithm`; `fingerprint` is optional. Rite binds this material at the first step that names it in
-`reads`, not when the run starts. For PIV key materials, see
-[PIV](../backends/piv.md#keys-placed-before-the-ceremony).
+`reads`, not when the run starts. The `id` is how the backend names the key:
+
+- On a PIV card or YubiKey, `piv:` and the slot, such as `piv:9c`.
+- On a PKCS#11 token, the key's label, such as `root-ca-2026`.
+
+For PIV key materials, see [PIV](../backends/piv.md#keys-placed-before-the-ceremony).
 
 ## File materials at run start
 

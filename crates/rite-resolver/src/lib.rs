@@ -832,7 +832,7 @@ backends:
                 "Step 'exact': 'length' is exact, so 'min_length' and 'max_length' cannot be \
                  given beside it",
                 "Step 'typo': action 'generate_key' has no 'algorythm' parameter. Accepted: \
-                 algorithm, policy, slot",
+                 algorithm, label, policy, slot",
             ],
             "{diags:#?}"
         );
@@ -2869,6 +2869,240 @@ sections:
                 ResolveError::ArtifactNamesMaterial { step, artifact }
                     if step.as_str() == "sign" && artifact.as_str() == "manifest"
             )));
+        }
+
+        /// The ceremony with `signing_key` on a PKCS#11 token, signed with
+        /// on the token.
+        fn on_token(material: &str) -> String {
+            replaced(
+                &ceremony(material, "        backend: token"),
+                "    provider: mock",
+                "    provider: pkcs11\n    module: /usr/lib/softhsm/libsofthsm2.so",
+            )
+        }
+
+        const ON_TOKEN: &str = r#"    type: backend_key
+    backend: token
+    id: "ca-root"
+    algorithm: ECDSA-P256"#;
+
+        /// A token refuses its private keys until a user logs in, as a
+        /// card does until its PIN is entered.
+        #[test]
+        fn a_token_key_used_before_any_login_is_warned() {
+            let yaml = on_token(ON_TOKEN);
+            let warning = only_pin_warning(&yaml);
+            assert!(
+                warning.contains("'signing_key'") && warning.contains("'token'"),
+                "{warning}"
+            );
+            assert_eq!(
+                pin_warnings(&pin_before(&yaml, "sign", "token")),
+                Vec::<String>::new()
+            );
+        }
+
+        /// A token stays logged in, and answers a second login without
+        /// checking the PIN, so the second one is refused.
+        #[test]
+        fn refuses_a_second_login_on_a_token() {
+            let once = pin_before(&on_token(ON_TOKEN), "sign", "token");
+            assert_eq!(messages(&once), Vec::<String>::new());
+            let twice = pin_before(&once, "unlock_sign", "token");
+            let result = resolve(&twice, None);
+            assert!(
+                result.errors.iter().any(|e| matches!(
+                    e,
+                    ResolveError::SecondLogin { step, backend, first }
+                        if step.as_str() == "unlock_sign"
+                            && backend == "token"
+                            && first.as_str() == "unlock_unlock_sign"
+                )),
+                "{:?}",
+                result.errors
+            );
+
+            // A card verifies its PIN again, which a key in slot 9C needs.
+            let on_card = pin_before(
+                &pin_before(&on_card(DECLARED, "token"), "sign", "token"),
+                "unlock_sign",
+                "token",
+            );
+            assert_eq!(messages(&on_card), Vec::<String>::new());
+        }
+
+        /// `on_token(ON_TOKEN)` with a `generate_key` step `make` on the
+        /// token before signing, with `with` as its parameters.
+        fn generating_on_token(with: &str) -> String {
+            pin_before(
+                &replaced(
+                    &on_token(ON_TOKEN),
+                    "      sign:\n",
+                    &format!(
+                        "      make:\n        action: generate_key\n        backend: token\n        \
+                         with: {{ algorithm: ECDSA-P256{with} }}\n        creates: ca_key\n      \
+                         sign:\n"
+                    ),
+                ),
+                "make",
+                "token",
+            )
+        }
+
+        /// A generated key goes where its backend names keys: a token
+        /// takes a label, always, and no slot, and refuses a label it holds,
+        /// from a key the ceremony declares or from an earlier step.
+        #[test]
+        fn places_a_generated_key_as_a_token_names_keys() {
+            assert_eq!(
+                messages(&generating_on_token(", label: root-2026")),
+                Vec::<String>::new()
+            );
+
+            let unnamed = messages(&generating_on_token(""));
+            assert!(
+                unnamed.iter().any(|e| e.contains("without 'label'")),
+                "{unnamed:?}"
+            );
+
+            let slot = messages(&generating_on_token(", label: root-2026, slot: \"9c\""));
+            assert!(
+                slot.iter()
+                    .any(|e| e.contains("'slot'") && e.contains("pkcs11")),
+                "{slot:?}"
+            );
+
+            let held = messages(&generating_on_token(", label: ca-root"));
+            assert!(
+                held.iter()
+                    .any(|e| e.contains("'ca-root'") && e.contains("material 'signing_key'")),
+                "{held:?}"
+            );
+
+            let twice = replaced(
+                &generating_on_token(", label: root-2026"),
+                "      sign:\n",
+                "      make_again:\n        action: generate_key\n        backend: token\n        \
+                 with: { algorithm: ECDSA-P256, label: root-2026 }\n      sign:\n",
+            );
+            let found = messages(&twice);
+            assert!(
+                found
+                    .iter()
+                    .any(|e| e.contains("'make_again'") && e.contains("step 'make'")),
+                "{found:?}"
+            );
+        }
+
+        /// A token's user login covers every use of its keys in the run:
+        /// `per_session`, and no other access policy.
+        #[test]
+        fn a_token_takes_per_session_authentication_only() {
+            let with = |policy: &str| {
+                messages(&generating_on_token(&format!(
+                    ", label: root-2026, policy: {{ {policy} }}"
+                )))
+            };
+            assert_eq!(with("authentication: per_session"), Vec::<String>::new());
+            for refused in ["authentication: per_use", "presence: never"] {
+                let found = with(refused);
+                assert!(
+                    found
+                        .iter()
+                        .any(|e| e.contains(refused) && e.contains("cannot enforce")),
+                    "{found:?}"
+                );
+            }
+        }
+
+        /// A software backend keeps no name for a key and has no slots, so
+        /// it takes neither.
+        #[test]
+        fn refuses_a_slot_or_a_label_on_a_software_backend() {
+            let on_software = |with: &str| {
+                replaced(
+                    &generating_on_token(with),
+                    "      make:\n        action: generate_key\n        backend: token\n",
+                    "      make:\n        action: generate_key\n        backend: software\n",
+                )
+            };
+            assert_eq!(messages(&on_software("")), Vec::<String>::new());
+            let slot = messages(&on_software(", slot: \"9c\""));
+            assert!(
+                slot.iter()
+                    .any(|e| e.contains("'slot'") && e.contains("openssl")),
+                "{slot:?}"
+            );
+            let label = messages(&on_software(", label: root-2026"));
+            assert!(
+                label
+                    .iter()
+                    .any(|e| e.contains("'label'") && e.contains("openssl")),
+                "{label:?}"
+            );
+        }
+
+        /// Two backends on one token share its login, so the token is
+        /// declared once.
+        #[test]
+        fn refuses_two_backends_on_one_token() {
+            let one = on_token(ON_TOKEN);
+            let token =
+                "  token:\n    provider: pkcs11\n    module: /usr/lib/softhsm/libsofthsm2.so\n";
+            let spare = |extra: &str| {
+                replaced(
+                    &one,
+                    token,
+                    &format!(
+                        "{token}  spare:\n    provider: pkcs11\n    module: \
+                         /usr/lib/softhsm/libsofthsm2.so\n{extra}"
+                    ),
+                )
+            };
+            let shared = |ceremony: &str| {
+                messages(ceremony)
+                    .iter()
+                    .any(|e| e.contains("'spare'") && e.contains("same PKCS#11 token"))
+            };
+            assert!(shared(&spare("")));
+            assert!(!shared(&spare("    token_label: spare\n")));
+            assert!(!shared(&replaced(
+                &spare(""),
+                "  spare:\n    provider: pkcs11\n    module: /usr/lib/softhsm/libsofthsm2.so\n",
+                "  spare:\n    provider: pkcs11\n    module: /usr/lib/other.so\n",
+            )));
+        }
+
+        /// A token makes a private key only for a logged-in user, so
+        /// generating one before any login is an error naming the
+        /// credential to log in with.
+        #[test]
+        fn refuses_generating_on_a_token_before_a_login() {
+            let generating = replaced(
+                &on_token(ON_TOKEN),
+                "      sign:\n",
+                "      make:\n        action: generate_key\n        backend: token\n        \
+                 with:\n          algorithm: ECDSA-P256\n        creates: ca_key\n      sign:\n",
+            );
+            let declared = replaced(
+                &generating,
+                "materials:\n",
+                "credentials:\n  token_pin:\n    backend: token\n    grants: user\n    source: \
+                 entered\nmaterials:\n",
+            );
+            let found = messages(&declared);
+            assert!(
+                found.iter().any(|e| e.contains("'make'")
+                    && e.contains("user login")
+                    && e.contains("'token_pin'")),
+                "{found:?}"
+            );
+            let after = pin_before(&declared, "make", "token");
+            assert!(
+                !messages(&after).iter().any(|e| e.contains("user login")),
+                "{:?}",
+                messages(&after)
+            );
         }
     }
 }

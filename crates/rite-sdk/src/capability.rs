@@ -37,6 +37,8 @@ pub enum Capability {
     /// Decrypts a key encrypted to a public key it holds:
     /// [`crate::KeyDecryptBackend`].
     KeyDecrypt,
+    /// Logs a user in with a PIN: [`crate::LoginBackend`].
+    Login,
     /// A PIV application with a PIN: [`crate::PivBackend`].
     Piv,
     /// A YubiKey's own management: [`crate::YubikeyBackend`].
@@ -58,6 +60,7 @@ impl Capability {
         Capability::KeyTransport,
         Capability::KeyAgreement,
         Capability::KeyDecrypt,
+        Capability::Login,
         Capability::Piv,
         Capability::Yubikey,
         Capability::Pkcs11,
@@ -76,6 +79,7 @@ impl Capability {
             Capability::KeyTransport => "wrap and unwrap keys",
             Capability::KeyAgreement => "agree a key",
             Capability::KeyDecrypt => "decrypt a key",
+            Capability::Login => "log in with a PIN",
             Capability::Piv => "take a PIV PIN",
             Capability::Yubikey => "manage a YubiKey",
             Capability::Pkcs11 => "report a PKCS#11 token's details",
@@ -96,6 +100,7 @@ impl Capability {
             Capability::KeyTransport => backend.as_transport_mut().is_some(),
             Capability::KeyAgreement => backend.as_agreement_mut().is_some(),
             Capability::KeyDecrypt => backend.as_key_decrypt_mut().is_some(),
+            Capability::Login => backend.as_login_mut().is_some(),
             Capability::Piv => backend.as_piv_mut().is_some(),
             Capability::Yubikey => backend.as_yubikey_mut().is_some(),
             Capability::Pkcs11 => backend.as_pkcs11_mut().is_some(),
@@ -113,8 +118,8 @@ impl Provider {
     #[must_use]
     pub const fn capabilities(self) -> &'static [Capability] {
         use Capability::{
-            Attest, CertStore, KeyAgreement, KeyDecrypt, KeyStore, KeyTransport, Piv, Pkcs11,
-            Random, Sign, Verify, Yubikey,
+            Attest, CertStore, KeyAgreement, KeyDecrypt, KeyStore, KeyTransport, Login, Piv,
+            Pkcs11, Random, Sign, Verify, Yubikey,
         };
         match self {
             Provider::Mock => &[
@@ -127,6 +132,7 @@ impl Provider {
                 KeyTransport,
                 KeyAgreement,
                 KeyDecrypt,
+                Login,
                 Piv,
                 Yubikey,
             ],
@@ -139,19 +145,27 @@ impl Provider {
                 KeyDecrypt,
                 Random,
             ],
-            Provider::Piv => &[KeyStore, Sign, KeyAgreement, KeyDecrypt, CertStore, Piv],
+            Provider::Piv => &[
+                KeyStore,
+                Sign,
+                KeyAgreement,
+                KeyDecrypt,
+                CertStore,
+                Login,
+                Piv,
+            ],
             Provider::Yubikey => &[
                 KeyStore,
                 Sign,
                 KeyAgreement,
                 KeyDecrypt,
                 CertStore,
+                Login,
                 Piv,
                 Attest,
                 Yubikey,
             ],
-            // Only the token's details, until an action uses its keys.
-            Provider::Pkcs11 => &[Pkcs11],
+            Provider::Pkcs11 => &[KeyStore, Sign, Login, Pkcs11],
         }
     }
 

@@ -1216,8 +1216,6 @@ pub struct ReportView {
     pub transcript_fingerprint: String,
     /// What a disclosed transcript withholds, when it is one.
     pub withheld: Option<String>,
-    /// Withheld lines outside any step (run-level metadata / closing), grouped by level.
-    pub run_withheld: Vec<WithheldBadgeView>,
     /// Where the run happened, in one line, when the transcript holds it.
     pub platform: Option<String>,
     /// The network measurements, in the order they were recorded.
@@ -1251,15 +1249,6 @@ pub struct ReportView {
     pub acts: Vec<ReportActView>,
     /// The `rite` version that produced the report.
     pub rite_version: String,
-}
-
-/// A compact inline badge representing one or more withheld transcript lines.
-#[derive(Debug, Clone, Serialize)]
-pub struct WithheldBadgeView {
-    /// Confidentiality level name (`restricted`, `confidential`, …).
-    pub level: String,
-    /// Number of consecutive withheld lines at this level.
-    pub count: usize,
 }
 
 /// A bound backend or hardware device in a report.
@@ -1312,6 +1301,32 @@ pub struct KeyValueView {
     pub key: String,
     /// Display value.
     pub value: String,
+    /// Whether the value is a SHA-256 digest (`sha256:<64 hex>`).
+    pub is_digest: bool,
+    /// Individual lines when a structured value spans multiple lines.
+    pub lines: Vec<String>,
+}
+
+impl KeyValueView {
+    fn new(key: impl Into<String>, value: impl Into<String>) -> Self {
+        let value = value.into();
+        let is_digest = is_sha256_digest(&value);
+        let lines = if value.contains('\n') {
+            value
+                .lines()
+                .filter(|line| !line.is_empty())
+                .map(ToString::to_string)
+                .collect()
+        } else {
+            Vec::new()
+        };
+        Self {
+            key: key.into(),
+            value,
+            is_digest,
+            lines,
+        }
+    }
 }
 
 /// An act grouping steps in the report execution log.
@@ -1682,10 +1697,7 @@ impl ReportView {
                 settings: k
                     .settings
                     .iter()
-                    .map(|(key, value)| KeyValueView {
-                        key: key.clone(),
-                        value: value.clone(),
-                    })
+                    .map(|(key, value)| KeyValueView::new(key, value))
                     .collect(),
                 attested: k.attested.clone(),
             })
@@ -1711,15 +1723,6 @@ impl ReportView {
                 name: m.name.clone(),
                 identifier: m.identifier.clone(),
                 digest: m.digest.clone(),
-            })
-            .collect();
-
-        let run_withheld = data
-            .run_withheld
-            .iter()
-            .map(|w| WithheldBadgeView {
-                level: w.level.clone(),
-                count: w.count,
             })
             .collect();
 
@@ -1797,7 +1800,6 @@ impl ReportView {
                 .map(crate::report::data::format_duration),
             transcript_fingerprint: data.transcript_fingerprint.clone(),
             withheld: data.withheld.as_ref().map(withheld_notice),
-            run_withheld,
             platform: data.platform.as_ref().map(ToString::to_string),
             network: data.network.iter().map(MeasurementView::from).collect(),
             traffic: traffic(&data.network),
@@ -1855,26 +1857,17 @@ fn step_event_view(ev: &crate::report::ReportStepEvent) -> StepEventView {
         } => {
             let mut rows: Vec<KeyValueView> = inputs
                 .iter()
-                .map(|(k, v)| KeyValueView {
-                    key: k.clone(),
-                    value: v.clone(),
-                })
+                .map(|(k, v)| KeyValueView::new(k, v))
                 .collect();
             for (k, v) in outputs {
                 // Avoid duplicating the fingerprint when already shown via `fingerprint`.
                 if fingerprint.as_deref() == Some(v.as_str()) {
                     continue;
                 }
-                rows.push(KeyValueView {
-                    key: format!("out.{k}"),
-                    value: v.clone(),
-                });
+                rows.push(KeyValueView::new(format!("out.{k}"), v));
             }
             if let Some(fp) = fingerprint {
-                rows.push(KeyValueView {
-                    key: "fingerprint".to_string(),
-                    value: fp.clone(),
-                });
+                rows.push(KeyValueView::new("fingerprint", fp));
             }
             StepEventView {
                 kind: StepEventKind::Operation,
@@ -1892,15 +1885,9 @@ fn step_event_view(ev: &crate::report::ReportStepEvent) -> StepEventView {
             claims,
             requirements,
         } => {
-            let mut rows = vec![KeyValueView {
-                key: "key".to_string(),
-                value: key.clone(),
-            }];
+            let mut rows = vec![KeyValueView::new("key", key)];
             for (k, v) in claims {
-                rows.push(KeyValueView {
-                    key: k.clone(),
-                    value: v.clone(),
-                });
+                rows.push(KeyValueView::new(k, v));
             }
             StepEventView {
                 kind: StepEventKind::KeyAttested,
@@ -1944,10 +1931,7 @@ fn step_event_view(ev: &crate::report::ReportStepEvent) -> StepEventView {
             badge: None,
             rows: fields
                 .iter()
-                .map(|(k, v)| KeyValueView {
-                    key: k.clone(),
-                    value: v.clone(),
-                })
+                .map(|(k, v)| KeyValueView::new(k, v))
                 .collect(),
             checks: Vec::new(),
         },

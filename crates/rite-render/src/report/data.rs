@@ -85,8 +85,6 @@ pub struct ReportData {
     pub deviations: Vec<ReportDeviation>,
     /// Set when the transcript is a disclosure: what it withholds.
     pub withheld: Option<ReportWithheld>,
-    /// Withheld lines recorded outside any step (run-level metadata and closing).
-    pub run_withheld: Vec<WithheldGroup>,
     /// Where the run happened. `None` when the transcript does not hold it,
     /// as in a disclosure below its level.
     pub platform: Option<Platform>,
@@ -173,15 +171,6 @@ pub struct ReportMaterial {
     pub identifier: Option<String>,
     /// SHA-256 digest of file bytes, when disclosed.
     pub digest: Option<String>,
-}
-
-/// Adjacent withheld lines of the same confidentiality level.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct WithheldGroup {
-    /// Confidentiality level name (e.g. `restricted`, `confidential`).
-    pub level: String,
-    /// Number of consecutive withheld lines at this level.
-    pub count: usize,
 }
 
 /// A network measurement, from `NetworkStateRecorded`.
@@ -437,7 +426,6 @@ struct Builder {
     step_index: HashMap<String, usize>,
     artifacts: Vec<ReportArtifact>,
     deviations: Vec<ReportDeviation>,
-    run_withheld: Vec<WithheldGroup>,
     platform: Option<Platform>,
     network: Vec<ReportMeasurement>,
 }
@@ -467,13 +455,14 @@ impl Builder {
             step_index: HashMap::new(),
             artifacts: Vec::new(),
             deviations: Vec::new(),
-            run_withheld: Vec::new(),
             platform: None,
             network: Vec::new(),
         }
     }
 
     fn ingest_withheld(&mut self, level: String) {
+        // Withheld lines outside any step are summarized by `ReportData::withheld`,
+        // which the caller populates from the verified transcript.
         if let Some(step) = self.active_step.and_then(|idx| self.steps.get_mut(idx)) {
             if let Some(ReportStepEvent::Withheld {
                 level: last_level,
@@ -486,14 +475,6 @@ impl Builder {
             }
             step.events
                 .push(ReportStepEvent::Withheld { level, count: 1 });
-        } else {
-            if let Some(last) = self.run_withheld.last_mut()
-                && last.level == level
-            {
-                last.count = last.count.saturating_add(1);
-                return;
-            }
-            self.run_withheld.push(WithheldGroup { level, count: 1 });
         }
     }
 
@@ -990,7 +971,6 @@ impl Builder {
             artifacts: self.artifacts,
             deviations: self.deviations,
             withheld: None,
-            run_withheld: self.run_withheld,
             platform: self.platform,
             network: self.network,
         }
@@ -1049,9 +1029,7 @@ fn flatten_json(value: &serde_json::Value) -> Vec<(String, String)> {
 fn flatten_json_rec(prefix: &str, value: &serde_json::Value, out: &mut Vec<(String, String)>) {
     match value {
         serde_json::Value::Object(map) => {
-            let mut entries: Vec<_> = map.iter().collect();
-            entries.sort_by(|a, b| a.0.cmp(b.0));
-            for (k, v) in entries {
+            for (k, v) in sorted_entries(map) {
                 let next = if prefix.is_empty() {
                     k.clone()
                 } else {
@@ -1062,12 +1040,21 @@ fn flatten_json_rec(prefix: &str, value: &serde_json::Value, out: &mut Vec<(Stri
         }
         serde_json::Value::Array(items) => {
             if !prefix.is_empty() {
-                let joined = items
-                    .iter()
-                    .map(crate::html::json_value_to_string)
-                    .collect::<Vec<_>>()
-                    .join(", ");
-                out.push((prefix.to_string(), joined));
+                let has_structured = items.iter().any(|item| item.is_object() || item.is_array());
+                let formatted = if has_structured {
+                    items
+                        .iter()
+                        .map(format_structured_item)
+                        .collect::<Vec<_>>()
+                        .join("\n")
+                } else {
+                    items
+                        .iter()
+                        .map(|item| sanitize_single_line(&crate::html::json_value_to_string(item)))
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                };
+                out.push((prefix.to_string(), formatted));
             }
         }
         other => {
@@ -1076,6 +1063,101 @@ fn flatten_json_rec(prefix: &str, value: &serde_json::Value, out: &mut Vec<(Stri
             }
         }
     }
+}
+
+/// Format a structured array element (such as an X.509 extension record) into a
+/// compact, human-readable single line instead of raw minified JSON.
+fn format_structured_item(value: &serde_json::Value) -> String {
+    if let serde_json::Value::Object(map) = value {
+        // X.509 extension records emitted by `issue_certificate`:
+        // `{"name": "...", "critical": bool, "value": ...}`.
+        // Require an exact 3-key match so an added field (such as an OID) is
+        // never silently dropped and falls back to full `k=v` display instead.
+        if map.len() == 3
+            && let (
+                Some(serde_json::Value::String(name)),
+                Some(serde_json::Value::Bool(critical)),
+                Some(ext_val),
+            ) = (map.get("name"), map.get("critical"), map.get("value"))
+        {
+            let crit = if *critical { " (critical)" } else { "" };
+            let clean_name = sanitize_single_line(name);
+            return format!(
+                "{clean_name}{crit}: {}",
+                format_compact_value(ext_val, false)
+            );
+        }
+        return format_compact_object(map, false);
+    }
+    format_compact_value(value, false)
+}
+
+fn format_compact_value(value: &serde_json::Value, nested: bool) -> String {
+    match value {
+        serde_json::Value::Object(map) => format_compact_object(map, nested),
+        serde_json::Value::Array(items) => {
+            if items.is_empty() {
+                return "[]".to_string();
+            }
+            let inner = items
+                .iter()
+                .map(|item| format_compact_value(item, true))
+                .collect::<Vec<_>>()
+                .join(", ");
+            if nested { format!("[{inner}]") } else { inner }
+        }
+        other => sanitize_single_line(&crate::html::json_value_to_string(other)),
+    }
+}
+
+/// Return JSON object entries sorted by key so output stays deterministic even
+/// if another crate enables `serde_json`'s `preserve_order` feature.
+fn sorted_entries(
+    map: &serde_json::Map<String, serde_json::Value>,
+) -> Vec<(&String, &serde_json::Value)> {
+    let mut entries: Vec<_> = map.iter().collect();
+    entries.sort_unstable_by_key(|(k, _)| *k);
+    entries
+}
+
+fn is_empty_json_value(v: &serde_json::Value) -> bool {
+    v.is_null()
+        || matches!(v, serde_json::Value::Array(a) if a.is_empty())
+        || matches!(v, serde_json::Value::Object(o) if o.is_empty())
+}
+
+fn format_compact_object(map: &serde_json::Map<String, serde_json::Value>, nested: bool) -> String {
+    if map.is_empty() {
+        return "{}".to_string();
+    }
+    let entries = sorted_entries(map);
+    let has_non_empty = entries.iter().any(|(_, v)| !is_empty_json_value(v));
+    let inner = entries
+        .into_iter()
+        .filter(|(_, v)| !has_non_empty || !is_empty_json_value(v))
+        .map(|(k, v)| {
+            format!(
+                "{}={}",
+                sanitize_single_line(k),
+                format_compact_value(v, true)
+            )
+        })
+        .collect::<Vec<_>>()
+        .join(", ");
+    if nested {
+        format!("{{{inner}}}")
+    } else {
+        inner
+    }
+}
+
+/// Collapse embedded line breaks inside a structured array item so each item
+/// stays on one line when joined with `\n`.
+fn sanitize_single_line(text: &str) -> String {
+    if !text.contains(['\n', '\r']) {
+        return text.to_string();
+    }
+    text.replace("\r\n", " ").replace(['\n', '\r'], " ")
 }
 
 fn describe_outcome(outcome: &StepOutcome) -> (String, Option<String>) {
@@ -1401,7 +1483,7 @@ mod tests {
     }
 
     #[test]
-    fn withheld_entries_group_consecutive_levels_at_run_and_step_scope() {
+    fn withheld_entries_group_consecutive_levels_within_steps() {
         let tpl = Sha256Digest::parse(
             "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
         )
@@ -1459,19 +1541,6 @@ mod tests {
         ];
 
         let data = build_report_data_from_entries(entries, "sha256:abcd");
-        assert_eq!(
-            data.run_withheld,
-            vec![
-                WithheldGroup {
-                    level: "confidential".to_string(),
-                    count: 2
-                },
-                WithheldGroup {
-                    level: "restricted".to_string(),
-                    count: 1
-                },
-            ]
-        );
         assert_eq!(data.steps.len(), 1);
         assert_eq!(
             data.steps.first().expect("step").events,
@@ -1479,6 +1548,50 @@ mod tests {
                 level: "restricted".to_string(),
                 count: 2
             }]
+        );
+    }
+
+    #[test]
+    fn flatten_json_formats_extension_arrays_into_readable_lines() {
+        let value = json!({
+            "extensions": [
+                {"critical": true, "name": "basicConstraints", "value": {"ca": true, "path_len": null}},
+                {"critical": true, "name": "keyUsage", "value": ["keyCertSign", "cRLSign"]},
+                {"critical": false, "name": "authorityKeyIdentifier", "value": {"key_identifier": "d2651f"}},
+                {"critical": false, "name": "subjectKeyIdentifier", "value": "d2651f"},
+                {"critical": false, "name": "emptyObj", "value": {}},
+                {"critical": false, "name": "emptyArr", "value": []},
+                {"critical": false, "name": "nested", "value": [["a", "b"], ["c"]]},
+                {"critical": false, "name": "policy", "value": {"text": "line1\nline2"}}
+            ],
+            "usages": ["sign\nnow", "verify"],
+            "empty": [],
+            "mixed": ["plain", {"a": 1, "b": {"x": 2, "y": 3}, "empty_obj": {}}],
+            "all_null": [{"a": null, "b": null}]
+        });
+        let flat = flatten_json(&value);
+        assert_eq!(
+            flat,
+            vec![
+                ("all_null".to_string(), "a=\u{2013}, b=\u{2013}".to_string()),
+                ("empty".to_string(), String::new()),
+                (
+                    "extensions".to_string(),
+                    [
+                        "basicConstraints (critical): ca=true",
+                        "keyUsage (critical): keyCertSign, cRLSign",
+                        "authorityKeyIdentifier: key_identifier=d2651f",
+                        "subjectKeyIdentifier: d2651f",
+                        "emptyObj: {}",
+                        "emptyArr: []",
+                        "nested: [a, b], [c]",
+                        "policy: text=line1 line2",
+                    ]
+                    .join("\n"),
+                ),
+                ("mixed".to_string(), "plain\na=1, b={x=2, y=3}".to_string(),),
+                ("usages".to_string(), "sign now, verify".to_string()),
+            ]
         );
     }
 }

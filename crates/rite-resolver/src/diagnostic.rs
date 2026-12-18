@@ -395,8 +395,9 @@ impl SpanMap {
             | ResolveError::UnenforceableAccess { step, .. }
             | ResolveError::UnkeptKeyPolicy { step, .. }
             | ResolveError::AccessByExpression { step, .. }
-            | ResolveError::BackendCannotAttest { step, .. }
+            | ResolveError::BackendLacksCapability { step, .. }
             | ResolveError::BackendCannotDeleteKeys { step, .. }
+            | ResolveError::BackendCannotImportKeys { step, .. }
             | ResolveError::ReadsDeletedKey { step, .. }
             | ResolveError::ArtifactNamesMaterial { step, .. }
             | ResolveError::InputKindMismatch { step, .. }

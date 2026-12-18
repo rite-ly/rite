@@ -403,18 +403,23 @@ pub enum ResolveError {
         artifact: ArtifactId,
     },
 
-    /// An `attest_key` step names a backend whose device does not attest.
+    /// A step names a backend whose provider lacks what its action needs.
     #[error(
-        "Step '{step}' asks backend '{backend}' to attest a key, and provider '{provider}' \
-         does not attest keys"
+        "Step '{step}' runs {action} on backend '{backend}', and provider '{provider}' cannot \
+         {}",
+        describe_any(.needs)
     )]
-    BackendCannotAttest {
+    BackendLacksCapability {
         /// The step.
         step: StepId,
+        /// Its action.
+        action: ActionType,
         /// The backend it names.
         backend: String,
         /// The backend's provider.
         provider: rite_sdk::Provider,
+        /// The capabilities of which the backend would need one.
+        needs: &'static [rite_sdk::Capability],
     },
 
     /// A `delete_key` step names a backend that cannot delete keys.
@@ -423,6 +428,20 @@ pub enum ResolveError {
          cannot delete keys"
     )]
     BackendCannotDeleteKeys {
+        /// The step.
+        step: StepId,
+        /// The backend it names.
+        backend: String,
+        /// The backend's provider.
+        provider: rite_sdk::Provider,
+    },
+
+    /// An `import_key` step names a backend that cannot import keys.
+    #[error(
+        "Step '{step}' asks backend '{backend}' to import a key, and provider '{provider}' \
+         cannot import keys"
+    )]
+    BackendCannotImportKeys {
         /// The step.
         step: StepId,
         /// The backend it names.
@@ -1022,4 +1041,14 @@ fn runs_on(used: Option<&str>, holder: &str) -> String {
         Some(used) => format!("but runs on backend '{used}'"),
         None => format!("but names no backend: add 'backend: {holder}'"),
     }
+}
+
+/// "sign", or "decrypt a key or agree a key": what a backend with one of
+/// `needs` can do.
+fn describe_any(needs: &[rite_sdk::Capability]) -> String {
+    needs
+        .iter()
+        .map(|need| need.describe())
+        .collect::<Vec<_>>()
+        .join(" or ")
 }

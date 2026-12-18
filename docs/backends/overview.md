@@ -60,6 +60,11 @@ by any backend. For `verify_signature`, omit `backend` or name an OpenSSL backen
 | Attest a key | No | No | Yes |
 | Delete a key ([Key generation](../actions/key-generation.md#delete_key)) | Yes | No | No |
 
+`rite check` rejects a step whose provider cannot perform its operation. For example, it rejects
+`split_secret` on a YubiKey, which cannot draw random bytes for the split. When `rite run` first
+uses a backend, it also asks the backend what it supports. If a step needs an operation that the
+backend lacks, the run stops there.
+
 A ceremony can use several backends. For example, a YubiKey can hold and use the signing key while
 OpenSSL verifies the signature or wraps a key for backup.
 

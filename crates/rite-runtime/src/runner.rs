@@ -679,18 +679,19 @@ impl Executor {
             state = state.with_material(ArtifactId::new(id.as_str()), loaded.value);
         }
 
+        // Move the plan out so we can iterate it while still borrowing
+        // other fields of `self.ceremony` (sections, acts, outputs).
+        let plan = std::mem::take(&mut self.ceremony.execution_plan);
         let mut bound = HashSet::new();
         let mut backends = RunBackends {
             registry: &mut self.backend_registry,
             bound: &mut bound,
+            plan: &plan,
         };
         let has_acts = !self.ceremony.acts.is_empty();
         let mut current_act: Option<ActId> = None;
         let mut counts = StepCounts::default();
 
-        // Move the plan out so we can iterate it while still borrowing
-        // other fields of `self.ceremony` (sections, acts, outputs).
-        let plan = std::mem::take(&mut self.ceremony.execution_plan);
         for step in &plan {
             // Act boundary
             if has_acts {
@@ -964,12 +965,18 @@ fn check_created_kinds(step: &Step, result: &StepResult) -> Result<(), Execution
 pub(crate) struct RunBackends<'a> {
     pub(crate) registry: &'a mut BackendRegistry,
     pub(crate) bound: &'a mut HashSet<String>,
+    /// The steps of the run, which say what each backend will be asked for.
+    pub(crate) plan: &'a [Step],
 }
 
 impl RunBackends<'_> {
     /// Hand out a backend, recording its identity the first time it is
     /// acquired. Operations name the backend and do not repeat the identity,
     /// which can carry device serials.
+    ///
+    /// The first time, the backend is also asked for everything the steps on
+    /// it need, so a device that lacks one is refused when it is plugged in,
+    /// before any operation on it. No step before this one used it.
     fn acquire(
         &mut self,
         name: &str,
@@ -982,9 +989,31 @@ impl RunBackends<'_> {
                 provider: backend.provider().to_string(),
                 identity: backend.fingerprint(),
             })?;
+            lacking(&mut *backend, name, self.plan)
+                .map_or(Ok(()), |m| Err(ActionError::Failed(m)))?;
         }
         Ok(backend)
     }
+}
+
+/// Why `backend` cannot run every step of `plan` on it, if it cannot: the
+/// first step whose action needs a capability the backend lacks.
+fn lacking(backend: &mut dyn Backend, name: &str, plan: &[Step]) -> Option<String> {
+    plan.iter()
+        .filter(|step| step.backend.as_deref() == Some(name))
+        .find_map(|step| {
+            step.backend_needs()
+                .find(|needs| !needs.iter().any(|need| need.offered_by(&mut *backend)))
+                .map(|needs| {
+                    let can: Vec<&str> = needs.iter().map(|need| need.describe()).collect();
+                    format!(
+                        "Backend '{name}' cannot {}, which step '{}' ({}) needs",
+                        can.join(" or "),
+                        step.id,
+                        step.action,
+                    )
+                })
+        })
 }
 
 /// Check the evaluated `with:` block against the action's schema, and the
@@ -2701,6 +2730,58 @@ sections:
         };
         assert_eq!(error.class, ErrorClass::Environmental);
         assert_eq!(probes.load(Ordering::SeqCst), 2, "hardware probed again");
+    }
+
+    /// A backend is asked at first bind for what every step on it needs, and
+    /// the first step it cannot run is named, whatever step bound it.
+    #[test]
+    fn a_backend_lacking_a_capability_is_refused_at_bind() {
+        struct Bare;
+        impl Backend for Bare {
+            fn name(&self) -> &'static str {
+                "token"
+            }
+            fn provider(&self) -> &'static str {
+                "mock"
+            }
+            fn fingerprint(&self) -> String {
+                "bare".to_string()
+            }
+        }
+        let yaml = r#"
+version: "0.3"
+name: "Bind"
+backends:
+  token:
+    provider: mock
+roles: {}
+materials:
+  seed:
+    type: bytes
+    path: "seed.bin"
+sections:
+  main:
+    steps:
+      split:
+        action: split_secret
+        backend: token
+        with:
+          threshold: 2
+          shares: 3
+        reads:
+          secret: "${artifact.seed}"
+        creates: shares
+"#;
+        let ceremony = rite_resolver::resolve(yaml, None)
+            .into_result()
+            .expect("resolve");
+        assert_eq!(
+            lacking(&mut Bare, "token", &ceremony.execution_plan).as_deref(),
+            Some(
+                "Backend 'token' cannot draw random bytes, which step 'split' (split_secret) needs"
+            )
+        );
+        assert_eq!(lacking(&mut Bare, "other", &ceremony.execution_plan), None);
     }
 
     #[test]

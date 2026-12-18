@@ -216,6 +216,7 @@ impl StepRunner {
         let mut backends = RunBackends {
             registry: &mut self.backends,
             bound: &mut self.bound,
+            plan: std::slice::from_ref(step),
         };
         let result = run_step(
             step,

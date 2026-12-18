@@ -6,10 +6,16 @@ as two opt-in crates and a set of ceremony actions in `rite-stdlib`.
 
 ## Crates and features
 
-| Crate          | Provider string | Capabilities                                             |
-|----------------|-----------------|----------------------------------------------------------|
-| `rite-piv`     | `piv`           | `KeyStore`, `Sign`, `CertStore`, `Piv`                   |
-| `rite-yubikey` | `yubikey`       | the above plus `Yubikey` (attestation) and `Attestation` |
+| Crate          | Provider string | Capabilities                                                              |
+|----------------|-----------------|---------------------------------------------------------------------------|
+| `rite-piv`     | `piv`           | `KeyStore`, `Sign`, `KeyAgreement`, `KeyDecrypt`, `CertStore`, `Piv`      |
+| `rite-yubikey` | `yubikey`       | the above plus `Attest` and `Yubikey`                                     |
+| `rite-pkcs11`  | `pkcs11`        | `Pkcs11`                                                                  |
+
+`Provider::capabilities` in `rite-sdk` holds this list, and `rite check` reads it:
+a step whose action needs a capability its backend's provider lacks is refused
+there. When a run first uses a device, the device is asked for every capability
+the steps on it need, before any operation on it.
 
 Both are pure backends: they depend only on `rite-sdk` and the vendor `yubikey`
 crate. The ceremony actions that drive them live in `rite-stdlib` and reach the
@@ -79,13 +85,8 @@ attestations are not evidence about a real device.
 
 Neither PIV backend implements `VerifyBackend`. A card signs; a signature check
 needs only the public key, so it runs in software or on a backend named for the
-purpose. Naming a card on a `verify_signature` step fails when the step runs,
+purpose. Naming a card on a `verify_signature` step is refused by `rite check`,
 naming the missing capability.
-
-The capability is absent rather than refused, which makes it a static property
-`as_verify_mut` exposes. Nothing reads it ahead of time yet: `rite check` sees
-only whether an action requires a backend, never whether the named backend can
-do the work.
 
 ## Key agreement
 

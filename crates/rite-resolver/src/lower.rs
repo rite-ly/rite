@@ -75,6 +75,8 @@ pub(crate) fn lower_ceremony(
     let source = Source::new(yaml);
     let span_map = Lowerer::new(&source).walk(&node);
 
+    diags.extend(hidden_characters(path, &source, &node));
+
     // The whole definition against its schema, which reports every key the
     // reader would drop and every field missing, each where it is.
     let (schema_diags, refused_at) = check_document(path, &source, &node);
@@ -507,6 +509,82 @@ fn scalar_span(source: &Source, scalar: &MarkedScalarNode) -> Option<Span> {
     })
 }
 
+/// Whether a definition may not hold `c`: a control other than tab and
+/// line feed, or a bidirectional embedding, override or isolate.
+///
+/// A control can move the cursor or rewrite the screen where the text is
+/// shown. A bidirectional override shows text in another order than it is
+/// read. Either can make a reviewer approve a definition that does not say
+/// what it shows. The left-to-right, right-to-left and Arabic letter marks
+/// are accepted: right-to-left text needs them, and they only place the
+/// punctuation and spaces next to them. Terminal output still escapes them,
+/// with the rest: see `rite_runtime::terminal`.
+fn is_hidden(c: char) -> bool {
+    match c {
+        '\t' | '\n' => false,
+        '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}' => true,
+        c => c.is_control(),
+    }
+}
+
+/// An error for each line of `source` holding a hidden character, comments
+/// included, and for each value or key in `node` that an escape such as
+/// `"\e"` gives one. See [`is_hidden`].
+fn hidden_characters(path: Option<&Path>, source: &Source, node: &Node) -> Vec<Diagnostic> {
+    let diagnostic = |span: Span, c: char| Diagnostic {
+        path: path.map(Path::to_owned),
+        span: Some(span),
+        severity: Severity::Error,
+        message: format!(
+            "U+{:04X} is not accepted in a definition: a control or bidirectional character \
+             can make text show differently from what it is",
+            u32::from(c)
+        ),
+    };
+    let mut lines = HashSet::new();
+    let mut diags = Vec::new();
+    for (index, line) in source.lines.iter().enumerate() {
+        if let Some((column, c)) = line.chars().enumerate().find(|(_, c)| is_hidden(*c)) {
+            let line = index.saturating_add(1);
+            lines.insert(line);
+            let column = column.saturating_add(1);
+            let span = Span {
+                line,
+                column,
+                length: Some(1),
+            };
+            diags.push(diagnostic(span, c));
+        }
+    }
+    each_scalar(node, &mut |scalar| {
+        if let Some(c) = scalar.as_str().chars().find(|c| is_hidden(*c))
+            && let Some(span) = scalar_span(source, scalar)
+            && !lines.contains(&span.line)
+        {
+            diags.push(diagnostic(span, c));
+        }
+    });
+    diags.sort_by_key(|diag| diag.span.map(|span| (span.line, span.column)));
+    diags
+}
+
+/// Call `visit` on every key and scalar value in `node`. The recursion is
+/// bounded by [`exceeds_max_depth`], checked before.
+fn each_scalar(node: &Node, visit: &mut impl FnMut(&MarkedScalarNode)) {
+    if let Some(scalar) = node.as_scalar() {
+        visit(scalar);
+    } else if let Some(map) = node.as_mapping() {
+        for (key, value) in map.iter() {
+            visit(key);
+            each_scalar(value, visit);
+        }
+    } else if let Some(items) = node.as_sequence() {
+        for item in items.iter() {
+            each_scalar(item, visit);
+        }
+    }
+}
+
 /// What the schema refused in a definition, by where it is.
 #[derive(Default)]
 struct Refused {
@@ -550,7 +628,9 @@ fn check_document(path: Option<&Path>, source: &Source, node: &Node) -> (Vec<Dia
             let (place, within) = crate::document::place(&violation.instance_path);
             let at = &violation.instance_path;
             match violation.keyword {
-                Keyword::AdditionalProperties { .. } => {}
+                // The entry still reads, so the rest of the definition
+                // resolves with it.
+                Keyword::AdditionalProperties { .. } | Keyword::PropertyNames { .. } => {}
                 Keyword::Required { .. } => {
                     refused.parts.push(part(at, &within));
                 }
@@ -1037,6 +1117,87 @@ sections:
                 && *at == "serial"),
             "{errors:?}"
         );
+    }
+
+    #[test]
+    fn a_declared_id_must_be_one_a_reference_can_name() {
+        let yaml = r#"
+version: "0.3"
+name: "Test"
+acts:
+  - id: act-one
+roles:
+  lead-officer: {}
+sections:
+  setup:
+    steps:
+      gen key:
+        action: confirm
+        creates: my.key
+"#;
+        let found = errors(yaml);
+        let message = |text: &str| {
+            found
+                .iter()
+                .find_map(|(at, message)| (at == text).then(|| message.clone()))
+                .unwrap_or_else(|| panic!("nothing underlines '{text}': {found:?}"))
+        };
+        for text in ["act-one", "lead-officer", "gen key", "my.key"] {
+            assert!(
+                message(text).ends_with(&format!("found '{text}'")),
+                "{found:?}"
+            );
+        }
+        assert!(message("lead-officer").starts_with("'roles': an ID must"));
+        assert!(message("gen key").starts_with("'steps' in section 'setup': "));
+    }
+
+    #[test]
+    fn a_backend_name_is_an_id() {
+        let yaml = r#"
+version: "0.3"
+name: "Test"
+backends:
+  root_ca:
+    provider: mock
+  root-ca:
+    provider: mock
+roles: {}
+sections: {}
+"#;
+        let found = errors(yaml);
+        let [(at, message)] = found.as_slice() else {
+            panic!("{found:?}");
+        };
+        assert_eq!(at, "root-ca");
+        assert!(message.starts_with("'backends': an ID must"), "{message}");
+    }
+
+    #[test]
+    fn a_control_or_bidi_override_is_refused_wherever_it_is() {
+        let yaml = "version: \"0.3\"\n\
+                    name: \"red \\e[31m\"\n\
+                    # looks harmless \u{202e} but is not\n\
+                    roles: {}\n\
+                    sections: {}\n\
+                    description: \"tab\\tand line\\nare fine\"\n";
+        let found = errors(yaml);
+        let [(escaped, first), (comment, second)] = found.as_slice() else {
+            panic!("{found:?}");
+        };
+        assert!(escaped.starts_with("red \\e"), "{escaped}");
+        assert!(first.starts_with("U+001B is not accepted"), "{first}");
+        assert_eq!(comment, "\u{202e}");
+        assert!(second.starts_with("U+202E is not accepted"), "{second}");
+    }
+
+    /// Right-to-left text uses the directional marks, and a file saved on
+    /// Windows ends its lines with a carriage return.
+    #[test]
+    fn directional_marks_and_crlf_line_ends_are_accepted() {
+        let yaml = "version: \"0.3\"\r\nname: \"\u{5e9}\u{5dc}\u{5d5}\u{5dd}\u{200f}!\"\r\n\
+                    roles: {}\r\nsections: {}\r\n";
+        assert_eq!(errors(yaml), []);
     }
 
     #[test]

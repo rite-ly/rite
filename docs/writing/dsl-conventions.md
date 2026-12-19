@@ -26,6 +26,18 @@ A credential reference takes no property. When a field names a credential, such 
 reference on its own. In text, such as a step's message, it resolves to the credential's title or
 ID, never its value.
 
+### IDs
+
+Every ID a definition declares starts with an ASCII letter or `_`. The rest is ASCII letters,
+digits, and `_`. This applies to the keys of `backends`, `roles`, `sections`, `steps`,
+`parameters`, `materials`, `credentials`, `output`, and `after`, to an act's `id`, and to a step's
+`creates`. A reference reads names in this form, so `rite check` refuses any other ID.
+
+A definition holds no control character other than tab and line feed. It also holds no
+bidirectional embedding, override, or isolate, even in a comment, since these show text in another
+order than it is read. `rite check` refuses both. Right-to-left text may still use the
+left-to-right, right-to-left, and Arabic letter marks.
+
 ### Where expressions are read
 
 | Field | Holds | What happens to it |

@@ -32,6 +32,8 @@ use std::ops::Range;
 
 use zeroize::Zeroizing;
 
+use crate::ir::is_identifier;
+
 /// The type/namespace of a reference.
 ///
 /// Used in full-form references like `${param.name}` or `${artifact.ksr}`.
@@ -797,7 +799,7 @@ fn parse_source(s: &str) -> Result<Expression, ExprError> {
     }
 
     if let Some(paren) = s.find('(')
-        && is_valid_identifier(&s[..paren])
+        && is_identifier(&s[..paren])
     {
         // The arguments are the sources, so the source slot holds a placeholder.
         return parse_call(s, paren).map(|stage| Expression::Pipeline {
@@ -816,7 +818,7 @@ fn parse_source(s: &str) -> Result<Expression, ExprError> {
 
     // A bare name is a reference that lost its namespace, which is a different
     // mistake from text that was never going to be one.
-    if is_valid_identifier(s) {
+    if is_identifier(s) {
         return Err(ExprError::MissingNamespace {
             text: s.to_string(),
         });
@@ -832,7 +834,7 @@ fn parse_ref(namespace: &str, rest: &str) -> Result<Reference, ExprError> {
     // Not a name at all, so it was never a reference. Says so rather than
     // reporting an unknown namespace, which would send the author looking for
     // the wrong mistake.
-    if !is_valid_identifier(namespace) {
+    if !is_identifier(namespace) {
         return Err(ExprError::NotAReference {
             text: format!("{namespace}.{rest}"),
         });
@@ -852,14 +854,14 @@ fn parse_ref(namespace: &str, rest: &str) -> Result<Reference, ExprError> {
             namespace: namespace.to_string(),
         });
     }
-    if !is_valid_identifier(name) {
+    if !is_identifier(name) {
         return Err(ExprError::InvalidName {
             name: name.to_string(),
         });
     }
 
     if let Some(property) = property
-        && !is_valid_identifier(property)
+        && !is_identifier(property)
     {
         return Err(ExprError::InvalidProperty {
             property: property.to_string(),
@@ -944,7 +946,7 @@ fn parse_string_literal(s: &str, quote: char) -> Result<Literal, ExprError> {
 fn parse_call(s: &str, paren: usize) -> Result<PipeStage, ExprError> {
     let name = &s[..paren];
 
-    if !is_valid_identifier(name) {
+    if !is_identifier(name) {
         return Err(ExprError::InvalidFunctionName {
             name: name.to_string(),
         });
@@ -981,26 +983,13 @@ fn parse_pipe_stage(s: &str) -> Result<PipeStage, ExprError> {
     }
 
     // Simple function name.
-    if is_valid_identifier(s) {
+    if is_identifier(s) {
         return Ok(PipeStage::new(s));
     }
 
     Err(ExprError::InvalidPipeStage {
         stage: s.to_string(),
     })
-}
-
-/// Check if a string is a valid identifier (ASCII alphanumeric or underscore, not starting
-/// with a digit).
-fn is_valid_identifier(s: &str) -> bool {
-    let mut chars = s.chars();
-    match chars.next() {
-        None => false,
-        Some(first) => {
-            (first.is_ascii_alphabetic() || first == '_')
-                && chars.all(|c| c.is_ascii_alphanumeric() || c == '_')
-        }
-    }
 }
 
 /// A `${...}` occurrence located in a scalar, with the result of parsing it.

@@ -52,6 +52,7 @@ struct Keywords {
     properties: BTreeMap<String, Node>,
     required: Vec<String>,
     additional: Option<Node>,
+    property_names: Option<Node>,
     all_of: Vec<Node>,
     one_of: Vec<Node>,
     condition: Option<(Node, Node)>,
@@ -150,6 +151,14 @@ impl Engine {
             }
             if let Some(additional) = &schema.additional {
                 self.check_additional(&schema.properties, additional, object, path, found);
+            }
+            if let Some(names) = &schema.property_names {
+                for key in object.keys() {
+                    if !self.is_valid(names, &Value::String(key.clone())) {
+                        let keyword = Keyword::PropertyNames { name: key.clone() };
+                        found.push(violation(path, at("propertyNames"), keyword));
+                    }
+                }
             }
         }
         for rule in &schema.all_of {
@@ -311,6 +320,7 @@ impl Compiler<'_> {
                     }
                 }
                 "additionalProperties" => keywords.additional = Some(self.node(value, &here)?),
+                "propertyNames" => keywords.property_names = Some(self.node(value, &here)?),
                 "allOf" => keywords.all_of = self.nodes(value, &here)?,
                 "oneOf" => keywords.one_of = self.nodes(value, &here)?,
                 "if" => condition = Some(self.node(value, &here)?),
@@ -774,6 +784,39 @@ mod tests {
         }
         // Some properties are inside others, such as a format's pattern.
         assert!(deepest >= 2, "no nested property was tried");
+    }
+
+    /// Each key `propertyNames` refuses is one violation of the object,
+    /// located at the keyword, and anything but an object passes.
+    #[test]
+    fn property_names_checks_each_key() {
+        let schema = json!({"propertyNames": {"pattern": "^[a-z]+$"}});
+        let violations = compile(&schema).validate(&json!({"ok": 1, "Bad": 2, "no-no": 3}));
+        let names: Vec<_> = violations
+            .iter()
+            .map(|v| {
+                (
+                    v.instance_path.to_string(),
+                    v.schema_path.to_string(),
+                    &v.keyword,
+                )
+            })
+            .collect();
+        let refused = |name: &str| Keyword::PropertyNames {
+            name: name.to_string(),
+        };
+        assert_eq!(
+            names,
+            [
+                (String::new(), "/propertyNames".to_string(), &refused("Bad")),
+                (
+                    String::new(),
+                    "/propertyNames".to_string(),
+                    &refused("no-no")
+                ),
+            ]
+        );
+        assert!(found(&schema, &json!("Bad")).is_empty());
     }
 
     /// A float is not an integer, as serde reads it, but a number equals

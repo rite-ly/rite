@@ -1,4 +1,6 @@
-//! Checks that terminal output escapes control characters from ceremony files.
+//! Checks that control characters in a ceremony file never reach the
+//! terminal: the definition is refused, and what is printed about it is
+//! escaped.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use std::process::{Command, Output};
@@ -28,26 +30,35 @@ fn rite(dir: &std::path::Path, args: &[&str]) -> Output {
         .expect("spawn rite")
 }
 
-fn assert_escaped(output: &[u8], what: &str) {
-    let text = String::from_utf8_lossy(output);
-    assert!(!output.contains(&0x1b), "{what} wrote a raw ESC: {text}");
+/// The refusal names the character and writes none of the name, so the
+/// terminal sees no control and no forged line.
+fn assert_refused(output: &Output, what: &str) {
+    assert_eq!(output.status.code(), Some(1), "{what}: {output:?}");
+    let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(
-        text.contains(r"Demo\u{1b}[1A\u{1b}[2K\u{a}Valid ceremony: something else"),
-        "{what} did not show the name escaped on one line: {text}"
+        stderr.contains("U+001B"),
+        "{what} did not name ESC: {stderr}"
     );
+    for stream in [&output.stdout, &output.stderr] {
+        let text = String::from_utf8_lossy(stream);
+        assert!(!stream.contains(&0x1b), "{what} wrote a raw ESC: {text}");
+        assert!(
+            !text.lines().any(|l| l.starts_with("Valid ceremony")),
+            "{what} wrote a forged line: {text}"
+        );
+    }
 }
 
 #[test]
-fn check_escapes_the_ceremony_name() {
+fn check_refuses_terminal_controls_in_a_definition() {
     let dir = tempfile::tempdir().unwrap();
     std::fs::write(dir.path().join("hostile.rite.yaml"), HOSTILE).unwrap();
     let output = rite(dir.path(), &["check", "hostile.rite.yaml"]);
-    assert!(output.status.success(), "{output:?}");
-    assert_escaped(&output.stdout, "rite check");
+    assert_refused(&output, "rite check");
 }
 
 #[test]
-fn a_headless_dry_run_escapes_the_ceremony_name() {
+fn run_refuses_terminal_controls_in_a_definition() {
     let dir = tempfile::tempdir().unwrap();
     std::fs::write(dir.path().join("hostile.rite.yaml"), HOSTILE).unwrap();
     let output = rite(
@@ -60,8 +71,7 @@ fn a_headless_dry_run_escapes_the_ceremony_name() {
             "headless",
         ],
     );
-    assert!(output.status.success(), "{output:?}");
-    assert_escaped(&output.stderr, "the headless frontend");
+    assert_refused(&output, "rite run");
 }
 
 /// A step identifier containing a line feed.

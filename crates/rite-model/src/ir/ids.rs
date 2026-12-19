@@ -8,6 +8,27 @@
 use std::fmt;
 use std::hash::Hash;
 
+/// The form of every ID a ceremony definition declares: a letter or `_`,
+/// then letters, digits or `_`, all ASCII.
+///
+/// A `${...}` reference reads names in this form, so an ID outside it could
+/// never be referred to. The form also keeps IDs plain on screen: no space,
+/// line break or control character, nothing that looks like another
+/// character. The ID types themselves do not check it, since the runtime
+/// names things the definition does not declare; the resolver checks every
+/// declaration.
+pub const IDENTIFIER_PATTERN: &str = "^[A-Za-z_][A-Za-z0-9_]*$";
+
+/// Whether `name` has the form of [`IDENTIFIER_PATTERN`].
+#[must_use]
+pub fn is_identifier(name: &str) -> bool {
+    let mut chars = name.chars();
+    chars
+        .next()
+        .is_some_and(|first| first.is_ascii_alphabetic() || first == '_')
+        && chars.all(|c| c.is_ascii_alphanumeric() || c == '_')
+}
+
 macro_rules! define_id {
     ($(#[$meta:meta])* $name:ident) => {
         #[derive(Clone, Eq, PartialEq, Hash, Debug, serde::Serialize, serde::Deserialize)]
@@ -169,6 +190,22 @@ define_id!(
 mod tests {
     use super::*;
     use std::collections::HashMap;
+
+    #[test]
+    fn an_identifier_is_what_a_reference_reads() {
+        for name in ["a", "_", "root_key", "Key2", "_9"] {
+            assert!(is_identifier(name), "{name}");
+        }
+        for name in [
+            "", "9a", "root-key", "root.key", "root key", "s\nx", "cl\u{e9}",
+        ] {
+            assert!(!is_identifier(name), "{name:?}");
+        }
+        let pattern = regex_lite::Regex::new(IDENTIFIER_PATTERN).unwrap();
+        for name in ["a", "_9", "9a", "root-key", "cl\u{e9}", "s\nx", ""] {
+            assert_eq!(pattern.is_match(name), is_identifier(name), "{name:?}");
+        }
+    }
 
     #[test]
     fn ids_are_type_safe() {

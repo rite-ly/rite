@@ -44,7 +44,10 @@ impl Action for GatherEntropyAction {
             .filter(|text| !text.trim().is_empty())
             .unwrap_or_else(|| DEFAULT_ENTROPY_INSTRUCTION.to_string());
 
-        let role_display = ctx.resolve_role_name(step.role_str().unwrap_or("Participant"));
+        let role_display = step
+            .role
+            .as_ref()
+            .map_or_else(|| "Participant".to_string(), |role| ctx.resolve_role(role));
 
         reporter.log(Icon::Info, instruction.clone())?;
 

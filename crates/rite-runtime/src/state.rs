@@ -137,15 +137,6 @@ impl HandlerContext<'_> {
         resolve_role_in(self.roles, role_id)
     }
 
-    /// Resolve a role name to its display name.
-    ///
-    /// Takes a plain role name (not reference syntax) after expression
-    /// evaluation. Example: `resolve_role_name("admin")` → "Alice (Admin)".
-    #[must_use]
-    pub fn resolve_role_name(&self, role_name: &str) -> String {
-        self.resolve_role(&RoleId::new(role_name))
-    }
-
     /// Get an artifact by ID.
     #[must_use]
     pub fn get_artifact(&self, id: &ArtifactId) -> Option<&ArtifactValue> {

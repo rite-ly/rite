@@ -2521,11 +2521,7 @@
         },
         "role": {
           "description": "The ID of the role responsible for this duty.",
-          "type": [
-            "string",
-            "number",
-            "boolean"
-          ]
+          "$ref": "#/$defs/Identifier"
         },
         "type": {
           "description": "The kind of post-ceremony duty.",
@@ -2743,11 +2739,7 @@
       "properties": {
         "act": {
           "description": "The ID of the act that contains this section.",
-          "type": [
-            "string",
-            "number",
-            "boolean"
-          ]
+          "$ref": "#/$defs/Identifier"
         },
         "description": {
           "description": "Shown at the start of the section.",

@@ -10,9 +10,7 @@ use marked_yaml::Node;
 use marked_yaml::types::{MarkedMappingNode, MarkedScalarNode};
 use rite_model::expression::{Expression, RefType};
 use rite_model::validate::{Anchor, Keyword, Pointer};
-use rite_model::{
-    ActId, ArtifactId, CredentialId, MaterialId, OutputId, ParamId, RoleId, SectionId, StepId,
-};
+use rite_model::{ArtifactId, CredentialId, ParamId, RoleId, SectionId, StepId};
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
@@ -89,6 +87,14 @@ pub(crate) fn lower_ceremony(
     // refuse, so that the rest of the definition still resolves and its
     // errors are found with these: first without each refused value, then,
     // if a field it needs is among them, without each part holding one.
+    //
+    // An ID the schema refused is never read, since no ID type holds it: the
+    // entry it names, or the field holding it, is left out from the start.
+    let node = if refused_at.ids.is_empty() {
+        node
+    } else {
+        without(&node, refused_at.ids)
+    };
     let read = |node: &Node| {
         marked_yaml::from_node::<Ceremony>(node).map(|mut c| {
             type_json_scalars(&mut c, node);
@@ -157,33 +163,29 @@ impl<'src> Lowerer<'src> {
         };
 
         // Sections: mapping where keys are section IDs; each section contains nested steps.
+        // A section, or anything else, whose ID is not one is left out: the
+        // schema check reports it, and the reader leaves it out too.
         if let Some(sections_map) = mapping.get_mapping("sections") {
             for (section_id_scalar, section_node) in sections_map.iter() {
+                let Some(section_id) = id::<SectionId>(section_id_scalar.as_str()) else {
+                    continue;
+                };
                 if let Some(span) = self.scalar_to_span(section_id_scalar) {
-                    self.span_map
-                        .sections
-                        .insert(SectionId::new(section_id_scalar.as_str()), span);
+                    self.span_map.sections.insert(section_id.clone(), span);
                 }
 
                 let Some(section_map) = section_node.as_mapping() else {
                     continue;
                 };
 
-                let section_context =
-                    ReferenceContext::Section(SectionId::new(section_id_scalar.as_str()));
+                let section_context = ReferenceContext::Section(section_id);
                 if let Some(val) = section_map.get_scalar("act") {
-                    self.push_reference(
-                        val,
-                        ReferenceTarget::Act(ActId::new(val.as_str())),
-                        &section_context,
-                    );
+                    let act = id(val.as_str()).map(ReferenceTarget::Act);
+                    self.push_reference(val, act, &section_context);
                 }
                 if let Some(val) = section_map.get_scalar("role") {
-                    self.push_reference(
-                        val,
-                        ReferenceTarget::Role(RoleId::new(extract_role_id(val.as_str()))),
-                        &section_context,
-                    );
+                    let role = id(extract_role_id(val.as_str())).map(ReferenceTarget::Role);
+                    self.push_reference(val, role, &section_context);
                 }
                 if let Some(desc) = section_map.get_scalar("description") {
                     self.scan_expression_refs(desc, &section_context);
@@ -199,7 +201,9 @@ impl<'src> Lowerer<'src> {
 
         // Roles: mapping where keys are role IDs.
         for (key, span) in self.key_spans(mapping, "roles") {
-            self.span_map.roles.insert(RoleId::new(&key), span);
+            if let Some(role) = id(&key) {
+                self.span_map.roles.insert(role, span);
+            }
         }
 
         // Acts: sequence of mappings, each with an "id" scalar.
@@ -207,26 +211,29 @@ impl<'src> Lowerer<'src> {
             for act_node in acts_seq.iter() {
                 if let Some(act_map) = act_node.as_mapping()
                     && let Some(id_scalar) = act_map.get_scalar("id")
+                    && let Some(act) = id(id_scalar.as_str())
                     && let Some(span) = node_to_span(act_node)
                 {
-                    self.span_map
-                        .acts
-                        .insert(ActId::new(id_scalar.as_str()), span);
+                    self.span_map.acts.insert(act, span);
                 }
             }
         }
 
         // Parameters, materials and credentials: mappings keyed by ID.
         for (key, span) in self.key_spans(mapping, "parameters") {
-            self.span_map.params.insert(ParamId::new(&key), span);
+            if let Some(param) = id(&key) {
+                self.span_map.params.insert(param, span);
+            }
         }
         for (key, span) in self.key_spans(mapping, "materials") {
-            self.span_map.materials.insert(MaterialId::new(&key), span);
+            if let Some(material) = id(&key) {
+                self.span_map.materials.insert(material, span);
+            }
         }
         for (key, span) in self.key_spans(mapping, "credentials") {
-            self.span_map
-                .credentials
-                .insert(CredentialId::new(&key), span);
+            if let Some(credential) = id(&key) {
+                self.span_map.credentials.insert(credential, span);
+            }
         }
 
         // Backends: mapping where keys are backend names.
@@ -246,10 +253,10 @@ impl<'src> Lowerer<'src> {
         // Outputs: mapping where keys are output IDs.
         if let Some(outputs_map) = mapping.get_mapping("output") {
             for (key_scalar, _) in outputs_map.iter() {
-                if let Some(span) = self.scalar_to_span(key_scalar) {
-                    self.span_map
-                        .outputs
-                        .insert(OutputId::new(key_scalar.as_str()), span);
+                if let Some(output) = id(key_scalar.as_str())
+                    && let Some(span) = self.scalar_to_span(key_scalar)
+                {
+                    self.span_map.outputs.insert(output, span);
                 }
             }
         }
@@ -258,10 +265,11 @@ impl<'src> Lowerer<'src> {
     }
 
     fn walk_step(&mut self, step_id_scalar: &MarkedScalarNode, step_node: &Node) {
+        let Some(step_id) = id::<StepId>(step_id_scalar.as_str()) else {
+            return;
+        };
         if let Some(span) = self.scalar_to_span(step_id_scalar) {
-            self.span_map
-                .steps
-                .insert(StepId::new(step_id_scalar.as_str()), span);
+            self.span_map.steps.insert(step_id.clone(), span);
         }
 
         let Some(step_map) = step_node.as_mapping() else {
@@ -270,27 +278,24 @@ impl<'src> Lowerer<'src> {
 
         self.record_enum_value(step_map, "action");
 
-        let step_context = ReferenceContext::Step(StepId::new(step_id_scalar.as_str()));
+        let step_context = ReferenceContext::Step(step_id);
         if let Some(val) = step_map.get_scalar("role") {
-            self.push_reference(
-                val,
-                ReferenceTarget::Role(RoleId::new(extract_role_id(val.as_str()))),
-                &step_context,
-            );
+            let role = id(extract_role_id(val.as_str())).map(ReferenceTarget::Role);
+            self.push_reference(val, role, &step_context);
         }
         if let Some(val) = step_map.get_scalar("backend") {
-            self.push_reference(
-                val,
-                ReferenceTarget::Backend(val.as_str().to_string()),
-                &step_context,
-            );
+            let backend = ReferenceTarget::Backend(val.as_str().to_string());
+            self.push_reference(val, Some(backend), &step_context);
         }
         if let Some(val) = step_map.get_scalar("creates") {
-            let id = ArtifactId::new(extract_artifact_name(val.as_str()));
-            if let Some(span) = self.scalar_to_span(val) {
-                self.span_map.artifacts.insert(id.clone(), span);
+            let artifact = id::<ArtifactId>(extract_artifact_name(val.as_str()));
+            if let Some(artifact) = &artifact
+                && let Some(span) = self.scalar_to_span(val)
+            {
+                self.span_map.artifacts.insert(artifact.clone(), span);
             }
-            self.push_reference(val, ReferenceTarget::Artifact(id), &step_context);
+            let target = artifact.map(ReferenceTarget::Artifact);
+            self.push_reference(val, target, &step_context);
         }
         if let Some(reads_node) = step_map.get_node("reads") {
             self.walk_reads(reads_node, &step_context);
@@ -429,20 +434,32 @@ impl<'src> Lowerer<'src> {
     }
 
     /// Push a reference entry for a scalar value node (for fields like `role:`,
-    /// `backend:`, `act:`, `creates:`, `reads:`).
+    /// `backend:`, `act:`, `creates:`, `reads:`). A value that names no ID
+    /// points nowhere, and is kept with the unparsed expressions so that the
+    /// error about it can still underline it.
     fn push_reference(
         &mut self,
         val: &MarkedScalarNode,
-        target: ReferenceTarget,
+        target: Option<ReferenceTarget>,
         context: &ReferenceContext,
     ) {
-        if let Some(span) = self.scalar_to_span(val) {
-            self.span_map.references.push(ReferenceEntry {
+        let Some(span) = self.scalar_to_span(val) else {
+            return;
+        };
+        let context = context.clone();
+        let value = val.as_str().to_string();
+        match target {
+            Some(target) => self.span_map.references.push(ReferenceEntry {
                 span,
                 target,
-                context: context.clone(),
-                value: val.as_str().to_string(),
-            });
+                context,
+                value,
+            }),
+            None => self.span_map.unparsed_expressions.push(UnparsedExpression {
+                span,
+                context,
+                value,
+            }),
         }
     }
 
@@ -593,6 +610,10 @@ struct Refused {
     /// leaves the rest as it is, and an object missing a field is left to
     /// the reader. An unknown key is not here, since the reader drops it.
     values: Vec<Pointer>,
+    /// Each ID the schema refused: an entry whose key is not one, and a
+    /// field whose value is not one. No ID type holds them, so they are
+    /// never read.
+    ids: Vec<Pointer>,
     /// The step, section, role, parameter, material, output, backend or
     /// duty holding each of them.
     parts: Vec<Pointer>,
@@ -621,6 +642,7 @@ fn check_document(path: Option<&Path>, source: &Source, node: &Node) -> (Vec<Dia
     crate::document::normalize(&mut document);
     let mut reported = HashSet::new();
     let mut refused = Refused::default();
+    let identifier = Pointer::parse("/$defs/Identifier");
     let mut diags: Vec<Diagnostic> = check
         .validate(&document)
         .into_iter()
@@ -628,9 +650,14 @@ fn check_document(path: Option<&Path>, source: &Source, node: &Node) -> (Vec<Dia
             let (place, within) = crate::document::place(&violation.instance_path);
             let at = &violation.instance_path;
             match violation.keyword {
-                // The entry still reads, so the rest of the definition
-                // resolves with it.
-                Keyword::AdditionalProperties { .. } | Keyword::PropertyNames { .. } => {}
+                Keyword::AdditionalProperties { .. } => {}
+                Keyword::PropertyNames { ref name } => {
+                    refused.ids.push(at.join(name));
+                }
+                _ if violation.schema_path.starts_with(&identifier) => {
+                    refused.ids.push(at.clone());
+                    refused.parts.push(part(at, &within));
+                }
                 Keyword::Required { .. } => {
                     refused.parts.push(part(at, &within));
                 }
@@ -652,9 +679,17 @@ fn check_document(path: Option<&Path>, source: &Source, node: &Node) -> (Vec<Dia
 }
 
 /// The part of the definition holding `at`, where `at` is at `within` in it.
+/// Where that is the definition itself, an entry of one of its lists, such
+/// as an act, is the part: the definition is never left out.
 fn part(at: &Pointer, within: &Pointer) -> Pointer {
     let segments = at.segments();
-    let length = segments.len().saturating_sub(within.segments().len());
+    let mut length = segments.len().saturating_sub(within.segments().len());
+    if length == 0
+        && let [_, index, _, ..] = segments
+        && index.parse::<usize>().is_ok()
+    {
+        length = 2;
+    }
     segments
         .get(..length)
         .unwrap_or_default()
@@ -791,17 +826,25 @@ fn extract_role_id(raw: &str) -> &str {
 }
 
 /// What a `reads:` value names: a credential for `${credential.x}`, an
-/// artifact otherwise. A property, as in `${credential.x.value}`, is left
-/// out: the reference is to `x`.
-fn read_target(raw: &str) -> ReferenceTarget {
+/// artifact otherwise. A property, as in `${credential.x.value}` or
+/// `${artifact.shares.share_1}`, is left out: the reference is to `x` or
+/// `shares`. Nothing, when the name is not an ID.
+fn read_target(raw: &str) -> Option<ReferenceTarget> {
+    fn without_property(path: &str) -> &str {
+        path.split_once('.').map_or(path, |(name, _)| name)
+    }
     if let Some(path) = raw
         .strip_prefix("${credential.")
         .and_then(|s| s.strip_suffix('}'))
     {
-        let name = path.split_once('.').map_or(path, |(name, _)| name);
-        return ReferenceTarget::Credential(CredentialId::new(name));
+        return id(without_property(path)).map(ReferenceTarget::Credential);
     }
-    ReferenceTarget::Artifact(ArtifactId::new(extract_artifact_name(raw)))
+    id(without_property(extract_artifact_name(raw))).map(ReferenceTarget::Artifact)
+}
+
+/// The ID `raw` names, if it is one.
+fn id<T: for<'a> TryFrom<&'a str>>(raw: &str) -> Option<T> {
+    T::try_from(raw).ok()
 }
 
 /// Extract a plain artifact name from either `"${artifact.name}"` syntax or a bare name.
@@ -1007,6 +1050,7 @@ pub(crate) fn diagnostic_to_resolve_error(d: Diagnostic) -> ResolveError {
 mod tests {
     use super::*;
     use crate::test_helpers::{annotate, span_text};
+    use rite_model::{MaterialId, OutputId};
 
     #[test]
     fn declaration_spans_cover_full_identifier() {
@@ -1150,6 +1194,37 @@ sections:
         }
         assert!(message("lead-officer").starts_with("'roles': an ID must"));
         assert!(message("gen key").starts_with("'steps' in section 'setup': "));
+    }
+
+    /// An act whose ID is refused is left out, and the rest of the
+    /// definition still resolves, so its own errors are found too.
+    #[test]
+    fn a_refused_act_id_leaves_the_rest_readable() {
+        let yaml = r#"
+version: "0.3"
+name: "Test"
+acts:
+  - id: act-one
+roles:
+  officer: {}
+sections:
+  s:
+    steps:
+      st:
+        action: confirm
+"#;
+        let (ceremony, _, diags) = lower_ceremony(None, yaml);
+        let ceremony = ceremony.expect("the rest of the definition reads");
+        assert!(ceremony.acts.is_empty());
+        assert!(ceremony.sections.contains_key("s"));
+        assert_eq!(
+            diags
+                .iter()
+                .filter(|d| d.severity == Severity::Error)
+                .count(),
+            1,
+            "{diags:?}"
+        );
     }
 
     #[test]

@@ -20,9 +20,10 @@ use serde::{Deserialize, Serialize};
 use std::borrow::Cow;
 use std::collections::HashMap;
 
-/// The schema of an ID the definition declares: a key of `roles`,
-/// `sections`, `steps` and the other maps of declarations, an act's `id`,
-/// and a step's `creates`. Each map refers to it under `propertyNames`.
+/// The schema of an ID the definition declares or names bare: a key of
+/// `roles`, `sections`, `steps` and the other maps of declarations, an act's
+/// `id`, a step's `creates`, a section's `act` and a duty's `role`. Each map
+/// refers to it under `propertyNames`.
 pub(crate) struct Identifier;
 
 impl JsonSchema for Identifier {
@@ -171,6 +172,7 @@ pub(crate) struct Act {
 pub(crate) struct SectionBody {
     /// The ID of the act that contains this section.
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "Option<Identifier>")]
     pub(crate) act: Option<String>,
     /// The name shown in the script and the report.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -704,6 +706,7 @@ pub(crate) struct PostCeremonyDutyBody {
     pub(crate) kind: DutyType,
     /// The ID of the role responsible for this duty.
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "Option<Identifier>")]
     pub(crate) role: Option<String>,
     /// Instructions for this duty. For `custom`, this field is required.
     #[serde(skip_serializing_if = "Option::is_none")]

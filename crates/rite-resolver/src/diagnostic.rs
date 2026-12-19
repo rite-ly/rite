@@ -197,9 +197,10 @@ pub struct SpanMap {
     /// Used by go-to-definition to map a cursor position to a declaration span.
     pub references: Vec<ReferenceEntry>,
     /// `${...}` occurrences inside `description:` and `with:` scalars that do
-    /// not parse as an expression. They point at no declaration, so they are
-    /// not references; they are kept so a diagnostic about one can underline
-    /// the occurrence rather than the whole step.
+    /// not parse as an expression, and values of a reference field (`role:`,
+    /// `act:`, `creates:`, `reads:`) that name no ID. They point at no
+    /// declaration, so they are not references; they are kept so a diagnostic
+    /// about one can underline it rather than the whole step.
     pub unparsed_expressions: Vec<UnparsedExpression>,
     /// Spans of value scalars for enum-style fields (`action:` on steps,
     /// `provider:` on backends). The values pick from fixed registries
@@ -256,33 +257,37 @@ impl SpanMap {
     /// to pivot from `find-references` back into the same target type. The first
     /// matching map wins.
     pub fn declaration_target_for_word(&self, word: &str) -> Option<ReferenceTarget> {
-        let section_id = SectionId::new(word);
-        if self.sections.contains_key(&section_id) {
-            return Some(ReferenceTarget::Section(section_id));
-        }
-        let role_id = RoleId::new(word);
-        if self.roles.contains_key(&role_id) {
-            return Some(ReferenceTarget::Role(role_id));
-        }
-        let act_id = ActId::new(word);
-        if self.acts.contains_key(&act_id) {
-            return Some(ReferenceTarget::Act(act_id));
-        }
-        let param_id = ParamId::new(word);
-        if self.params.contains_key(&param_id) {
-            return Some(ReferenceTarget::Param(param_id));
-        }
-        let material_id = MaterialId::new(word);
-        if self.materials.contains_key(&material_id) {
-            return Some(ReferenceTarget::Material(material_id));
-        }
-        let credential_id = CredentialId::new(word);
-        if self.credentials.contains_key(&credential_id) {
-            return Some(ReferenceTarget::Credential(credential_id));
-        }
-        let artifact_id = ArtifactId::new(word);
-        if self.artifacts.contains_key(&artifact_id) {
-            return Some(ReferenceTarget::Artifact(artifact_id));
+        // A word that is not an ID names no declaration but, perhaps, a
+        // backend.
+        if rite_model::is_identifier(word) {
+            let section_id = SectionId::new(word);
+            if self.sections.contains_key(&section_id) {
+                return Some(ReferenceTarget::Section(section_id));
+            }
+            let role_id = RoleId::new(word);
+            if self.roles.contains_key(&role_id) {
+                return Some(ReferenceTarget::Role(role_id));
+            }
+            let act_id = ActId::new(word);
+            if self.acts.contains_key(&act_id) {
+                return Some(ReferenceTarget::Act(act_id));
+            }
+            let param_id = ParamId::new(word);
+            if self.params.contains_key(&param_id) {
+                return Some(ReferenceTarget::Param(param_id));
+            }
+            let material_id = MaterialId::new(word);
+            if self.materials.contains_key(&material_id) {
+                return Some(ReferenceTarget::Material(material_id));
+            }
+            let credential_id = CredentialId::new(word);
+            if self.credentials.contains_key(&credential_id) {
+                return Some(ReferenceTarget::Credential(credential_id));
+            }
+            let artifact_id = ArtifactId::new(word);
+            if self.artifacts.contains_key(&artifact_id) {
+                return Some(ReferenceTarget::Artifact(artifact_id));
+            }
         }
         if self.backends.contains_key(word) {
             return Some(ReferenceTarget::Backend(word.to_string()));
@@ -522,7 +527,8 @@ impl SpanMap {
             ResolveWarning::UnusedMaterial(id) => self.materials.get(id).copied(),
             ResolveWarning::UnusedOutput(id) => self.outputs.get(id).copied(),
             ResolveWarning::ArtifactNotOutput(id) => self.artifacts.get(id).copied(),
-            ResolveWarning::UnknownRoleInInputs { role } => self.roles.get(role).copied(),
+            // The role is not declared, so it has no span.
+            ResolveWarning::UnknownRoleInInputs { .. } => None,
             ResolveWarning::UnusedBackend { step }
             | ResolveWarning::HeldKeyWithoutPin { step, .. }
             | ResolveWarning::PinSpentBySlot { step, .. }

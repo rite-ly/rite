@@ -31,7 +31,8 @@ ID, never its value.
 Every ID a definition declares starts with an ASCII letter or `_`. The rest is ASCII letters,
 digits, and `_`. This applies to the keys of `backends`, `roles`, `sections`, `steps`,
 `parameters`, `materials`, `credentials`, `output`, and `after`, to an act's `id`, and to a step's
-`creates`. A reference reads names in this form, so `rite check` refuses any other ID.
+`creates`. It also applies where a definition names an ID bare: a section's `act` and a duty's
+`role`. A reference reads names in this form, so `rite check` refuses any other ID.
 
 A definition holds no control character other than tab and line feed. It also holds no
 bidirectional embedding, override, or isolate, even in a comment, since these show text in another

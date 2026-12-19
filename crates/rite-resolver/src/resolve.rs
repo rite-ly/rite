@@ -200,13 +200,15 @@ impl ResolveContext {
     }
 
     fn resolve_input_roles(&mut self, inputs: &CeremonyInputs) {
-        for (id_str, person) in &inputs.roles {
-            let id = RoleId::new(id_str);
-            if let Some(role) = self.roles.get_mut(&id) {
+        for (name, person) in &inputs.roles {
+            let declared = RoleId::try_from(name.as_str())
+                .ok()
+                .and_then(|id| self.roles.get_mut(&id));
+            if let Some(role) = declared {
                 role.person = Some(person.clone());
             } else {
                 self.warnings
-                    .push(ResolveWarning::UnknownRoleInInputs { role: id });
+                    .push(ResolveWarning::UnknownRoleInInputs { role: name.clone() });
             }
         }
     }
@@ -350,8 +352,8 @@ impl ResolveContext {
         let mut unread: HashSet<CredentialId> = HashSet::new();
         for (name, declared) in credentials {
             let id = CredentialId::new(name);
-            // An unreadable reference is reported here and kept as written:
-            // with an error, no ceremony is built from it.
+            // An unreadable reference is reported here, and the credential
+            // then names itself: with an error, no ceremony is built from it.
             let source = declared.source.clone().map(|written| {
                 credential_reference(&written).unwrap_or_else(|reason| {
                     self.errors.push(ResolveError::InvalidProtectedBy {
@@ -360,7 +362,7 @@ impl ResolveContext {
                         reason,
                     });
                     unread.insert(id.clone());
-                    CredentialId::new(&written)
+                    id.clone()
                 })
             });
             let credential = Credential {
@@ -2370,10 +2372,12 @@ sections:
     }
 
     #[test]
-    fn rejects_creates_with_path_traversal() {
+    fn rejects_creates_naming_a_windows_device() {
+        // An ID cannot leave the run directory, but it can still name a
+        // device on Windows.
         let mut ceremony = minimal_ceremony();
         let mut step = make_step_body();
-        step.creates = Some("../../../etc/cron.d/x".to_string());
+        step.creates = Some("CON".to_string());
         ceremony
             .sections
             .get_mut("main")
@@ -2394,10 +2398,10 @@ sections:
     }
 
     #[test]
-    fn rejects_output_id_with_separator() {
+    fn rejects_output_id_naming_a_windows_device() {
         let mut ceremony = minimal_ceremony();
         ceremony.output.insert(
-            "../escape".to_string(),
+            "nul".to_string(),
             schema::OutputDeclaration {
                 artifact_type: rite_model::FileKind::PublicKey,
                 description: None,

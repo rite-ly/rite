@@ -65,9 +65,9 @@ pub use types::{
 
 pub use ir::{
     Act, ActId, ArtifactId, ArtifactRef, Ceremony, Credential, CredentialId, HeldKey,
-    IDENTIFIER_PATTERN, Material, MaterialId, MaterialKind, NamedInput, Output, OutputId, ParamId,
-    Parameter, PostCeremonyDuty, RetryPolicy, Role, RoleId, Section, SectionId, Step, StepId,
-    StepInputs, SymbolTable, is_identifier,
+    IDENTIFIER_PATTERN, InvalidId, Material, MaterialId, MaterialKind, NamedInput, Output,
+    OutputId, ParamId, Parameter, PostCeremonyDuty, RetryPolicy, Role, RoleId, Section, SectionId,
+    Step, StepId, StepInputs, SymbolTable, is_identifier,
 };
 
 pub use display::{Layout, RevealFormat, TypedRow, TypedValue, UnknownRevealFormat};

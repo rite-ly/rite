@@ -14,9 +14,8 @@ use std::hash::Hash;
 /// A `${...}` reference reads names in this form, so an ID outside it could
 /// never be referred to. The form also keeps IDs plain on screen: no space,
 /// line break or control character, nothing that looks like another
-/// character. The ID types themselves do not check it, since the runtime
-/// names things the definition does not declare; the resolver checks every
-/// declaration.
+/// character. Every ID type holds to it, and the resolver reports a
+/// declaration that does not, where it is written.
 pub const IDENTIFIER_PATTERN: &str = "^[A-Za-z_][A-Za-z0-9_]*$";
 
 /// Whether `name` has the form of [`IDENTIFIER_PATTERN`].
@@ -29,18 +28,53 @@ pub fn is_identifier(name: &str) -> bool {
         && chars.all(|c| c.is_ascii_alphanumeric() || c == '_')
 }
 
+/// A name that does not have the form of [`IDENTIFIER_PATTERN`], refused
+/// by the ID type it was meant for.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InvalidId {
+    /// The ID type, such as `RoleId`.
+    pub kind: &'static str,
+    /// The name refused.
+    pub name: String,
+}
+
+impl fmt::Display for InvalidId {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "{:?} is not a valid {}: an ID starts with an ASCII letter or '_' and holds only \
+             ASCII letters, digits and '_'",
+            self.name, self.kind
+        )
+    }
+}
+
+impl std::error::Error for InvalidId {}
+
 macro_rules! define_id {
     ($(#[$meta:meta])* $name:ident) => {
+        /// Always of the form of [`IDENTIFIER_PATTERN`]: `try_from` is the
+        /// way in for a name read from outside, and reading one from a
+        /// definition or a transcript goes through it.
         #[derive(Clone, Eq, PartialEq, Hash, Debug, serde::Serialize, serde::Deserialize)]
         #[cfg_attr(test, derive(schemars::JsonSchema))]
         $(#[$meta])*
-        #[serde(transparent)]
+        #[serde(try_from = "String", into = "String")]
         pub struct $name(String);
 
         impl $name {
-            /// Create a new ID from any string-like value.
-            pub fn new(s: impl Into<String>) -> Self {
-                Self(s.into())
+            /// The ID `name`, written in the code.
+            ///
+            /// # Panics
+            ///
+            /// If `name` is not of the form of [`IDENTIFIER_PATTERN`]. A name
+            /// read from outside goes through `try_from` instead.
+            #[must_use]
+            pub fn new(name: impl Into<String>) -> Self {
+                match Self::try_from(name.into()) {
+                    Ok(id) => id,
+                    Err(error) => panic!("{error}"),
+                }
             }
 
             /// Get the underlying string.
@@ -54,21 +88,38 @@ macro_rules! define_id {
             }
         }
 
+        impl TryFrom<String> for $name {
+            type Error = InvalidId;
+
+            fn try_from(name: String) -> Result<Self, InvalidId> {
+                if is_identifier(&name) {
+                    Ok(Self(name))
+                } else {
+                    Err(InvalidId {
+                        kind: stringify!($name),
+                        name,
+                    })
+                }
+            }
+        }
+
+        impl TryFrom<&str> for $name {
+            type Error = InvalidId;
+
+            fn try_from(name: &str) -> Result<Self, InvalidId> {
+                Self::try_from(name.to_string())
+            }
+        }
+
+        impl From<$name> for String {
+            fn from(id: $name) -> String {
+                id.0
+            }
+        }
+
         impl fmt::Display for $name {
             fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
                 write!(f, "{}", self.0)
-            }
-        }
-
-        impl From<String> for $name {
-            fn from(s: String) -> Self {
-                Self(s)
-            }
-        }
-
-        impl From<&str> for $name {
-            fn from(s: &str) -> Self {
-                Self(s.to_string())
             }
         }
 
@@ -205,6 +256,31 @@ mod tests {
         for name in ["a", "_9", "9a", "root-key", "cl\u{e9}", "s\nx", ""] {
             assert_eq!(pattern.is_match(name), is_identifier(name), "{name:?}");
         }
+    }
+
+    /// A name from outside is checked as it becomes an ID, and so is one
+    /// read from a definition or a transcript.
+    #[test]
+    fn an_id_is_always_an_identifier() {
+        assert_eq!(RoleId::try_from("officer").unwrap().as_str(), "officer");
+        let refused = StepId::try_from("gen key").unwrap_err();
+        assert_eq!(refused.kind, "StepId");
+        assert!(
+            refused
+                .to_string()
+                .starts_with("\"gen key\" is not a valid StepId")
+        );
+
+        let read: Result<ArtifactId, _> = serde_json::from_str(r#""../escape""#);
+        assert!(read.is_err());
+        let read: OutputId = serde_json::from_str(r#""root_key""#).unwrap();
+        assert_eq!(serde_json::to_string(&read).unwrap(), r#""root_key""#);
+    }
+
+    #[test]
+    #[should_panic(expected = "is not a valid RoleId")]
+    fn an_id_written_in_the_code_must_be_one() {
+        let _ = RoleId::new("lead-officer");
     }
 
     #[test]

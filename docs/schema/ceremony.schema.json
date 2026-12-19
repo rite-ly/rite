@@ -17,6 +17,9 @@
       "type": "object",
       "additionalProperties": {
         "$ref": "#/$defs/PostCeremonyDutyBody"
+      },
+      "propertyNames": {
+        "$ref": "#/$defs/Identifier"
       }
     },
     "backends": {
@@ -40,6 +43,9 @@
         "required": [
           "provider"
         ]
+      },
+      "propertyNames": {
+        "$ref": "#/$defs/Identifier"
       }
     },
     "credentials": {
@@ -47,6 +53,9 @@
       "type": "object",
       "additionalProperties": {
         "$ref": "#/$defs/CredentialDeclaration"
+      },
+      "propertyNames": {
+        "$ref": "#/$defs/Identifier"
       }
     },
     "description": {
@@ -62,6 +71,9 @@
       "type": "object",
       "additionalProperties": {
         "$ref": "#/$defs/Material"
+      },
+      "propertyNames": {
+        "$ref": "#/$defs/Identifier"
       }
     },
     "name": {
@@ -77,6 +89,9 @@
       "type": "object",
       "additionalProperties": {
         "$ref": "#/$defs/OutputDeclaration"
+      },
+      "propertyNames": {
+        "$ref": "#/$defs/Identifier"
       }
     },
     "parameters": {
@@ -84,6 +99,9 @@
       "type": "object",
       "additionalProperties": {
         "$ref": "#/$defs/Parameter"
+      },
+      "propertyNames": {
+        "$ref": "#/$defs/Identifier"
       }
     },
     "prerequisites": {
@@ -102,6 +120,9 @@
       "type": "object",
       "additionalProperties": {
         "$ref": "#/$defs/RoleDefinition"
+      },
+      "propertyNames": {
+        "$ref": "#/$defs/Identifier"
       }
     },
     "sections": {
@@ -109,6 +130,9 @@
       "type": "object",
       "additionalProperties": {
         "$ref": "#/$defs/SectionBody"
+      },
+      "propertyNames": {
+        "$ref": "#/$defs/Identifier"
       }
     },
     "version": {
@@ -174,11 +198,7 @@
         },
         "id": {
           "description": "The act's ID, which a section names under `act`.",
-          "type": [
-            "string",
-            "number",
-            "boolean"
-          ]
+          "$ref": "#/$defs/Identifier"
         },
         "name": {
           "description": "The name shown in the script and the report.",
@@ -1560,6 +1580,14 @@
         }
       ]
     },
+    "Identifier": {
+      "description": "An ID: an ASCII letter or '_', then ASCII letters, digits or '_'.",
+      "type": "string",
+      "errorMessage": "an ID must start with an ASCII letter or '_' and hold only ASCII letters, digits and '_'",
+      "pattern": "^[A-Za-z_][A-Za-z0-9_]*$",
+      "patternErrorMessage": "an ID must start with an ASCII letter or '_' and hold only ASCII letters, digits and '_'",
+      "x-message": "an ID must start with an ASCII letter or '_' and hold only ASCII letters, digits and '_'"
+    },
     "ImportKeyParams": {
       "description": "The `with` block of `import_key`.",
       "anyOf": [
@@ -2493,11 +2521,7 @@
         },
         "role": {
           "description": "The ID of the role responsible for this duty.",
-          "type": [
-            "string",
-            "number",
-            "boolean"
-          ]
+          "$ref": "#/$defs/Identifier"
         },
         "type": {
           "description": "The kind of post-ceremony duty.",
@@ -2715,11 +2739,7 @@
       "properties": {
         "act": {
           "description": "The ID of the act that contains this section.",
-          "type": [
-            "string",
-            "number",
-            "boolean"
-          ]
+          "$ref": "#/$defs/Identifier"
         },
         "description": {
           "description": "Shown at the start of the section.",
@@ -2750,6 +2770,9 @@
           "type": "object",
           "additionalProperties": {
             "$ref": "#/$defs/StepBody"
+          },
+          "propertyNames": {
+            "$ref": "#/$defs/Identifier"
           }
         }
       },
@@ -2942,11 +2965,7 @@
         },
         "creates": {
           "description": "The ID assigned to the artifact produced by this step. Later steps refer to it as `${artifact.<id>}`.",
-          "type": [
-            "string",
-            "number",
-            "boolean"
-          ]
+          "$ref": "#/$defs/Identifier"
         },
         "description": {
           "description": "What the step does, in the script and on screen.",

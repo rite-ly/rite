@@ -1153,7 +1153,7 @@ sections:
     steps:
       my_step:
         action: confirm
-        creates: "${artifact.my_artifact}"
+        creates: my_artifact
 parameters:
   my_param:
     type: string
@@ -1331,7 +1331,7 @@ output:
             &span_map,
             &ResolveWarning::ArtifactNotOutput(ArtifactId::new("my_artifact")),
         );
-        assert_eq!(text, "${artifact.my_artifact}");
+        assert_eq!(text, "my_artifact");
     }
 
     /// A reference whose namespace does not exist is a diagnostic, not a silent
@@ -1456,17 +1456,23 @@ backends:
             assert!(reason.contains("no 'material' namespace"), "{reason}");
         }
 
+        /// `creates` takes a bare ID, so an expression there is refused
+        /// as one, and never becomes a filename.
         #[test]
         fn a_creates_value_is_reported_rather_than_becoming_a_filename() {
-            let (field, reason) = only_reference_error(
+            let yaml = ceremony_with(
                 r#"        action: generate_key
         backend: openssl
         creates: "${artifac.other}"
         with:
           algorithm: ECDSA-P256"#,
             );
-            assert_eq!(field, "creates");
-            assert!(reason.contains("unknown namespace 'artifac'"), "{reason}");
+            let result = resolve(&yaml, None);
+            let messages: Vec<String> = result.errors.iter().map(ToString::to_string).collect();
+            let [message] = messages.as_slice() else {
+                panic!("{messages:?}");
+            };
+            assert!(message.contains("found '${artifac.other}'"), "{message}");
         }
 
         #[test]

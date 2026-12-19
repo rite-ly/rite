@@ -117,6 +117,12 @@ pub enum Keyword {
         /// The keys, in the order the object holds them.
         unexpected: Vec<String>,
     },
+    /// `propertyNames`: a key of the object does not have the form its keys
+    /// must have.
+    PropertyNames {
+        /// The key.
+        name: String,
+    },
     /// `oneOf`: the value matched none of the alternatives, or several.
     OneOf {
         /// Which of the two.
@@ -154,6 +160,7 @@ impl Keyword {
             Keyword::MinItems { .. } => "minItems",
             Keyword::Required { .. } => "required",
             Keyword::AdditionalProperties { .. } => "additionalProperties",
+            Keyword::PropertyNames { .. } => "propertyNames",
             Keyword::OneOf { .. } => "oneOf",
             Keyword::Not => "not",
             Keyword::False => "false",

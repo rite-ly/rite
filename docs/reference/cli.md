@@ -30,8 +30,9 @@ prefix is case-insensitive. For example, `RITE_ROLE_CRYPTO_OFFICER` and
 `RITE_ROLE_crypto_officer` are equivalent.
 
 `rite run` also reads `RITE_BACKEND_MODULE_<NAME>`, the module path of PKCS#11 backend `<NAME>`.
-`--backend-module` takes precedence over it. The variable writes the backend name in capitals, with
-`-` as `_`. For example, `RITE_BACKEND_MODULE_ROOT_CA` names the module of backend `root-ca`. See
+`--backend-module` takes precedence over it. As with the other variables, the name after the prefix
+is case-insensitive. For example, `RITE_BACKEND_MODULE_ROOT_CA` names the module of backend
+`root_ca`. See
 [PKCS#11 tokens](../backends/overview.md#pkcs11-tokens).
 
 ```sh

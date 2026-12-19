@@ -781,8 +781,8 @@ pub enum ResolveWarning {
     ArtifactNotOutput(ArtifactId),
     /// Inputs reference a role ID not declared in the ceremony.
     UnknownRoleInInputs {
-        /// The unknown role ID.
-        role: RoleId,
+        /// The role as the inputs name it, which may not be an ID.
+        role: String,
     },
     /// Step has a `backend:` field but its action does not use a backend.
     UnusedBackend {

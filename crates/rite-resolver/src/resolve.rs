@@ -200,13 +200,15 @@ impl ResolveContext {
     }
 
     fn resolve_input_roles(&mut self, inputs: &CeremonyInputs) {
-        for (id_str, person) in &inputs.roles {
-            let id = RoleId::new(id_str);
-            if let Some(role) = self.roles.get_mut(&id) {
+        for (name, person) in &inputs.roles {
+            let declared = RoleId::try_from(name.as_str())
+                .ok()
+                .and_then(|id| self.roles.get_mut(&id));
+            if let Some(role) = declared {
                 role.person = Some(person.clone());
             } else {
                 self.warnings
-                    .push(ResolveWarning::UnknownRoleInInputs { role: id });
+                    .push(ResolveWarning::UnknownRoleInInputs { role: name.clone() });
             }
         }
     }
@@ -230,9 +232,7 @@ impl ResolveContext {
             let id = SectionId::new(id_str);
 
             // Resolve act reference if present
-            let act = section.act.as_ref().map(|a| {
-                let name =
-                    self.extract_name_checked(a, &ReferenceContext::Section(id.clone()), "act");
+            let act = section.act.as_ref().map(|name| {
                 let act_id = ActId::new(name);
                 if !self.acts.contains(&act_id) {
                     self.add_error(ResolveError::UnknownAct {
@@ -350,8 +350,8 @@ impl ResolveContext {
         let mut unread: HashSet<CredentialId> = HashSet::new();
         for (name, declared) in credentials {
             let id = CredentialId::new(name);
-            // An unreadable reference is reported here and kept as written:
-            // with an error, no ceremony is built from it.
+            // An unreadable reference is reported here, and the credential
+            // then names itself: with an error, no ceremony is built from it.
             let source = declared.source.clone().map(|written| {
                 credential_reference(&written).unwrap_or_else(|reason| {
                     self.errors.push(ResolveError::InvalidProtectedBy {
@@ -360,7 +360,7 @@ impl ResolveContext {
                         reason,
                     });
                     unread.insert(id.clone());
-                    CredentialId::new(&written)
+                    id.clone()
                 })
             });
             let credential = Credential {
@@ -1022,10 +1022,7 @@ impl ResolveContext {
     /// An id that is not a portable filename is rejected: ids name the files in
     /// the run directory.
     fn resolve_creates(&mut self, creates: Option<&str>, step: &StepId) -> Option<ArtifactId> {
-        let creates = creates?;
-        let name =
-            self.extract_name_checked(creates, &ReferenceContext::Step(step.clone()), "creates");
-        let artifact_id = ArtifactId::new(name);
+        let artifact_id = ArtifactId::new(creates?);
         if let Err(e) = rite_model::validate_component(artifact_id.as_str()) {
             self.add_error(ResolveError::UnsafeArtifactId {
                 id: artifact_id,
@@ -1046,27 +1043,6 @@ impl ResolveContext {
         self.produced_artifacts
             .insert(artifact_id.clone(), step.clone());
         Some(artifact_id)
-    }
-
-    /// Extract the plain name a `creates:` or `act:` value names, reporting a
-    /// broken reference rather than taking the text literally.
-    ///
-    /// These fields accept a bare name as well as a reference, so a value that
-    /// does not parse has somewhere to fall back to: itself. That is the danger.
-    /// `creates: "${artifac.k}"` would otherwise name an artifact exactly that,
-    /// and an artifact id becomes an output filename.
-    fn extract_name_checked(&mut self, s: &str, context: &ReferenceContext, field: &str) -> String {
-        match require_reference(s) {
-            Ok(reference) => reference.name,
-            Err(failure) => {
-                // A bare name is the ordinary case for both fields and stays
-                // silent. Only text that opened an expression is a mistake.
-                if s.contains("${") {
-                    self.add_reference_error(context, field, s, failure);
-                }
-                s.to_string()
-            }
-        }
     }
 
     /// Report a scalar that should have held a reference and did not.
@@ -2370,10 +2346,12 @@ sections:
     }
 
     #[test]
-    fn rejects_creates_with_path_traversal() {
+    fn rejects_creates_naming_a_windows_device() {
+        // An ID cannot leave the run directory, but it can still name a
+        // device on Windows.
         let mut ceremony = minimal_ceremony();
         let mut step = make_step_body();
-        step.creates = Some("../../../etc/cron.d/x".to_string());
+        step.creates = Some("CON".to_string());
         ceremony
             .sections
             .get_mut("main")
@@ -2394,10 +2372,10 @@ sections:
     }
 
     #[test]
-    fn rejects_output_id_with_separator() {
+    fn rejects_output_id_naming_a_windows_device() {
         let mut ceremony = minimal_ceremony();
         ceremony.output.insert(
-            "../escape".to_string(),
+            "nul".to_string(),
             schema::OutputDeclaration {
                 artifact_type: rite_model::FileKind::PublicKey,
                 description: None,
@@ -2535,7 +2513,7 @@ sections:
         let mut step_a = make_step_body();
         step_a.action = ActionType::EnterValue;
         step_a.with = Some(serde_json::json!({ "message": "The value" }));
-        step_a.creates = Some("${artifact.my_artifact}".to_string());
+        step_a.creates = Some("my_artifact".to_string());
         let mut section_a = empty_section();
         section_a.steps.insert("step1".to_string(), step_a);
 
@@ -2588,7 +2566,7 @@ sections:
 
         // step in section_b produces artifact (executed second)
         let mut step_b = make_step_body();
-        step_b.creates = Some("${artifact.my_artifact}".to_string());
+        step_b.creates = Some("my_artifact".to_string());
         let mut section_b = empty_section();
         section_b.steps.insert("step2".to_string(), step_b);
 

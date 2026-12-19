@@ -388,6 +388,7 @@ fn as_text(schema: &mut Value) {
 pub(crate) fn backends_schema(_: &mut SchemaGenerator) -> Schema {
     json_schema!({
         "type": "object",
+        "propertyNames": { "$ref": "#/$defs/Identifier" },
         "additionalProperties": {
             "type": "object",
             "properties": {
@@ -571,6 +572,29 @@ mod tests {
             "docs/schema/ceremony.schema.json is not the generated schema; run \
              `RITE_UPDATE_SCHEMA=1 cargo test -p rite-resolver schema` and commit the result"
         );
+    }
+
+    /// Every map of declarations holds its keys to the ID form, so a map
+    /// added later cannot leave out the attribute that says so.
+    #[test]
+    fn every_map_of_declarations_takes_ids_as_keys() {
+        let schema = ceremony_schema();
+        let steps = schema.pointer("/$defs/SectionBody/properties/steps");
+        let properties = schema.get("properties").and_then(Value::as_object).unwrap();
+        let maps: Vec<(&str, &Value)> = properties
+            .iter()
+            .map(|(name, field)| (name.as_str(), field))
+            .chain(steps.map(|steps| ("steps", steps)))
+            .filter(|(_, field)| field.get("additionalProperties").is_some())
+            .collect();
+        assert!(maps.len() >= 9, "{maps:?}");
+        for (name, field) in maps {
+            assert_eq!(
+                field.get("propertyNames"),
+                Some(&json!({ "$ref": "#/$defs/Identifier" })),
+                "'{name}' does not hold its keys to the ID form"
+            );
+        }
     }
 
     /// Two actions' parameters that share a type share its definition, and

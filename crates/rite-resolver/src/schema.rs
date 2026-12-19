@@ -15,9 +15,32 @@ use rite_model::{
     ActionType, BackendConfig, CredentialGrant, CredentialSource, DutyType, FileKind, KeyAlgorithm,
     KeyFingerprint, ParameterType, Sha256Digest,
 };
-use schemars::JsonSchema;
+use schemars::{JsonSchema, Schema, SchemaGenerator, json_schema};
 use serde::{Deserialize, Serialize};
+use std::borrow::Cow;
 use std::collections::HashMap;
+
+/// The schema of an ID the definition declares or names bare: a key of
+/// `roles`, `sections`, `steps` and the other maps of declarations, an act's
+/// `id`, a step's `creates`, a section's `act` and a duty's `role`. Each map
+/// refers to it under `propertyNames`.
+pub(crate) struct Identifier;
+
+impl JsonSchema for Identifier {
+    fn schema_name() -> Cow<'static, str> {
+        "Identifier".into()
+    }
+
+    fn json_schema(_: &mut SchemaGenerator) -> Schema {
+        json_schema!({
+            "description": "An ID: an ASCII letter or '_', then ASCII letters, digits or '_'.",
+            "type": "string",
+            "pattern": rite_model::IDENTIFIER_PATTERN,
+            "x-message": "an ID must start with an ASCII letter or '_' and hold only ASCII \
+                letters, digits and '_'",
+        })
+    }
+}
 
 /// A Rite ceremony definition.
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
@@ -37,6 +60,7 @@ pub(crate) struct Ceremony {
     pub(crate) backends: HashMap<String, BackendConfig>,
     /// Roles taking part in the ceremony, keyed by ID. Steps and sections refer
     /// to a role as `${role.<id>}`.
+    #[schemars(extend("propertyNames" = {"$ref": "#/$defs/Identifier"}))]
     pub(crate) roles: IndexMap<String, RoleDefinition>,
     /// Optional groups of sections in the script and report. Acts do not change
     /// step execution order.
@@ -44,27 +68,33 @@ pub(crate) struct Ceremony {
     pub(crate) acts: Vec<Act>,
     /// Sections, keyed by ID. Steps run in the order the sections and steps are
     /// written.
+    #[schemars(extend("propertyNames" = {"$ref": "#/$defs/Identifier"}))]
     pub(crate) sections: IndexMap<String, SectionBody>,
     /// Values supplied when the ceremony runs, keyed by name and available as
     /// `${param.<name>}`.
     #[serde(default, skip_serializing_if = "HashMap::is_empty")]
+    #[schemars(extend("propertyNames" = {"$ref": "#/$defs/Identifier"}))]
     pub(crate) parameters: HashMap<String, Parameter>,
     /// Files and physical items needed for the ceremony, keyed by ID. Files are
     /// available as `${artifact.<id>}`; physical items appear in the script.
     #[serde(default, skip_serializing_if = "HashMap::is_empty")]
+    #[schemars(extend("propertyNames" = {"$ref": "#/$defs/Identifier"}))]
     pub(crate) materials: HashMap<String, Material>,
     /// Credentials the backends have, such as a PIN, keyed by ID. Steps read
     /// a credential as `${credential.<id>}`.
     #[serde(default, skip_serializing_if = "IndexMap::is_empty")]
+    #[schemars(extend("propertyNames" = {"$ref": "#/$defs/Identifier"}))]
     pub(crate) credentials: IndexMap<String, CredentialDeclaration>,
     /// Conditions met before the ceremony starts, printed as a checklist.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(crate) prerequisites: Vec<String>,
     /// Declared outputs, keyed by artifact ID.
     #[serde(default, skip_serializing_if = "HashMap::is_empty")]
+    #[schemars(extend("propertyNames" = {"$ref": "#/$defs/Identifier"}))]
     pub(crate) output: HashMap<String, OutputDeclaration>,
     /// Post-ceremony duties, keyed by ID and printed as a checklist.
     #[serde(default, skip_serializing_if = "IndexMap::is_empty")]
+    #[schemars(extend("propertyNames" = {"$ref": "#/$defs/Identifier"}))]
     pub(crate) after: IndexMap<String, PostCeremonyDutyBody>,
     // Digest of the YAML text this definition was parsed from.
     //
@@ -126,6 +156,7 @@ pub(crate) struct RoleDefinition {
 #[schemars(deny_unknown_fields)]
 pub(crate) struct Act {
     /// The act's ID, which a section names under `act`.
+    #[schemars(with = "Identifier")]
     pub(crate) id: String,
     /// The name shown in the script and the report.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -141,6 +172,7 @@ pub(crate) struct Act {
 pub(crate) struct SectionBody {
     /// The ID of the act that contains this section.
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "Option<Identifier>")]
     pub(crate) act: Option<String>,
     /// The name shown in the script and the report.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -153,6 +185,7 @@ pub(crate) struct SectionBody {
     pub(crate) role: Option<String>,
     /// The section's steps, by ID, in the order they run.
     #[serde(default, skip_serializing_if = "IndexMap::is_empty")]
+    #[schemars(extend("propertyNames" = {"$ref": "#/$defs/Identifier"}))]
     pub(crate) steps: IndexMap<String, StepBody>,
 }
 
@@ -178,7 +211,11 @@ pub(crate) struct StepBody {
     pub(crate) preconditions: Vec<String>,
     /// The ID assigned to the artifact produced by this step. Later steps refer
     /// to it as `${artifact.<id>}`.
+    //
+    // A bare ID only, for one way to write it. `${artifact.<id>}` could be
+    // accepted here too, if it ever reads better.
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "Option<Identifier>")]
     pub(crate) creates: Option<String>,
     /// The inputs the step's action reads, under the names it expects. For
     /// example, `key: ${artifact.root_key}`.
@@ -672,6 +709,7 @@ pub(crate) struct PostCeremonyDutyBody {
     pub(crate) kind: DutyType,
     /// The ID of the role responsible for this duty.
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "Option<Identifier>")]
     pub(crate) role: Option<String>,
     /// Instructions for this duty. For `custom`, this field is required.
     #[serde(skip_serializing_if = "Option::is_none")]

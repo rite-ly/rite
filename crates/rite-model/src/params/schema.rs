@@ -42,6 +42,7 @@ pub const KEYWORDS: &[&str] = &[
     "properties",
     "required",
     "additionalProperties",
+    "propertyNames",
     "allOf",
     "oneOf",
     "if",

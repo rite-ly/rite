@@ -26,13 +26,27 @@ A credential reference takes no property. When a field names a credential, such 
 reference on its own. In text, such as a step's message, it resolves to the credential's title or
 ID, never its value.
 
+### IDs
+
+Every ID a definition declares starts with an ASCII letter or `_`. The rest is ASCII letters,
+digits, and `_`. This applies to the keys of `backends`, `roles`, `sections`, `steps`,
+`parameters`, `materials`, `credentials`, `output`, and `after`, to an act's `id`, and to a step's
+`creates`. It also applies where a definition names an ID bare: a section's `act` and a duty's
+`role`. A reference reads names in this form, so `rite check` refuses any other ID.
+
+A definition holds no control character other than tab and line feed. It also holds no
+bidirectional embedding, override, or isolate, even in a comment, since these show text in another
+order than it is read. `rite check` refuses both. Right-to-left text may still use the
+left-to-right, right-to-left, and Arabic letter marks.
+
 ### Where expressions are read
 
 | Field | Holds | What happens to it |
 |---|---|---|
 | Step `with` values | Any expression | Evaluated when the step runs (see below) |
 | Step `description` | Any expression | Resolved `${param.<name>}` filled in `rite script` (see below) |
-| `role`, `reads`, `creates`, `act` | One reference | Resolved by `rite check` |
+| `role`, `reads` | One reference | Resolved by `rite check` |
+| `creates`, `act` | One ID, bare | Checked by `rite check` |
 | A credential's `protected_by` | One reference | Resolved by `rite check` |
 | Everything else | Prose | Rendered as written, never parsed |
 

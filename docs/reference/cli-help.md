@@ -174,7 +174,7 @@ Options:
       --backend-module <NAME=PATH>
           Load a PKCS#11 backend's module from PATH
 
-          The module is the vendor's library, and where it is installed depends on the machine. This takes precedence over a default `module` in the ceremony. `RITE_BACKEND_MODULE_<NAME>` sets it too, with the backend name in capitals and `-` written `_`; the flag wins.
+          The module is the vendor's library, and where it is installed depends on the machine. This takes precedence over a default `module` in the ceremony. `RITE_BACKEND_MODULE_<NAME>` sets it too, with the backend name in any case; the flag wins.
 
   -h, --help
           Print help (see a summary with '-h')

@@ -81,6 +81,7 @@ impl Violation {
                 _ => (self.instance_path.clone(), Anchor::Value),
             },
             Keyword::Required { .. } => (self.instance_path.clone(), Anchor::Key),
+            Keyword::PropertyNames { name } => (self.instance_path.join(name), Anchor::Key),
             Keyword::Type { .. }
             | Keyword::Enum { .. }
             | Keyword::Const { .. }
@@ -143,6 +144,7 @@ impl Check {
                 | Keyword::MinItems { .. }
                 | Keyword::Required { .. }
                 | Keyword::AdditionalProperties { .. }
+                | Keyword::PropertyNames { .. }
                 | Keyword::OneOf { .. }
                 | Keyword::Not
                 | Keyword::False => {}
@@ -178,6 +180,7 @@ impl Check {
                 Keyword::Type { .. }
                 | Keyword::Required { .. }
                 | Keyword::AdditionalProperties { .. }
+                | Keyword::PropertyNames { .. }
                 | Keyword::Enum { .. }
                 | Keyword::Const { .. }
                 | Keyword::Pattern { .. }
@@ -256,6 +259,9 @@ impl Check {
                     format!("'{field}' requires '{property}'")
                 }
             }
+            Keyword::PropertyNames { name } => {
+                self.key_message(&violation.schema_path, &format!("'{field}'"), name)
+            }
             // A value of the wrong type has not reached the rule an
             // `x-message` explains, so it reads the same everywhere.
             keyword @ Keyword::Type { .. } => found(
@@ -328,6 +334,9 @@ impl Check {
             Keyword::Required { property } => {
                 explained().unwrap_or_else(|| format!("{subject} requires '{property}'"))
             }
+            Keyword::PropertyNames { name } => {
+                self.key_message(&violation.schema_path, &subject, name)
+            }
             keyword @ Keyword::Type { .. } => found(
                 self.rule(keyword, &violation.schema_path, &subject),
                 Values::Shown,
@@ -365,6 +374,7 @@ impl Check {
             | Keyword::MinItems { .. }
             | Keyword::Required { .. }
             | Keyword::AdditionalProperties { .. }
+            | Keyword::PropertyNames { .. }
             | Keyword::Not
             | Keyword::False => None,
         };
@@ -400,7 +410,8 @@ impl Check {
             // enumeration is worded above.
             Keyword::Enum { .. }
             | Keyword::Required { .. }
-            | Keyword::AdditionalProperties { .. } => format!("{field} is not accepted"),
+            | Keyword::AdditionalProperties { .. }
+            | Keyword::PropertyNames { .. } => format!("{field} is not accepted"),
         }
     }
 
@@ -413,6 +424,26 @@ impl Check {
             .iter()
             .map(|alternative| alternative.get("const").cloned())
             .collect()
+    }
+
+    /// A key `name` of `subject` that the `propertyNames` at `keyword`
+    /// refuses, in words: the `x-message` of the schema keys are held to,
+    /// or of the definition it refers to, then the key.
+    fn key_message(&self, keyword: &Pointer, subject: &str, name: &str) -> String {
+        let names = keyword.lookup(&self.schema);
+        let referred = names
+            .and_then(|names| names.get("$ref"))
+            .and_then(Value::as_str)
+            .and_then(|reference| reference.strip_prefix('#'))
+            .and_then(|pointer| self.schema.pointer(pointer));
+        let rule = [names, referred]
+            .into_iter()
+            .flatten()
+            .find_map(|schema| schema.get("x-message").and_then(Value::as_str));
+        match rule {
+            Some(rule) => format!("{subject}: {rule}, found '{name}'"),
+            None => format!("{subject} does not accept the key '{name}'"),
+        }
     }
 
     /// The keys the object whose `additionalProperties` is at `keyword`
@@ -431,9 +462,10 @@ impl Check {
 /// messages word themselves, rather than about the value.
 fn is_about_type_or_key(keyword: &Keyword) -> bool {
     match keyword {
-        Keyword::Type { .. } | Keyword::Required { .. } | Keyword::AdditionalProperties { .. } => {
-            true
-        }
+        Keyword::Type { .. }
+        | Keyword::Required { .. }
+        | Keyword::AdditionalProperties { .. }
+        | Keyword::PropertyNames { .. } => true,
         Keyword::Enum { .. }
         | Keyword::Const { .. }
         | Keyword::Pattern { .. }

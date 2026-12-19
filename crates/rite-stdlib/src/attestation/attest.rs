@@ -41,8 +41,10 @@ impl Action for AttestAction {
             .statement
             .clone()
             .unwrap_or_else(|| DEFAULT_STATEMENT.to_string());
-        let role_ref = step.role_str().unwrap_or("Participant");
-        let role_display = ctx.resolve_role_name(role_ref);
+        let role_display = step
+            .role
+            .as_ref()
+            .map_or_else(|| "Participant".to_string(), |role| ctx.resolve_role(role));
 
         reporter.log(Icon::Info, format!("Statement: \"{statement}\""))?;
 

@@ -59,7 +59,7 @@ pub struct Args {
     /// The module is the vendor's library, and where it is installed depends
     /// on the machine. This takes precedence over a default `module` in the
     /// ceremony. `RITE_BACKEND_MODULE_<NAME>` sets it too, with the backend
-    /// name in capitals and `-` written `_`; the flag wins.
+    /// name in any case; the flag wins.
     #[arg(long = "backend-module", value_name = "NAME=PATH")]
     pub backend_modules: Vec<String>,
 }
@@ -364,17 +364,11 @@ fn refuse_what_this_build_cannot_run(resolved: &rite_model::Ceremony, dry_run: b
 /// The prefix of the variable that names a PKCS#11 backend's module.
 const BACKEND_MODULE_VAR: &str = "RITE_BACKEND_MODULE_";
 
-/// The name of a backend as written after [`BACKEND_MODULE_VAR`]: in
-/// capitals, with `-`, which a shell variable cannot hold, written `_`.
-fn variable_name(backend: &str) -> String {
-    backend.to_ascii_uppercase().replace('-', "_")
-}
-
 /// The module path given for each PKCS#11 backend, by backend name, from
 /// `--backend-module` and `RITE_BACKEND_MODULE_<NAME>`, the flag winning.
 ///
 /// A flag names a PKCS#11 backend of the ceremony exactly. A variable names
-/// one by [`variable_name`], and one that names none is left alone: the
+/// one by its name in any case, and one that names none is left alone: the
 /// environment may serve other ceremonies. A variable that two backends, or
 /// two variables that one backend, would answer to is refused rather than
 /// settled by the order of the environment.
@@ -399,7 +393,7 @@ fn backend_modules(
         let named: Vec<&str> = pkcs11
             .iter()
             .copied()
-            .filter(|name| variable_name(name) == suffix)
+            .filter(|name| name.to_ascii_uppercase() == suffix)
             .collect();
         match named.as_slice() {
             [] => {}
@@ -537,13 +531,13 @@ backends:
         assert_eq!(both.get("hsm").map(String::as_str), Some("/flag/lib.so"));
     }
 
-    /// A variable writes the backend name in capitals with `-` as `_`, and
-    /// two variables for one backend are refused rather than settled by the
-    /// order of the environment.
+    /// A variable writes the backend name in any case, and two variables
+    /// for one backend are refused rather than settled by the order of the
+    /// environment.
     #[test]
-    fn a_variable_names_a_backend_in_capitals_with_underscores() {
+    fn a_variable_names_a_backend_in_any_case() {
         let ceremony = rite_resolver::resolve(
-            &with_pkcs11_yaml("  root-ca:\n    provider: pkcs11\n"),
+            &with_pkcs11_yaml("  root_ca:\n    provider: pkcs11\n"),
             None,
         )
         .into_result()
@@ -554,7 +548,7 @@ backends:
             &ceremony,
         )
         .unwrap();
-        assert_eq!(found.get("root-ca").map(String::as_str), Some("/lib.so"));
+        assert_eq!(found.get("root_ca").map(String::as_str), Some("/lib.so"));
 
         let error = backend_modules(
             &[],

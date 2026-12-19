@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 
 use clap::{Args as ClapArgs, ValueEnum};
 use crossbeam_channel::unbounded;
+use rite_runtime::terminal::line;
 
 use rite_runtime::{
     ExecEvent, ExecutionError, ExecutionSummary, Executor, InMemorySink, JsonlFileSink,
@@ -76,15 +77,15 @@ pub fn run(args: Args) {
     let result = rite_resolver::resolve_files(&args.file, Some(&inputs));
 
     if !result.errors.is_empty() {
-        eprintln!("Validation errors:");
+        eoutln!("Validation errors:");
         for error in &result.errors {
-            eprintln!("  - {error}");
+            eoutln!("  - {error}");
         }
         std::process::exit(1);
     }
 
     let Ok(resolved) = result.into_result() else {
-        eprintln!("Internal error: resolution failed with no errors");
+        eoutln!("Internal error: resolution failed with no errors");
         std::process::exit(2);
     };
 
@@ -92,7 +93,7 @@ pub fn run(args: Args) {
     let configs = backend_configs_or_exit(&args, &resolved);
 
     if let Err(e) = preflight_check_materials(&resolved) {
-        eprintln!("Error: {e}");
+        eoutln!("Error: {e}");
         std::process::exit(1);
     }
 
@@ -101,7 +102,7 @@ pub fn run(args: Args) {
     let output_dir = output_config.base_dir().to_path_buf();
 
     if let Err(e) = std::fs::create_dir_all(&output_dir) {
-        eprintln!("Failed to create output directory: {e}");
+        eoutln!("Failed to create output directory: {e}");
         std::process::exit(1);
     }
 
@@ -127,7 +128,7 @@ pub fn run(args: Args) {
         Box::new(InMemorySink::new())
     } else {
         let file_sink = JsonlFileSink::create(&output_dir).unwrap_or_else(|e| {
-            eprintln!("Failed to create transcript: {e}");
+            eoutln!("Failed to create transcript: {e}");
             std::process::exit(1);
         });
         Box::new(file_sink)
@@ -170,12 +171,12 @@ pub fn run(args: Args) {
     drop(cmd_tx);
 
     let Ok(exec_result) = exec_handle.join() else {
-        eprintln!("Executor thread panicked");
+        eoutln!("Executor thread panicked");
         std::process::exit(2);
     };
 
     if let Err(e) = frontend_result {
-        eprintln!("Frontend error: {e}");
+        eoutln!("Frontend error: {e}");
     }
 
     report_outcome(exec_result, &output_dir, &args.file, args.no_transcript);
@@ -198,23 +199,23 @@ fn report_outcome(
     match exec_result {
         Ok(summary) => {
             if !no_transcript {
-                println!("Output directory: {}", output_dir.display());
-                println!("Transcript fingerprint: {}", summary.transcript_fingerprint);
-                println!();
-                println!("{}", next_steps(output_dir, ceremony));
+                outln!("Output directory: {}", output_dir.display());
+                outln!("Transcript fingerprint: {}", summary.transcript_fingerprint);
+                outln!();
+                outln_text!("{}", next_steps(output_dir, ceremony));
             }
             std::process::exit(0);
         }
         Err(e) => {
             if matches!(e, ExecutionError::Aborted) {
-                eprintln!("Ceremony aborted by the operator.");
+                eoutln!("Ceremony aborted by the operator.");
             } else {
-                eprintln!("Ceremony failed: {e}");
+                eoutln!("Ceremony failed: {e}");
             }
             if !no_transcript {
-                eprintln!("Output directory: {}", output_dir.display());
-                eprintln!();
-                eprintln!("{}", next_steps(output_dir, ceremony));
+                eoutln!("Output directory: {}", output_dir.display());
+                eoutln!();
+                eoutln_text!("{}", next_steps(output_dir, ceremony));
             }
             std::process::exit(1);
         }
@@ -224,9 +225,10 @@ fn report_outcome(
 /// The commands that check the run, render its report, and package it with
 /// the ceremony it ran from, ready to copy.
 fn next_steps(output_dir: &Path, ceremony: &Path) -> String {
-    let run = shell_arg(&output_dir.display().to_string());
-    let bundle = shell_arg(&format!("{}-bundle", output_dir.display()));
-    let definition = shell_arg(&ceremony.display().to_string());
+    let output_dir = line(&output_dir.display()).to_string();
+    let run = shell_arg(&output_dir);
+    let bundle = shell_arg(&format!("{output_dir}-bundle"));
+    let definition = shell_arg(&line(&ceremony.display()).to_string());
     format!(
         "Next steps:\n  \
          rite verify {run}\n  \
@@ -324,20 +326,20 @@ fn set_extra(config: &mut rite_model::BackendConfig, key: &str, value: serde_jso
 fn refuse_what_this_build_cannot_run(resolved: &rite_model::Ceremony, dry_run: bool) {
     let unsupported = crate::common::unsupported_action_names(resolved);
     if !unsupported.is_empty() {
-        eprintln!("This build of rite cannot run this ceremony.");
-        eprintln!("  Unsupported action(s): {}", unsupported.join(", "));
-        eprintln!("  Rebuild rite with the required feature(s) enabled.");
+        eoutln!("This build of rite cannot run this ceremony.");
+        eoutln!("  Unsupported action(s): {}", unsupported.join(", "));
+        eoutln!("  Rebuild rite with the required feature(s) enabled.");
         std::process::exit(1);
     }
 
     let unsupported = crate::common::unsupported_step_params(resolved);
     if !unsupported.is_empty() {
-        eprintln!(
+        eoutln!(
             "This build cannot carry out {} step parameter(s):",
             unsupported.len()
         );
         for issue in &unsupported {
-            eprintln!("  - step '{}': {}", issue.step.as_str(), issue.message);
+            eoutln!("  - step '{}': {}", issue.step.as_str(), issue.message);
         }
         std::process::exit(1);
     }
@@ -345,14 +347,14 @@ fn refuse_what_this_build_cannot_run(resolved: &rite_model::Ceremony, dry_run: b
     let unbuilt = crate::common::unbuilt_backends(resolved);
     if !unbuilt.is_empty() {
         if dry_run {
-            eprintln!("Warning: this build of rite could not run this ceremony for real.");
+            eoutln!("Warning: this build of rite could not run this ceremony for real.");
         } else {
-            eprintln!("This build of rite cannot run this ceremony.");
+            eoutln!("This build of rite cannot run this ceremony.");
         }
         for (name, provider) in &unbuilt {
-            eprintln!("  Backend '{name}': provider '{provider}' is not in this build");
+            eoutln!("  Backend '{name}': provider '{provider}' is not in this build");
         }
-        eprintln!("  Rebuild rite with the required feature(s) enabled.");
+        eoutln!("  Rebuild rite with the required feature(s) enabled.");
         if !dry_run {
             std::process::exit(1);
         }
@@ -439,7 +441,7 @@ fn backend_configs_or_exit(
 ) -> BTreeMap<String, rite_model::BackendConfig> {
     let modules =
         backend_modules(&args.backend_modules, utf8_env(), resolved).unwrap_or_else(|e| {
-            eprintln!("Invalid argument: {e}");
+            eoutln!("Invalid argument: {e}");
             std::process::exit(1);
         });
     let configs: BTreeMap<String, rite_model::BackendConfig> = resolved
@@ -463,9 +465,9 @@ fn backend_configs_or_exit(
             })
             .collect();
         if !problems.is_empty() {
-            eprintln!("This ceremony's backends cannot be opened:");
+            eoutln!("This ceremony's backends cannot be opened:");
             for problem in problems {
-                eprintln!("  {problem}");
+                eoutln!("  {problem}");
             }
             std::process::exit(1);
         }

@@ -52,7 +52,7 @@ pub fn run(args: &Args) {
 
     let html =
         rite_render::render_script(&resolved, &branding, args.theme.into()).unwrap_or_else(|e| {
-            eprintln!("Failed to render script: {e}");
+            eoutln!("Failed to render script: {e}");
             std::process::exit(1);
         });
     // A buffer read from stdin is not saved, so its sheets must not replace
@@ -70,7 +70,7 @@ pub fn run(args: &Args) {
     let sheets = match &sheets_path {
         Some(path) => rite_render::render_worksheets(&resolved, &branding, args.theme.into())
             .unwrap_or_else(|e| {
-                eprintln!("Failed to render worksheets: {e}");
+                eoutln!("Failed to render worksheets: {e}");
                 std::process::exit(1);
             })
             .map(|sheets| (sheets, path)),

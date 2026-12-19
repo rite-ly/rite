@@ -71,7 +71,7 @@ pub struct BrandingArgs {
 pub fn build_branding_or_exit(args: &BrandingArgs) -> Branding {
     let logo = args.logo.as_ref().map(|path| {
         let bytes = std::fs::read(path).unwrap_or_else(|e| {
-            eprintln!("Failed to read logo {}: {e}", path.display());
+            eoutln!("Failed to read logo {}: {e}", path.display());
             std::process::exit(1);
         });
         let name = path
@@ -89,7 +89,7 @@ pub fn build_branding_or_exit(args: &BrandingArgs) -> Branding {
         args.accent.as_deref(),
     )
     .unwrap_or_else(|e| {
-        eprintln!("Invalid argument: {e}");
+        eoutln!("Invalid argument: {e}");
         std::process::exit(1);
     })
 }
@@ -120,8 +120,12 @@ pub fn default_output_path(source: &Path, extension: &str) -> PathBuf {
 /// confirmation to stderr; stdout output is left clean so it can be piped.
 pub fn write_document(content: &str, output: Option<&Path>, default: &Path) {
     let target = match output {
+        // Write the document unchanged because `-o -` feeds a pipe, not a reader.
         Some(p) if p.as_os_str() == "-" => {
-            print!("{content}");
+            if let Err(e) = std::io::Write::write_all(&mut std::io::stdout(), content.as_bytes()) {
+                eoutln!("Failed to write output: {e}");
+                std::process::exit(1);
+            }
             return;
         }
         Some(p) => p,
@@ -129,10 +133,10 @@ pub fn write_document(content: &str, output: Option<&Path>, default: &Path) {
     };
 
     if let Err(e) = std::fs::write(target, content) {
-        eprintln!("Failed to write output to {}: {e}", target.display());
+        eoutln!("Failed to write output to {}: {e}", target.display());
         std::process::exit(1);
     }
-    eprintln!("Wrote {}", target.display());
+    eoutln!("Wrote {}", target.display());
 }
 
 /// Split a KEY=VALUE string on the first `=`.
@@ -222,7 +226,7 @@ pub fn build_inputs_or_exit(input_args: &InputArgs) -> CeremonyInputs {
     match build_inputs(&input_args.params, &input_args.roles, &input_args.materials) {
         Ok(i) => i,
         Err(e) => {
-            eprintln!("Invalid argument: {e}");
+            eoutln!("Invalid argument: {e}");
             std::process::exit(1);
         }
     }
@@ -245,14 +249,14 @@ pub fn resolve_or_exit(
     }
     let stdin = std::io::stdin();
     if stdin.is_terminal() {
-        eprintln!(
+        eoutln!(
             "--stdin reads the ceremony from a pipe, for example: < {}",
             path.display()
         );
         std::process::exit(1);
     }
     let yaml = std::io::read_to_string(stdin).unwrap_or_else(|e| {
-        eprintln!("Failed to read the ceremony from stdin: {e}");
+        eoutln!("Failed to read the ceremony from stdin: {e}");
         std::process::exit(1);
     });
     report_or_exit(rite_resolver::analyze_text_with_spans(path, &yaml, inputs))
@@ -267,7 +271,7 @@ fn report_or_exit(
     ),
 ) -> (Ceremony, rite_resolver::SpanMap) {
     for d in &diags {
-        eprintln!("{d}");
+        eoutln!("{d}");
     }
 
     let has_errors = diags
@@ -279,7 +283,7 @@ fn report_or_exit(
     }
 
     let resolved = resolved_opt.unwrap_or_else(|| {
-        eprintln!("Internal error: ceremony resolved to None with no errors");
+        eoutln!("Internal error: ceremony resolved to None with no errors");
         std::process::exit(2);
     });
     (resolved, spans)
@@ -382,8 +386,8 @@ pub fn prompt_missing_params(inputs: &mut CeremonyInputs, ceremony: &rite_model:
             continue;
         }
 
-        eprintln!();
-        eprintln!("Parameter required: {name}");
+        eoutln!();
+        eoutln!("Parameter required: {name}");
         let type_label = match param.declared_type {
             rite_model::ParameterType::String => "string",
             rite_model::ParameterType::Date => "date",
@@ -391,11 +395,11 @@ pub fn prompt_missing_params(inputs: &mut CeremonyInputs, ceremony: &rite_model:
             rite_model::ParameterType::Boolean => "boolean",
             _ => "unknown",
         };
-        eprintln!("  Type: {type_label}");
+        eoutln!("  Type: {type_label}");
         if let Some(desc) = &param.description {
-            eprintln!("  Description: {desc}");
+            eoutln!("  Description: {desc}");
         }
-        eprint!("Enter value: ");
+        eout!("Enter value: ");
 
         let mut line = String::new();
         if stdin.lock().read_line(&mut line).is_ok() {

@@ -30,27 +30,28 @@ pub fn run(args: &Args) {
         Ok(disclosed) => {
             let index = &disclosed.index;
             if let BundleKind::Disclosure { threshold } = index.kind {
-                println!(
+                outln!(
                     "Disclosure written: {} (up to {threshold})",
                     args.output.display()
                 );
             }
-            println!(
+            outln!(
                 "  {} fact(s) disclosed, {} withheld",
-                disclosed.facts, disclosed.withheld
+                disclosed.facts,
+                disclosed.withheld
             );
             for file in &index.files {
-                println!("  {}", file.path);
+                outln!("  {}", file.path);
             }
-            println!("  left out: the ceremony definition, which can name people");
+            outln!("  left out: the ceremony definition, which can name people");
             for name in &disclosed.missing {
-                println!("  left out: {name}, not in the bundle");
+                outln!("  left out: {name}, not in the bundle");
             }
-            println!();
-            println!("Transcript fingerprint: {}", index.fingerprint);
+            outln!();
+            outln!("Transcript fingerprint: {}", index.fingerprint);
         }
         Err(e) => {
-            eprintln!("Error: {e}");
+            eoutln!("Error: {e}");
             std::process::exit(1);
         }
     }

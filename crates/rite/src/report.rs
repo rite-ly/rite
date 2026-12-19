@@ -35,7 +35,7 @@ pub fn run(args: &Args) {
     let loaded = match read_verified_transcript(&jsonl_path) {
         Ok(loaded) => loaded,
         Err(err) => {
-            eprintln!(
+            eoutln!(
                 "rite report: could not read transcript at {}: {err}",
                 jsonl_path.display(),
             );
@@ -54,7 +54,7 @@ pub fn run(args: &Args) {
     let branding = build_branding_or_exit(&args.branding);
     let html =
         rite_render::render_report(&data, &branding, args.theme.into()).unwrap_or_else(|e| {
-            eprintln!("rite report: failed to render report: {e}");
+            eoutln!("rite report: failed to render report: {e}");
             std::process::exit(2);
         });
 

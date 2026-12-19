@@ -28,6 +28,7 @@ use crossbeam_channel::{Receiver, Sender};
 use secrecy::SecretString;
 
 use rite_model::{Prompt, StepFact, ValidatorSpec};
+use rite_runtime::terminal;
 use rite_runtime::{ExecEvent, Response, UiCommand, UiSignal};
 
 /// Placeholder answer for an unconstrained free-form prompt with no human to
@@ -53,8 +54,8 @@ pub fn run(
     event_rx: &Receiver<ExecEvent>,
     rehearsal: bool,
 ) -> io::Result<()> {
-    let stderr = io::stderr();
-    let mut stderr = stderr.lock();
+    // Escape control characters in the headless output stream.
+    let mut stderr = terminal::Writer::new(io::stderr().lock());
 
     while let Ok(event) = event_rx.recv() {
         match event {
@@ -96,8 +97,9 @@ fn default_response(prompt: &Prompt, rehearsal: bool) -> io::Result<Response> {
                 Err(io::Error::new(
                     io::ErrorKind::InvalidInput,
                     format!(
-                        "'{label}' shows a value for someone to write down, and no one is \
-                         present in a headless run. Run with the TUI, or as a dry run."
+                        "'{}' shows a value for someone to write down, and no one is \
+                         present in a headless run. Run with the TUI, or as a dry run.",
+                        terminal::line(label)
                     ),
                 ))
             }
@@ -114,8 +116,9 @@ fn default_response(prompt: &Prompt, rehearsal: bool) -> io::Result<Response> {
             _ => Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
                 format!(
-                    "'{label}' asks for rows typed from a sheet, and no one is present in a \
-                     headless run. Run with the TUI or the console."
+                    "'{}' asks for rows typed from a sheet, and no one is present in a \
+                     headless run. Run with the TUI or the console.",
+                    terminal::line(label)
                 ),
             )),
         },
@@ -159,21 +162,36 @@ fn cannot_answer(kind: &str, label: &str) -> io::Error {
     io::Error::new(
         io::ErrorKind::InvalidInput,
         format!(
-            "headless driver cannot answer the validated {kind} prompt: '{label}'. \
-             Use --frontend=console for an interactive run."
+            "headless driver cannot answer the validated {kind} prompt: '{}'. \
+             Use --frontend=console for an interactive run.",
+            terminal::line(label)
         ),
     )
 }
 
 fn render_fact<W: Write>(out: &mut W, fact: &StepFact) -> io::Result<()> {
     match fact {
-        StepFact::CeremonyStarted { name, .. } => writeln!(out, "[ceremony] {name}"),
-        StepFact::PlatformRecorded { platform } => writeln!(out, "[platform] {platform}"),
-        StepFact::NetworkStateRecorded { moment, network } => {
-            writeln!(out, "[network] {moment}: {network}")
+        StepFact::CeremonyStarted { name, .. } => {
+            writeln!(out, "[ceremony] {}", terminal::line(name))
         }
-        StepFact::StepStarted { id, label, .. } => writeln!(out, "[step] {label} ({id})"),
-        StepFact::StepCompleted { id, .. } => writeln!(out, "[step-done] {id}"),
+        StepFact::PlatformRecorded { platform } => {
+            writeln!(out, "[platform] {}", terminal::line(platform))
+        }
+        StepFact::NetworkStateRecorded { moment, network } => {
+            writeln!(
+                out,
+                "[network] {}: {}",
+                terminal::line(moment),
+                terminal::line(network)
+            )
+        }
+        StepFact::StepStarted { id, label, .. } => writeln!(
+            out,
+            "[step] {} ({})",
+            terminal::line(label),
+            terminal::line(id)
+        ),
+        StepFact::StepCompleted { id, .. } => writeln!(out, "[step-done] {}", terminal::line(id)),
         StepFact::CeremonyCompleted { .. } => writeln!(out, "[done]"),
         StepFact::CeremonyFailed { error, .. } => match error.class {
             rite_model::ErrorClass::Abort => writeln!(out, "[aborted] {}", error.message),

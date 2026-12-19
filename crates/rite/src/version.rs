@@ -11,22 +11,22 @@ pub struct Args {
 
 pub fn run(args: &Args) {
     let info = gather_system();
-    println!("rite {}", info.build.version);
+    outln!("rite {}", info.build.version);
     if args.verbose {
-        println!("target: {}", info.build.target);
-        println!("profile: {}", info.build.profile);
-        println!("features: {}", info.build.features);
-        println!("commit: {}", info.build.commit);
-        println!("commit_date: {}", info.build.commit_date);
-        println!("build_date: {}", info.build.build_date);
-        println!("rustc: {}", info.build.rustc);
+        outln!("target: {}", info.build.target);
+        outln!("profile: {}", info.build.profile);
+        outln!("features: {}", info.build.features);
+        outln!("commit: {}", info.build.commit);
+        outln!("commit_date: {}", info.build.commit_date);
+        outln!("build_date: {}", info.build.build_date);
+        outln!("rustc: {}", info.build.rustc);
         for backend in &info.backends {
-            println!("{}: {}", backend.provider, backend.version);
+            outln!("{}: {}", backend.provider, backend.version);
             if let Some(source) = &backend.source {
-                println!("{}_source: {source}", backend.provider);
+                outln!("{}_source: {source}", backend.provider);
             }
         }
-        println!("os: {}", std::env::consts::OS);
-        println!("arch: {}", std::env::consts::ARCH);
+        outln!("os: {}", std::env::consts::OS);
+        outln!("arch: {}", std::env::consts::ARCH);
     }
 }

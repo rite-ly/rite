@@ -1,5 +1,6 @@
 //! `rite verify`: check a ceremony transcript's integrity.
 
+use rite_runtime::terminal;
 use std::path::{Path, PathBuf};
 
 use crate::container_checks::{ContainerCheck, check_containers};
@@ -40,7 +41,7 @@ pub fn run(args: &Args) {
     let entropy = match verify_entropy(loaded.facts.iter().map(|t| &t.fact)) {
         Ok(entropy) => entropy,
         Err(err) => {
-            eprintln!("Verification failed: {err}");
+            eoutln!("Verification failed: {err}");
             std::process::exit(1);
         }
     };
@@ -66,7 +67,7 @@ pub fn run(args: &Args) {
         .and_then(|dir| check_bundle(dir, &loaded))
         .is_some_and(|check| {
             for line in &check.lines {
-                println!("  {line}");
+                outln!("  {line}");
             }
             check.failed
         });
@@ -83,9 +84,9 @@ pub fn run(args: &Args) {
     // transcript verifies just as cleanly. Tying it to the witnessed ceremony
     // takes the out-of-band comparison against the fingerprint the operators
     // wrote down when `rite run` finished, so print it in the same shape.
-    println!();
-    println!("Transcript fingerprint: {}", loaded.fingerprint);
-    println!(
+    outln!();
+    outln!("Transcript fingerprint: {}", loaded.fingerprint);
+    outln_text!(
         "The checks above prove the transcript is internally consistent. To confirm\n\
          it is the transcript of the ceremony you witnessed, compare this fingerprint\n\
          against the one written down at the end of the ceremony run."
@@ -94,8 +95,8 @@ pub fn run(args: &Args) {
     let mut failed = false;
 
     if loaded.header.dry_run || entropy.source.as_deref() == Some(DRY_RUN_SOURCE) {
-        eprintln!();
-        eprintln!(
+        eoutln!();
+        eoutln_text!(
             "WARNING: this transcript was produced by a DRY RUN. Its entropy seed is a\n\
              fixed, publicly-known sentinel, so the checks above prove rehearsal\n\
              consistency only; nothing in it is evidence of a real ceremony."
@@ -103,38 +104,38 @@ pub fn run(args: &Args) {
     }
 
     if let Some(warning) = unstable_format_warning(&loaded.header) {
-        eprintln!();
-        eprintln!("{warning}");
+        eoutln!();
+        eoutln_text!("{warning}");
     }
 
     if let Some(line) = first_timestamp_regression(&loaded.facts) {
-        eprintln!();
-        eprintln!(
+        eoutln!();
+        eoutln!(
             "Warning: envelope timestamps are not monotonic: line {line} is earlier \
              than the line before it."
         );
     }
 
     if artifacts_missing {
-        eprintln!();
-        eprintln!("Warning: some recorded artifacts are missing from the artifacts/ directory.");
+        eoutln!();
+        eoutln!("Warning: some recorded artifacts are missing from the artifacts/ directory.");
     }
 
     if artifacts_failed {
-        eprintln!();
-        eprintln!("Verification failed: artifact contents do not match the recorded digests.");
+        eoutln!();
+        eoutln!("Verification failed: artifact contents do not match the recorded digests.");
         failed = true;
     }
 
     if bundle_failed {
-        eprintln!();
-        eprintln!("Verification failed: the bundle does not match its transcript or its index.");
+        eoutln!();
+        eoutln!("Verification failed: the bundle does not match its transcript or its index.");
         failed = true;
     }
 
     if containers_failed {
-        eprintln!();
-        eprintln!(
+        eoutln!();
+        eoutln_text!(
             "Verification failed: an artifact contradicts what the transcript records\n\
              about the step that produced it."
         );
@@ -142,19 +143,19 @@ pub fn run(args: &Args) {
     }
 
     if serials_failed {
-        eprintln!("{SERIAL_FAILURE}");
+        eoutln_text!("{SERIAL_FAILURE}");
         failed = true;
     }
 
     if !loaded.terminated {
-        eprintln!();
+        eoutln!();
         if args.allow_truncated {
-            eprintln!(
+            eoutln!(
                 "Warning: transcript is truncated (no ceremony_completed or \
                  ceremony_failed fact at the end); accepted via --allow-truncated."
             );
         } else {
-            eprintln!(
+            eoutln_text!(
                 "Verification failed: transcript is truncated, no ceremony_completed or\n\
                  ceremony_failed fact at the end. Cutting a transcript at a line boundary\n\
                  keeps a valid hash chain, so truncation is rejected by default. Pass\n\
@@ -179,7 +180,7 @@ fn unstable_format_warning(header: &rite_model::TranscriptHeader) -> Option<Stri
         format!(
             "Warning: this transcript was written by {}, and this is {}. The transcript\n\
              format is not stable before 1.0; verify it with the release that wrote it.",
-            header.producer,
+            terminal::line(&header.producer),
             rite_runtime::PRODUCER
         )
     })
@@ -202,17 +203,17 @@ fn load_or_exit(file: &Path) -> (rite_runtime::LoadedTranscript, Option<PathBuf>
         Err(VerifyError::Io(e)) => {
             match (&source_dir, e.kind()) {
                 (Some(dir), std::io::ErrorKind::NotFound) => {
-                    eprintln!("No transcript found in folder: {}", dir.display());
-                    eprintln!("Expected: {}", transcript_path.display());
+                    eoutln!("No transcript found in folder: {}", dir.display());
+                    eoutln!("Expected: {}", transcript_path.display());
                 }
                 _ => {
-                    eprintln!("Failed to read transcript: {e}");
+                    eoutln!("Failed to read transcript: {e}");
                 }
             }
             std::process::exit(1);
         }
         Err(err) => {
-            eprintln!("Verification failed: {err}");
+            eoutln!("Verification failed: {err}");
             std::process::exit(1);
         }
     }
@@ -225,47 +226,50 @@ fn print_counts(loaded: &rite_runtime::LoadedTranscript, entropy: &rite_runtime:
     // A fact of an unknown type may be the one that matters (a refused
     // attestation, a deviation), so its presence qualifies the verdict.
     if loaded.unknown.is_empty() {
-        println!("Transcript verified.");
+        outln!("Transcript verified.");
     } else {
-        println!(
+        outln!(
             "Transcript verified, except {} fact(s) of a type this version cannot read.",
             loaded.unknown.len()
         );
     }
-    println!(
+    outln!(
         "  Format:      {} (vocabulary {})",
-        header.rite_transcript, header.vocabulary
+        header.rite_transcript,
+        header.vocabulary
     );
-    println!("  Producer:    {}", header.producer);
-    println!("  Run:         {}", header.run_id);
-    println!("  Facts:       {}", loaded.facts.len());
+    outln!("  Producer:    {}", header.producer);
+    outln!("  Run:         {}", header.run_id);
+    outln!("  Facts:       {}", loaded.facts.len());
     if !loaded.withheld.is_empty() {
-        println!(
+        outln!(
             "  Withheld:    {} line(s), committed but not disclosed",
             loaded.withheld.len()
         );
     }
     for unknown in &loaded.unknown {
-        println!(
+        outln!(
             "  Unread:      line {}, type '{}', committed but not checked",
-            unknown.line, unknown.type_name
+            unknown.line,
+            unknown.type_name
         );
     }
     if let Some(scheme) = &entropy.derivation {
-        println!(
+        outln!(
             "  Entropy:     {} value(s) re-derived, {} contribution(s) folded ({scheme})",
-            entropy.values_verified, entropy.contributions,
+            entropy.values_verified,
+            entropy.contributions,
         );
     }
     if let Some(source) = &entropy.source {
-        println!("  Seed source: {source}");
+        outln!("  Seed source: {source}");
     }
     // Information, not a check: what the running system reported.
     if let Some(platform) = loaded.facts.iter().find_map(|timed| match &timed.fact {
         StepFact::PlatformRecorded { platform } => Some(platform),
         _ => None,
     }) {
-        println!("  Platform:    {platform} (as reported, not checked)");
+        outln!("  Platform:    {platform} (as reported, not checked)");
     }
 }
 
@@ -515,9 +519,9 @@ fn summarize_containers(checks: &[ContainerCheck]) -> bool {
     if checks.is_empty() {
         return false;
     }
-    println!("  Containers:");
+    outln!("  Containers:");
     for check in checks {
-        println!("    {}", check.describe());
+        outln!("    {}", check.describe());
     }
     checks.iter().any(ContainerCheck::failed)
 }
@@ -531,9 +535,9 @@ fn summarize_serials(dir: Option<&Path>, facts: &[&StepFact]) -> bool {
     if checks.is_empty() {
         return false;
     }
-    println!("  Certificate serials:");
+    outln!("  Certificate serials:");
     for check in &checks {
-        println!("    {}", check.describe());
+        outln!("    {}", check.describe());
     }
     checks.iter().any(SerialCheck::failed)
 }
@@ -546,12 +550,12 @@ fn summarize_artifacts(checks: &[ArtifactCheck]) -> (bool, bool) {
     let mut failed = false;
     let mut missing = false;
     if checks.is_empty() {
-        println!("  Artifacts:   none recorded");
+        outln!("  Artifacts:   none recorded");
         return (failed, missing);
     }
-    println!("  Artifacts:");
+    outln!("  Artifacts:");
     for check in checks {
-        println!("    {}", check.describe());
+        outln!("    {}", check.describe());
         match check.status {
             ArtifactStatus::Match | ArtifactStatus::NoDigest => {}
             ArtifactStatus::Missing => missing = true,

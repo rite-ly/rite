@@ -1,6 +1,10 @@
 //! CLI for validating and running Rite ceremonies.
 
-#![allow(clippy::print_stdout, clippy::print_stderr)]
+// Output goes through the `output` module, which escapes control characters.
+#![warn(clippy::print_stderr)]
+
+#[macro_use]
+mod output;
 
 mod bundle;
 mod check;

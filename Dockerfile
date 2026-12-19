@@ -67,7 +67,7 @@ COPY --from=builder-arm64 /out/rite-ls /rite-ls
 # builds it for each target arch, natively on matching hosts and under QEMU
 # otherwise. It links glibc and libpcsclite for the piv/yubikey smart-card
 # backends and vendors OpenSSL. Debian bookworm sets the glibc floor at 2.36.
-FROM rust:1.100.1-slim-bookworm@sha256:e7e97f5b70b6b2ddad4aa07a235d2cf56863618ea254483aebf9e93fbac6f3bc AS builder-glibc
+FROM rust:1.100.1-slim-bookworm@sha256:e3036f29d25b7c8ff3f27766a8cf672ccb288e352a830952b027cd8bd929476e AS builder-glibc
 WORKDIR /src
 # make and perl build the vendored OpenSSL.
 RUN apt-get update && apt-get install -y --no-install-recommends \

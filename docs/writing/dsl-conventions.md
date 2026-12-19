@@ -45,7 +45,8 @@ left-to-right, right-to-left, and Arabic letter marks.
 |---|---|---|
 | Step `with` values | Any expression | Evaluated when the step runs (see below) |
 | Step `description` | Any expression | Resolved `${param.<name>}` filled in `rite script` (see below) |
-| `role`, `reads`, `creates`, `act` | One reference | Resolved by `rite check` |
+| `role`, `reads` | One reference | Resolved by `rite check` |
+| `creates`, `act` | One ID, bare | Checked by `rite check` |
 | A credential's `protected_by` | One reference | Resolved by `rite check` |
 | Everything else | Prose | Rendered as written, never parsed |
 

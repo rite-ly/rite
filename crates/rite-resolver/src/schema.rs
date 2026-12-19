@@ -211,6 +211,9 @@ pub(crate) struct StepBody {
     pub(crate) preconditions: Vec<String>,
     /// The ID assigned to the artifact produced by this step. Later steps refer
     /// to it as `${artifact.<id>}`.
+    //
+    // A bare ID only, for one way to write it. `${artifact.<id>}` could be
+    // accepted here too, if it ever reads better.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schemars(with = "Option<Identifier>")]
     pub(crate) creates: Option<String>,

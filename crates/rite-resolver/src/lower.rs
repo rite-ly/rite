@@ -288,7 +288,7 @@ impl<'src> Lowerer<'src> {
             self.push_reference(val, Some(backend), &step_context);
         }
         if let Some(val) = step_map.get_scalar("creates") {
-            let artifact = id::<ArtifactId>(extract_artifact_name(val.as_str()));
+            let artifact = id::<ArtifactId>(val.as_str());
             if let Some(artifact) = &artifact
                 && let Some(span) = self.scalar_to_span(val)
             {
@@ -1537,7 +1537,7 @@ sections:
     steps:
       gen_step:
         action: confirm
-        creates: "${artifact.keypair}"
+        creates: keypair
 "#;
         let (_, span_map, _) = lower_ceremony(None, yaml);
 
@@ -1549,14 +1549,14 @@ sections:
                 |e| matches!(&e.target, ReferenceTarget::Artifact(id) if id.as_str() == "keypair"),
             )
             .expect("should have an Artifact reference for keypair");
-        assert_eq!(span_text(yaml, entry.span), "${artifact.keypair}");
+        assert_eq!(span_text(yaml, entry.span), "keypair");
 
         // Artifact span is recorded so `ArtifactNotOutput` warnings can underline it.
         let artifact_span = *span_map
             .artifacts
             .get(&ArtifactId::new("keypair"))
             .expect("keypair artifact span");
-        assert_eq!(span_text(yaml, artifact_span), "${artifact.keypair}");
+        assert_eq!(span_text(yaml, artifact_span), "keypair");
     }
 
     #[test]

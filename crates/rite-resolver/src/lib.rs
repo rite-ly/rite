@@ -1153,7 +1153,7 @@ sections:
     steps:
       my_step:
         action: confirm
-        creates: "${artifact.my_artifact}"
+        creates: my_artifact
 parameters:
   my_param:
     type: string
@@ -1331,7 +1331,7 @@ output:
             &span_map,
             &ResolveWarning::ArtifactNotOutput(ArtifactId::new("my_artifact")),
         );
-        assert_eq!(text, "${artifact.my_artifact}");
+        assert_eq!(text, "my_artifact");
     }
 
     /// A reference whose namespace does not exist is a diagnostic, not a silent

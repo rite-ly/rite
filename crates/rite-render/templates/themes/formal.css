@@ -84,8 +84,9 @@ dl.meta-grid dt {
 }
 dl.meta-grid dd {
   margin: 0;
+  min-width: 0;
   color: var(--ink);
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word;
 }
 .meta-muted {
   color: var(--muted);
@@ -304,7 +305,8 @@ tbody td {
   width: 52px;
   white-space: nowrap;
 }
-td.role abbr {
+td.role abbr,
+.exec-meta abbr {
   text-decoration: none;
   font-weight: 700;
   letter-spacing: 0.04em;
@@ -414,6 +416,8 @@ dl.spec-params {
   margin: 4px 0 0;
   padding: 4px 0 0 8px;
   border-left: 2px solid var(--hair);
+  font-size: 0.76rem;
+  line-height: 1.35;
 }
 dl.spec-params dt {
   font-family: "SF Mono", "DejaVu Sans Mono", Menlo, Consolas, monospace;
@@ -423,7 +427,20 @@ dl.spec-params dt {
 }
 dl.spec-params dd {
   margin: 0;
+  min-width: 0;
   overflow-wrap: anywhere;
+}
+ul.kv-lines {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+ul.kv-lines li {
+  padding: 0;
+  border: none;
+}
+ul.kv-lines li + li {
+  margin-top: 2px;
 }
 .val-literal {
   color: var(--ink);
@@ -834,16 +851,32 @@ table.artifacts .item-kind {
 .report-kv {
   margin: 6px 0 12px !important;
 }
+.exec-th {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 8px;
+}
+.exec-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 2px 14px;
+  margin-bottom: 3px;
+}
+.exec-meta {
+  white-space: nowrap;
+  flex-shrink: 0;
+  font-size: 0.78rem;
+  color: var(--muted);
+}
 .exec-time {
-  width: 72px;
   font-family: "SF Mono", "DejaVu Sans Mono", Menlo, Consolas, monospace;
   font-size: 0.72rem;
   font-variant-numeric: tabular-nums;
   color: var(--muted);
   white-space: nowrap;
-}
-.exec-outcome {
-  margin-bottom: 3px;
 }
 .report-human {
   margin: 4px 0 0;
@@ -992,7 +1025,7 @@ code, .hash {
   .act-break-after {
     break-after: page;
   }
-  h1, h2, .act-header, .step-num, td.role abbr, .role-abbrev,
+  h1, h2, .act-header, .step-num, td.role abbr, .exec-meta abbr, .role-abbrev,
   .fingerprint-prefix, .duty-heading, .summary-box, .preconditions,
   .fingerprint-record, .approval-block, .val-expr, .spec-action, .spec-badge,
   .key-card, .key-attested-badge, .redacted-pill {

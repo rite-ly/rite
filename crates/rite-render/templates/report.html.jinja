@@ -39,6 +39,10 @@
     <dl class="meta-grid">
       <dt>Status</dt>
       <dd><span class="status-{{ report.status_slug }}">{{ report.status_display }}</span></dd>
+{%- if report.run_id %}
+      <dt>Run ID</dt>
+      <dd><code>{{ report.run_id }}</code></dd>
+{%- endif %}
       <dt>Started</dt>
       <dd>{{ report.started }}</dd>
 {%- if report.completed %}
@@ -68,13 +72,6 @@
       <li><span class="role-abbrev">{{ r.abbrev }}</span> <strong>{{ r.name }}</strong>{% if r.person %} <span class="role-person">{{ r.person }}</span>{% endif %}</li>
 {%- endfor %}
     </ul>
-{%- if report.run_withheld %}
-    <div class="redacted-row">
-{%- for w in report.run_withheld %}
-      <span class="redacted-pill">{% if w.count == 1 %}redacted &middot; {{ w.level }}{% else %}{{ w.count }} redacted &middot; {{ w.level }}{% endif %}</span>
-{%- endfor %}
-    </div>
-{%- endif %}
   </section>
 {%- endif %}
 
@@ -117,7 +114,7 @@
           <dt>spki_sha256</dt><dd><code class="digest val-literal">{{ k.fingerprint | digest }}</code></dd>
 {%- endif %}
 {%- for s in k.settings %}
-          <dt>{{ s.key }}</dt><dd><code class="val-literal">{{ s.value | digest }}</code></dd>
+          <dt>{{ s.key }}</dt><dd>{% if s.lines %}<ul class="kv-lines">{% for line in s.lines %}<li><code class="val-literal">{{ line }}</code></li>{% endfor %}</ul>{% elif s.is_digest %}<code class="digest val-literal">{{ s.value | digest }}</code>{% else %}<code class="val-literal">{{ s.value }}</code>{% endif %}</dd>
 {%- endfor %}
         </dl>
       </div>
@@ -152,7 +149,7 @@
   <section class="where-it-ran">
     <h2>Where It Ran</h2>
 {%- if report.producer or report.renderer_note %}
-    <p><strong>Rite:</strong> {% if report.producer %}<code>{{ report.producer }}</code>{% if report.run_id %} <span class="meta-muted">(run <code>{{ report.run_id }}</code>)</span>{% endif %}{% if report.renderer_note %} &middot; <span class="meta-muted">report rendered by {{ report.renderer_note }}</span>{% endif %}{% else %}report rendered by {{ report.renderer_note }}{% endif %}</p>
+    <p><strong>Runtime:</strong> {% if report.producer %}<code>{{ report.producer }}</code>{% if report.renderer_note %} &middot; <span class="meta-muted">report rendered by {{ report.renderer_note }}</span>{% endif %}{% else %}report rendered by {{ report.renderer_note }}{% endif %}</p>
 {%- endif %}
 {%- if report.platform %}
     <p><strong>Platform:</strong> {{ report.platform }}</p>
@@ -226,13 +223,16 @@
     <div class="act-header">{{ act.label }}</div>
 {%- endif %}
     <table class="execution-log">
-      <thead><tr><th class="step-num">Step</th><th>Execution &amp; Evidence</th><th class="role">Role</th><th class="exec-time">Time (UTC)</th></tr></thead>
+      <thead><tr><th class="step-num">Step</th><th><div class="exec-th"><span>Execution &amp; Evidence</span><span>Role &middot; Time (UTC)</span></div></th></tr></thead>
       <tbody>
 {%- for s in act.steps %}
         <tr>
           <td class="step-num">{{ s.label }}</td>
           <td class="step-action">
-            <div class="exec-outcome"><span class="status-{{ s.status_slug }}">{{ s.outcome }}</span></div>
+            <div class="exec-head">
+              <span class="status-{{ s.status_slug }}">{{ s.outcome }}</span>
+              <span class="exec-meta">{% if s.role_abbrev %}<abbr title="{{ s.role }}">{{ s.role_abbrev }}</abbr>{% else %}{{ s.role }}{% endif %} &middot; <span class="exec-time">{{ s.time_range }}</span></span>
+            </div>
 {%- for ev in s.events %}
 {%- if ev.kind == "attestation" %}
             <blockquote class="step-statement"><span class="prompt-label">Attested ({{ ev.title }}):</span> &ldquo;{{ ev.detail }}&rdquo;</blockquote>
@@ -249,7 +249,7 @@
 {%- if ev.rows %}
               <dl class="spec-params">
 {%- for r in ev.rows %}
-                <dt>{{ r.key }}</dt><dd><code class="digest val-literal">{{ r.value | digest }}</code></dd>
+                <dt>{{ r.key }}</dt><dd>{% if r.lines %}<ul class="kv-lines">{% for line in r.lines %}<li><code class="val-literal">{{ line }}</code></li>{% endfor %}</ul>{% elif r.is_digest %}<code class="digest val-literal">{{ r.value | digest }}</code>{% else %}<code class="val-literal">{{ r.value }}</code>{% endif %}</dd>
 {%- endfor %}
               </dl>
 {%- endif %}
@@ -266,7 +266,7 @@
 {%- if ev.rows %}
               <dl class="spec-params">
 {%- for r in ev.rows %}
-                <dt>{{ r.key }}</dt><dd><code class="digest val-literal">{{ r.value | digest }}</code></dd>
+                <dt>{{ r.key }}</dt><dd>{% if r.lines %}<ul class="kv-lines">{% for line in r.lines %}<li><code class="val-literal">{{ line }}</code></li>{% endfor %}</ul>{% elif r.is_digest %}<code class="digest val-literal">{{ r.value | digest }}</code>{% else %}<code class="val-literal">{{ r.value }}</code>{% endif %}</dd>
 {%- endfor %}
               </dl>
 {%- endif %}
@@ -298,7 +298,7 @@
                 <span class="spec-meta"><code>{{ ev.title }}</code></span>
               </div>
               <dl class="spec-params">
-                <dt>value</dt><dd><code class="digest val-literal">{{ ev.detail | digest }}</code></dd>
+                <dt>value</dt><dd><code class="val-literal">{{ ev.detail }}</code></dd>
               </dl>
             </div>
 {%- elif ev.kind == "machine_info" %}
@@ -307,7 +307,7 @@
 {%- if ev.rows %}
               <dl class="spec-params">
 {%- for r in ev.rows %}
-                <dt>{{ r.key }}</dt><dd><code class="val-literal">{{ r.value }}</code></dd>
+                <dt>{{ r.key }}</dt><dd>{% if r.lines %}<ul class="kv-lines">{% for line in r.lines %}<li><code class="val-literal">{{ line }}</code></li>{% endfor %}</ul>{% elif r.is_digest %}<code class="digest val-literal">{{ r.value | digest }}</code>{% else %}<code class="val-literal">{{ r.value }}</code>{% endif %}</dd>
 {%- endfor %}
               </dl>
 {%- endif %}
@@ -317,8 +317,6 @@
 {%- endif %}
 {%- endfor %}
           </td>
-          <td class="role">{% if s.role_abbrev %}<abbr title="{{ s.role }}">{{ s.role_abbrev }}</abbr>{% else %}{{ s.role }}{% endif %}</td>
-          <td class="exec-time">{{ s.time_range }}</td>
         </tr>
 {%- endfor %}
       </tbody>

@@ -34,7 +34,7 @@ pub fn run(args: &Args) {
     // left is what this binary in particular cannot carry out.
     let unsupported_params = unsupported_step_params(&resolved);
 
-    outln!("Valid ceremony: {}", &resolved.metadata.name);
+    outln!("Valid ceremony: {}", resolved.metadata.name);
     outln!("  Roles: {}", resolved.roles.len());
     outln!("  Steps: {}", resolved.execution_plan.len());
     if !resolved.parameters.is_empty() {
@@ -55,7 +55,7 @@ pub fn run(args: &Args) {
     // executes may be a fuller build, so warn rather than fail. `rite run`
     // makes both checks fatal.
     for issue in &unsupported_params {
-        eoutln!("{}", &param_diagnostic(&args.file, &spans, issue));
+        eoutln!("{}", param_diagnostic(&args.file, &spans, issue));
     }
 
     let unsupported = unsupported_action_names(&resolved);

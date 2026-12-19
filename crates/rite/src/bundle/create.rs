@@ -41,16 +41,16 @@ pub fn run(args: &Args) {
         Ok(created) => {
             outln!("Bundle written: {}", args.output.display());
             for file in &created.index.files {
-                outln!("  {}", &file.path);
+                outln!("  {}", file.path);
             }
             for note in &created.left_out {
-                outln!("  left out: {}", note);
+                outln!("  left out: {note}");
             }
             outln!();
             outln!("Transcript fingerprint: {}", created.index.fingerprint);
         }
         Err(e) => {
-            eoutln!("Error: {}", &e);
+            eoutln!("Error: {e}");
             std::process::exit(1);
         }
     }

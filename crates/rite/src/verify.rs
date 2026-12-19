@@ -41,7 +41,7 @@ pub fn run(args: &Args) {
     let entropy = match verify_entropy(loaded.facts.iter().map(|t| &t.fact)) {
         Ok(entropy) => entropy,
         Err(err) => {
-            eoutln!("Verification failed: {}", &err);
+            eoutln!("Verification failed: {err}");
             std::process::exit(1);
         }
     };
@@ -67,7 +67,7 @@ pub fn run(args: &Args) {
         .and_then(|dir| check_bundle(dir, &loaded))
         .is_some_and(|check| {
             for line in &check.lines {
-                outln!("  {}", line);
+                outln!("  {line}");
             }
             check.failed
         });
@@ -213,7 +213,7 @@ fn load_or_exit(file: &Path) -> (rite_runtime::LoadedTranscript, Option<PathBuf>
             std::process::exit(1);
         }
         Err(err) => {
-            eoutln!("Verification failed: {}", &err);
+            eoutln!("Verification failed: {err}");
             std::process::exit(1);
         }
     }
@@ -238,12 +238,12 @@ fn print_counts(loaded: &rite_runtime::LoadedTranscript, entropy: &rite_runtime:
         header.rite_transcript,
         header.vocabulary
     );
-    outln!("  Producer:    {}", &header.producer);
-    outln!("  Run:         {}", &header.run_id);
+    outln!("  Producer:    {}", header.producer);
+    outln!("  Run:         {}", header.run_id);
     outln!("  Facts:       {}", loaded.facts.len());
     if !loaded.withheld.is_empty() {
         outln!(
-            "  Withheld:    {} s, committed but not disclosed",
+            "  Withheld:    {} line(s), committed but not disclosed",
             loaded.withheld.len()
         );
     }
@@ -251,7 +251,7 @@ fn print_counts(loaded: &rite_runtime::LoadedTranscript, entropy: &rite_runtime:
         outln!(
             "  Unread:      line {}, type '{}', committed but not checked",
             unknown.line,
-            &unknown.type_name
+            unknown.type_name
         );
     }
     if let Some(scheme) = &entropy.derivation {
@@ -262,14 +262,14 @@ fn print_counts(loaded: &rite_runtime::LoadedTranscript, entropy: &rite_runtime:
         );
     }
     if let Some(source) = &entropy.source {
-        outln!("  Seed source: {}", source);
+        outln!("  Seed source: {source}");
     }
     // Information, not a check: what the running system reported.
     if let Some(platform) = loaded.facts.iter().find_map(|timed| match &timed.fact {
         StepFact::PlatformRecorded { platform } => Some(platform),
         _ => None,
     }) {
-        outln!("  Platform:    {} (as reported, not checked)", platform);
+        outln!("  Platform:    {platform} (as reported, not checked)");
     }
 }
 
@@ -521,7 +521,7 @@ fn summarize_containers(checks: &[ContainerCheck]) -> bool {
     }
     outln!("  Containers:");
     for check in checks {
-        outln!("    {}", &check.describe());
+        outln!("    {}", check.describe());
     }
     checks.iter().any(ContainerCheck::failed)
 }
@@ -537,7 +537,7 @@ fn summarize_serials(dir: Option<&Path>, facts: &[&StepFact]) -> bool {
     }
     outln!("  Certificate serials:");
     for check in &checks {
-        outln!("    {}", &check.describe());
+        outln!("    {}", check.describe());
     }
     checks.iter().any(SerialCheck::failed)
 }
@@ -555,7 +555,7 @@ fn summarize_artifacts(checks: &[ArtifactCheck]) -> (bool, bool) {
     }
     outln!("  Artifacts:");
     for check in checks {
-        outln!("    {}", &check.describe());
+        outln!("    {}", check.describe());
         match check.status {
             ArtifactStatus::Match | ArtifactStatus::NoDigest => {}
             ArtifactStatus::Missing => missing = true,

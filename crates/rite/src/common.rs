@@ -270,9 +270,8 @@ fn report_or_exit(
         Vec<rite_resolver::Diagnostic>,
     ),
 ) -> (Ceremony, rite_resolver::SpanMap) {
-    // A diagnostic is one line, and quotes names from the ceremony file.
     for d in &diags {
-        eoutln!("{}", d);
+        eoutln!("{d}");
     }
 
     let has_errors = diags
@@ -388,7 +387,7 @@ pub fn prompt_missing_params(inputs: &mut CeremonyInputs, ceremony: &rite_model:
         }
 
         eoutln!();
-        eoutln!("Parameter required: {}", name);
+        eoutln!("Parameter required: {name}");
         let type_label = match param.declared_type {
             rite_model::ParameterType::String => "string",
             rite_model::ParameterType::Date => "date",

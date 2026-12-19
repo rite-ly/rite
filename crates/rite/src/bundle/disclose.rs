@@ -41,17 +41,17 @@ pub fn run(args: &Args) {
                 disclosed.withheld
             );
             for file in &index.files {
-                outln!("  {}", &file.path);
+                outln!("  {}", file.path);
             }
             outln!("  left out: the ceremony definition, which can name people");
             for name in &disclosed.missing {
-                outln!("  left out: {}, not in the bundle", name);
+                outln!("  left out: {name}, not in the bundle");
             }
             outln!();
             outln!("Transcript fingerprint: {}", index.fingerprint);
         }
         Err(e) => {
-            eoutln!("Error: {}", &e);
+            eoutln!("Error: {e}");
             std::process::exit(1);
         }
     }

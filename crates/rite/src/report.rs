@@ -36,9 +36,8 @@ pub fn run(args: &Args) {
         Ok(loaded) => loaded,
         Err(err) => {
             eoutln!(
-                "rite report: could not read transcript at {}: {}",
+                "rite report: could not read transcript at {}: {err}",
                 jsonl_path.display(),
-                &err,
             );
             std::process::exit(1);
         }

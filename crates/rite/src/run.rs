@@ -79,7 +79,7 @@ pub fn run(args: Args) {
     if !result.errors.is_empty() {
         eoutln!("Validation errors:");
         for error in &result.errors {
-            eoutln!("  - {}", error);
+            eoutln!("  - {error}");
         }
         std::process::exit(1);
     }
@@ -93,7 +93,7 @@ pub fn run(args: Args) {
     let configs = backend_configs_or_exit(&args, &resolved);
 
     if let Err(e) = preflight_check_materials(&resolved) {
-        eoutln!("Error: {}", &e);
+        eoutln!("Error: {e}");
         std::process::exit(1);
     }
 
@@ -102,7 +102,7 @@ pub fn run(args: Args) {
     let output_dir = output_config.base_dir().to_path_buf();
 
     if let Err(e) = std::fs::create_dir_all(&output_dir) {
-        eoutln!("Failed to create output directory: {}", &e);
+        eoutln!("Failed to create output directory: {e}");
         std::process::exit(1);
     }
 
@@ -128,7 +128,7 @@ pub fn run(args: Args) {
         Box::new(InMemorySink::new())
     } else {
         let file_sink = JsonlFileSink::create(&output_dir).unwrap_or_else(|e| {
-            eoutln!("Failed to create transcript: {}", &e);
+            eoutln!("Failed to create transcript: {e}");
             std::process::exit(1);
         });
         Box::new(file_sink)
@@ -176,7 +176,7 @@ pub fn run(args: Args) {
     };
 
     if let Err(e) = frontend_result {
-        eoutln!("Frontend error: {}", &e);
+        eoutln!("Frontend error: {e}");
     }
 
     report_outcome(exec_result, &output_dir, &args.file, args.no_transcript);
@@ -199,7 +199,7 @@ fn report_outcome(
     match exec_result {
         Ok(summary) => {
             if !no_transcript {
-                outln!("Output directory: {}", &output_dir.display());
+                outln!("Output directory: {}", output_dir.display());
                 outln!("Transcript fingerprint: {}", summary.transcript_fingerprint);
                 outln!();
                 outln_text!("{}", next_steps(output_dir, ceremony));
@@ -210,10 +210,10 @@ fn report_outcome(
             if matches!(e, ExecutionError::Aborted) {
                 eoutln!("Ceremony aborted by the operator.");
             } else {
-                eoutln!("Ceremony failed: {}", &e);
+                eoutln!("Ceremony failed: {e}");
             }
             if !no_transcript {
-                eoutln!("Output directory: {}", &output_dir.display());
+                eoutln!("Output directory: {}", output_dir.display());
                 eoutln!();
                 eoutln_text!("{}", next_steps(output_dir, ceremony));
             }
@@ -327,7 +327,7 @@ fn refuse_what_this_build_cannot_run(resolved: &rite_model::Ceremony, dry_run: b
     let unsupported = crate::common::unsupported_action_names(resolved);
     if !unsupported.is_empty() {
         eoutln!("This build of rite cannot run this ceremony.");
-        eoutln!("  Unsupported action(s): {}", &unsupported.join(", "));
+        eoutln!("  Unsupported action(s): {}", unsupported.join(", "));
         eoutln!("  Rebuild rite with the required feature(s) enabled.");
         std::process::exit(1);
     }
@@ -339,7 +339,7 @@ fn refuse_what_this_build_cannot_run(resolved: &rite_model::Ceremony, dry_run: b
             unsupported.len()
         );
         for issue in &unsupported {
-            eoutln!("  - step '{}': {}", issue.step.as_str(), &issue.message);
+            eoutln!("  - step '{}': {}", issue.step.as_str(), issue.message);
         }
         std::process::exit(1);
     }
@@ -352,11 +352,7 @@ fn refuse_what_this_build_cannot_run(resolved: &rite_model::Ceremony, dry_run: b
             eoutln!("This build of rite cannot run this ceremony.");
         }
         for (name, provider) in &unbuilt {
-            eoutln!(
-                "  Backend '{}': provider '{}' is not in this build",
-                name,
-                provider
-            );
+            eoutln!("  Backend '{name}': provider '{provider}' is not in this build");
         }
         eoutln!("  Rebuild rite with the required feature(s) enabled.");
         if !dry_run {
@@ -445,7 +441,7 @@ fn backend_configs_or_exit(
 ) -> BTreeMap<String, rite_model::BackendConfig> {
     let modules =
         backend_modules(&args.backend_modules, utf8_env(), resolved).unwrap_or_else(|e| {
-            eoutln!("Invalid argument: {}", &e);
+            eoutln!("Invalid argument: {e}");
             std::process::exit(1);
         });
     let configs: BTreeMap<String, rite_model::BackendConfig> = resolved
@@ -471,7 +467,7 @@ fn backend_configs_or_exit(
         if !problems.is_empty() {
             eoutln!("This ceremony's backends cannot be opened:");
             for problem in problems {
-                eoutln!("  {}", &problem);
+                eoutln!("  {problem}");
             }
             std::process::exit(1);
         }

@@ -248,6 +248,16 @@ impl Pkcs11TokenBackend {
     pub(crate) fn session(&self) -> Result<MutexGuard<'_, Session>, BackendError> {
         rite_sdk::lock_device(&self.session)
     }
+
+    /// Whether the token lists `mechanism` among those it offers.
+    pub(crate) fn offers(&self, mechanism: MechanismType) -> Result<bool, BackendError> {
+        Ok(self
+            .module
+            .context
+            .get_mechanism_list(self.slot)
+            .map_err(|e| backend_error("list mechanisms", &e))?
+            .contains(&mechanism))
+    }
 }
 
 /// Find the one key object of `class` whose `CKA_LABEL` is `key_id`, and

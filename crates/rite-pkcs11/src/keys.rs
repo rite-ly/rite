@@ -207,8 +207,10 @@ impl KeyStoreBackend for Pkcs11TokenBackend {
 impl SignBackend for Pkcs11TokenBackend {
     /// Sign with a mechanism that hashes on the token, in one part: `SoftHSM`
     /// refuses a multi-part ECDSA signature. A token may refuse an input
-    /// larger than it takes in one call. An ECDSA signature comes back as
-    /// `r || s` and is returned as DER.
+    /// larger than it takes in one call. A token without the ECDSA
+    /// mechanisms that hash, as `SoftHSM` before 2.7, hashes with its digest
+    /// mechanism, then signs the digest with `CKM_ECDSA`. An ECDSA signature
+    /// comes back as `r || s` and is returned as DER.
     fn sign(
         &mut self,
         key_id: &KeyId,
@@ -225,9 +227,16 @@ impl SignBackend for Pkcs11TokenBackend {
             )));
         }
         let mechanism = sign_mechanism(algorithm)?;
-        let signature = session
-            .sign(&mechanism, key, message)
-            .map_err(|e| backend_error("sign", &e))?;
+        let signature = match ecdsa_digest(algorithm) {
+            Some(digest) if !self.offers(mechanism.mechanism_type())? => {
+                let hashed = session
+                    .digest(&digest, message)
+                    .map_err(|e| backend_error("hash", &e))?;
+                session.sign(&Mechanism::Ecdsa, key, &hashed)
+            }
+            _ => session.sign(&mechanism, key, message),
+        }
+        .map_err(|e| backend_error("sign", &e))?;
         match algorithm {
             SignAlgorithm::EcdsaSha256 | SignAlgorithm::EcdsaSha384 => {
                 der_from_fixed_width(algorithm, &signature)
@@ -521,6 +530,16 @@ fn unwrap_octet_string(value: &[u8], curve: EcCurve) -> &[u8] {
         [0x04, len, rest @ ..] if usize::from(*len) == rest.len() => rest,
         [0x04, 0x81, len, rest @ ..] if usize::from(*len) == rest.len() => rest,
         _ => value,
+    }
+}
+
+/// The digest mechanism of an ECDSA `algorithm`, for a token that signs
+/// only a digest with `CKM_ECDSA`.
+fn ecdsa_digest(algorithm: SignAlgorithm) -> Option<Mechanism<'static>> {
+    match algorithm {
+        SignAlgorithm::EcdsaSha256 => Some(Mechanism::Sha256),
+        SignAlgorithm::EcdsaSha384 => Some(Mechanism::Sha384),
+        _ => None,
     }
 }
 

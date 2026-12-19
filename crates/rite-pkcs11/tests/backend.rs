@@ -20,7 +20,9 @@ use cryptoki::session::{Session, UserType};
 use cryptoki::types::AuthPin;
 use rite_pkcs11::{Pkcs11Config, Pkcs11TokenBackend};
 use rite_sdk::{
-    Backend, BackendError, KeyId, KeyUsages, Pkcs11Backend, Pkcs11TokenFlags, Sha256Digest,
+    Backend, BackendError, KeyAlgorithm, KeyDeletion, KeyId, KeyPolicy, KeySpec, KeyStoreBackend,
+    KeyUsages, LoginBackend, Pkcs11Backend, Pkcs11TokenFlags, Presented, Sha256Digest,
+    SignAlgorithm, SignBackend,
 };
 
 /// The fixture PIN, matching the setup command above.
@@ -50,8 +52,8 @@ fn backend() -> Option<Pkcs11TokenBackend> {
 /// [`BackendError::AlreadyLoggedIn`], which a ceremony refuses; a test that
 /// only needs the session logged in can accept it.
 fn login(backend: &mut Pkcs11TokenBackend) {
-    match backend.login(PIN.as_bytes()) {
-        Ok(()) | Err(BackendError::AlreadyLoggedIn) => {}
+    match backend.login(Presented::Secret(PIN.as_bytes())) {
+        Ok(_) | Err(BackendError::AlreadyLoggedIn) => {}
         Err(e) => panic!("log in: {e}"),
     }
 }
@@ -433,10 +435,51 @@ fn a_wrong_pin_is_refused_without_a_count() {
     let Some(mut backend) = backend() else {
         return;
     };
-    let error = backend.login(b"0000").expect_err("the fixture PIN is 1234");
-    assert!(matches!(error, BackendError::PinFailed(None)), "{error:?}");
+    let error = backend
+        .login(Presented::Secret(b"0000"))
+        .expect_err("the fixture PIN is 1234");
+    assert!(
+        matches!(
+            error,
+            BackendError::PinFailed(None) | BackendError::AlreadyLoggedIn
+        ),
+        "{error:?}"
+    );
     // The token accepts the right PIN afterwards: one wrong try locks nothing.
     login(&mut backend);
+}
+
+/// The token's PIN state comes from its flags, with the lengths it accepts,
+/// so a prompt can check a PIN and warn of a last try before it is spent.
+#[test]
+#[ignore = "needs SOFTHSM2_MODULE"]
+fn reports_the_state_of_its_user_pin() {
+    let Some(mut backend) = backend() else {
+        return;
+    };
+    let state = backend.login_state().expect("an initialized PIN");
+    assert!(
+        state
+            .pin_length
+            .is_some_and(|bounds| bounds.contains(PIN.len())),
+        "{state:?}"
+    );
+    assert!(!state.must_change, "{state:?}");
+}
+
+/// A second login is refused: the token checked nothing, and a ceremony
+/// must not record it as an authentication.
+#[test]
+#[ignore = "needs SOFTHSM2_MODULE"]
+fn a_second_login_is_refused_whatever_the_pin() {
+    let Some(mut backend) = backend() else {
+        return;
+    };
+    login(&mut backend);
+    let error = backend
+        .login(Presented::Secret(b"not the PIN"))
+        .expect_err("already logged in");
+    assert!(matches!(error, BackendError::AlreadyLoggedIn), "{error:?}");
 }
 
 /// A label the token does not hold is reported as `KeyNotFound`, not as a
@@ -594,4 +637,175 @@ fn a_token_is_found_by_its_serial() {
     config.token_serial = Some("rite-no-such-serial".to_string());
     let error = Pkcs11TokenBackend::try_new("hsm", &config).expect_err("no such serial");
     assert!(matches!(error, BackendError::TokenNotPresent), "{error:?}");
+}
+
+/// A spec for a session key pair of `algorithm` labelled `label`, which
+/// vanishes when the test's session closes.
+fn session_key(algorithm: KeyAlgorithm, label: &str) -> KeySpec {
+    KeySpec {
+        algorithm,
+        label: label.to_string(),
+        policy: KeyPolicy {
+            persistent: false,
+            ..KeyPolicy::default_for(algorithm)
+        },
+        location_hint: None,
+    }
+}
+
+/// A label no earlier run left on the token.
+fn fresh_label(prefix: &str) -> String {
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |elapsed| elapsed.as_nanos());
+    format!("{prefix}-{nanos}")
+}
+
+/// A generated EC pair is what was asked: one `CKA_ID` on both halves, made
+/// on the token, never extractable, permitted to sign and verify and
+/// nothing else. It signs in DER, and the public half the token reports is
+/// the one generation returned.
+#[test]
+#[ignore = "needs SOFTHSM2_MODULE"]
+fn generates_an_ec_pair_and_signs_with_it() {
+    let Some(mut backend) = backend() else {
+        return;
+    };
+    login(&mut backend);
+    let label = fresh_label("gen-p256");
+    let metadata = backend
+        .generate_key(session_key(KeyAlgorithm::EcdsaP256, &label))
+        .expect("generate");
+    assert_eq!(metadata.key_id.as_str(), label);
+    let public = metadata.public_key.expect("a public key");
+    assert_eq!(public.algorithm().unwrap(), KeyAlgorithm::EcdsaP256);
+    assert_eq!(backend.export_public_key(&metadata.key_id).unwrap(), public);
+
+    let access = backend.access_policy(&metadata.key_id).unwrap();
+    assert_eq!(
+        access.and_then(|access| access.authentication),
+        Some(rite_sdk::AccessWhen::PerSession)
+    );
+
+    let attributes = backend.key_security_attributes(&metadata.key_id).unwrap();
+    assert_eq!(attributes.object_id.as_ref().map(String::len), Some(32));
+    assert_eq!(attributes.local, Some(true));
+    assert_eq!(attributes.never_extractable, Some(true));
+    assert_eq!(attributes.usages, KeyUsages::SIGN | KeyUsages::VERIFY);
+    assert!(attributes.unreported_usages().is_empty(), "{attributes:?}");
+
+    let signature = backend
+        .sign(&metadata.key_id, b"manifest", SignAlgorithm::EcdsaSha256)
+        .expect("sign");
+    assert_eq!(signature.first(), Some(&0x30), "DER: {signature:02x?}");
+    let error = backend
+        .sign(&metadata.key_id, b"manifest", SignAlgorithm::EcdsaSha384)
+        .expect_err("a P-256 key");
+    assert!(
+        matches!(error, BackendError::UnsupportedAlgorithm(_)),
+        "{error:?}"
+    );
+
+    let error = backend
+        .generate_key(session_key(KeyAlgorithm::EcdsaP256, &label))
+        .expect_err("the label is taken");
+    assert!(error.to_string().contains("already holds"), "{error}");
+}
+
+/// An RSA pair signs PKCS#1 v1.5 and PSS, at the modulus length.
+#[test]
+#[ignore = "needs SOFTHSM2_MODULE"]
+fn generates_an_rsa_pair_and_signs_with_it() {
+    let Some(mut backend) = backend() else {
+        return;
+    };
+    login(&mut backend);
+    let label = fresh_label("gen-rsa");
+    let metadata = backend
+        .generate_key(session_key(KeyAlgorithm::Rsa2048, &label))
+        .expect("generate");
+    assert_eq!(
+        metadata.public_key.unwrap().algorithm().unwrap(),
+        KeyAlgorithm::Rsa2048
+    );
+    for algorithm in [SignAlgorithm::RsaPkcs1Sha256, SignAlgorithm::RsaPssSha256] {
+        let signature = backend
+            .sign(&metadata.key_id, b"manifest", algorithm)
+            .expect("sign");
+        assert_eq!(signature.len(), 256, "{algorithm}");
+    }
+}
+
+/// A deleted pair is gone from the listing, both halves.
+#[test]
+#[ignore = "needs SOFTHSM2_MODULE"]
+fn deletes_both_halves_of_a_pair() {
+    let Some(mut backend) = backend() else {
+        return;
+    };
+    login(&mut backend);
+    let label = fresh_label("gen-delete");
+    let metadata = backend
+        .generate_key(session_key(KeyAlgorithm::EcdsaP384, &label))
+        .expect("generate");
+    assert!(
+        backend
+            .list_keys()
+            .unwrap()
+            .iter()
+            .any(|key| key.key_id == metadata.key_id && key.public_key.is_some())
+    );
+    assert_eq!(
+        backend.delete_key(&metadata.key_id).unwrap(),
+        KeyDeletion::Destroyed
+    );
+    assert!(
+        !backend
+            .list_keys()
+            .unwrap()
+            .iter()
+            .any(|key| key.key_id == metadata.key_id)
+    );
+    let error = backend
+        .export_public_key(&metadata.key_id)
+        .expect_err("gone");
+    assert!(matches!(error, BackendError::KeyNotFound(_)), "{error:?}");
+    // The label is free again.
+    backend
+        .generate_key(session_key(KeyAlgorithm::EcdsaP384, &label))
+        .expect("the label is free");
+}
+
+/// A held key's public half is read before any login: the token hides its
+/// private objects until then, and the public object is found by its label.
+#[test]
+#[ignore = "needs SOFTHSM2_MODULE"]
+fn the_public_half_of_a_token_key_is_read_before_a_login() {
+    let label = fresh_label("held-before-login");
+    let public = {
+        let Some(mut backend) = backend() else {
+            return;
+        };
+        login(&mut backend);
+        let spec = KeySpec {
+            policy: KeyPolicy::default_for(KeyAlgorithm::EcdsaP256),
+            ..session_key(KeyAlgorithm::EcdsaP256, &label)
+        };
+        backend.generate_key(spec).expect("generate").public_key
+        // Dropping the only backend finalizes the module, which ends the
+        // login.
+    };
+    let Some(mut backend) = backend() else {
+        return;
+    };
+    let key_id = KeyId::new(&label);
+    assert_eq!(backend.export_public_key(&key_id).ok(), public);
+    // Not logged in: the private key is out of reach.
+    assert!(
+        backend
+            .sign(&key_id, b"manifest", SignAlgorithm::EcdsaSha256)
+            .is_err()
+    );
+    login(&mut backend);
+    backend.delete_key(&key_id).expect("clean up");
 }

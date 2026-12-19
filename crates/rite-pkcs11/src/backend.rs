@@ -12,8 +12,9 @@ use cryptoki::session::{Session, UserType};
 use cryptoki::slot::{Slot, TokenInfo};
 use cryptoki::types::AuthPin;
 use rite_sdk::{
-    Backend, BackendError, KeyId, KeySecurityAttributes, KeyUsages, PinLengthBounds, Pkcs11Backend,
-    Pkcs11Mechanism, Pkcs11TokenFlags, Pkcs11TokenInfo, Sha256Digest, backend_capabilities,
+    Backend, BackendError, KeyId, KeySecurityAttributes, KeyStoreBackend, KeyUsages, LoginBackend,
+    LoginReport, LoginState, PinLengthBounds, Pkcs11Backend, Pkcs11Mechanism, Pkcs11TokenFlags,
+    Pkcs11TokenInfo, Presented, Sha256Digest, SignBackend, TriesLeft, backend_capabilities,
 };
 use std::collections::BTreeMap;
 use std::collections::btree_map::Entry;
@@ -244,8 +245,18 @@ impl Pkcs11TokenBackend {
     }
 
     /// Lock the session; see [`rite_sdk::lock_device`].
-    fn session(&self) -> Result<MutexGuard<'_, Session>, BackendError> {
+    pub(crate) fn session(&self) -> Result<MutexGuard<'_, Session>, BackendError> {
         rite_sdk::lock_device(&self.session)
+    }
+
+    /// Whether the token lists `mechanism` among those it offers.
+    pub(crate) fn offers(&self, mechanism: MechanismType) -> Result<bool, BackendError> {
+        Ok(self
+            .module
+            .context
+            .get_mechanism_list(self.slot)
+            .map_err(|e| backend_error("list mechanisms", &e))?
+            .contains(&mechanism))
     }
 }
 
@@ -262,7 +273,7 @@ impl Pkcs11TokenBackend {
 /// Returns [`BackendError::AmbiguousKey`] when more than one object of
 /// `class` carries the label: a token prepared elsewhere can hold two, and
 /// using either would be a guess.
-fn find_key(
+pub(crate) fn find_key(
     session: &Session,
     key_id: &KeyId,
     class: KeyClass,
@@ -304,14 +315,14 @@ fn find_key(
 
 /// What one key object reported: the attributes the token returned, and
 /// the usages among them it permits and refuses.
-struct ObjectReport {
-    attributes: Vec<Attribute>,
-    permitted: KeyUsages,
-    refused: KeyUsages,
+pub(crate) struct ObjectReport {
+    pub(crate) attributes: Vec<Attribute>,
+    pub(crate) permitted: KeyUsages,
+    pub(crate) refused: KeyUsages,
 }
 
 /// Read `wanted` and the usage attributes of `class` from `handle`.
-fn read_key_attributes(
+pub(crate) fn read_key_attributes(
     session: &Session,
     handle: ObjectHandle,
     class: KeyClass,
@@ -343,22 +354,22 @@ fn read_key_attributes(
     Ok(report)
 }
 
-/// What the public half of the private key `private`, labelled `key_id`,
-/// reports, or `None` when the token holds no public object for it.
+/// What the public half of the private key labelled `key_id`, with the
+/// `CKA_ID` `id`, reports, or `None` when the token holds no public object
+/// for it.
 fn public_half(
     session: &Session,
     key_id: &KeyId,
-    private: ObjectHandle,
+    id: Option<&[u8]>,
 ) -> Result<Option<ObjectReport>, BackendError> {
-    let id = object_id(session, private);
-    let Some(public) = find_key(session, key_id, KeyClass::Public, id.as_deref())? else {
+    let Some(public) = find_key(session, key_id, KeyClass::Public, id)? else {
         return Ok(None);
     };
     read_key_attributes(session, public, KeyClass::Public, &[]).map(Some)
 }
 
 /// The `CKA_ID` of `handle`, when the token holds a non-empty one.
-fn object_id(session: &Session, handle: ObjectHandle) -> Option<Vec<u8>> {
+pub(crate) fn object_id(session: &Session, handle: ObjectHandle) -> Option<Vec<u8>> {
     let attributes = session.get_attributes(handle, &[AttributeType::Id]).ok()?;
     attributes
         .into_iter()
@@ -381,7 +392,7 @@ const USAGE_ATTRIBUTES: [(AttributeType, KeyUsages); 7] = [
 
 /// A usage attribute's value and the usage it grants, or `None` for any
 /// other attribute.
-fn usage_of(attribute: &Attribute) -> Option<(bool, KeyUsages)> {
+pub(crate) fn usage_of(attribute: &Attribute) -> Option<(bool, KeyUsages)> {
     Some(match attribute {
         Attribute::Sign(v) => (*v, KeyUsages::SIGN),
         Attribute::Verify(v) => (*v, KeyUsages::VERIFY),
@@ -396,14 +407,14 @@ fn usage_of(attribute: &Attribute) -> Option<(bool, KeyUsages)> {
 
 /// The classes of key object a label can name.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum KeyClass {
+pub(crate) enum KeyClass {
     Private,
     Public,
     Secret,
 }
 
 impl KeyClass {
-    fn object_class(self) -> ObjectClass {
+    pub(crate) fn object_class(self) -> ObjectClass {
         match self {
             KeyClass::Private => ObjectClass::PRIVATE_KEY,
             KeyClass::Public => ObjectClass::PUBLIC_KEY,
@@ -426,7 +437,7 @@ impl KeyClass {
     /// and derives, the public object verifies, encrypts and wraps. Asking
     /// an object for an attribute its class does not define fails the whole
     /// query on a strict token.
-    fn usages(self) -> KeyUsages {
+    pub(crate) fn usages(self) -> KeyUsages {
         match self {
             KeyClass::Private => {
                 KeyUsages::SIGN | KeyUsages::DECRYPT | KeyUsages::UNWRAP | KeyUsages::DERIVE
@@ -461,6 +472,12 @@ impl Backend for Pkcs11TokenBackend {
     backend_capabilities!(
         /// Reports token identity, mechanisms and key attributes.
         as_pkcs11_mut: Pkcs11Backend,
+        /// Logs in as the token's user.
+        as_login_mut: LoginBackend,
+        /// Generates, lists and destroys key pairs on the token.
+        as_keystore_mut: KeyStoreBackend,
+        /// Signs with a private key on the token.
+        as_sign_mut: SignBackend,
     );
 }
 
@@ -512,6 +529,7 @@ impl Pkcs11Backend for Pkcs11TokenBackend {
                 AttributeType::Local,
             ],
         )?;
+        let id = object_id(&session, handle);
         let mut record = KeySecurityAttributes {
             always_sensitive: None,
             never_extractable: None,
@@ -519,6 +537,7 @@ impl Pkcs11Backend for Pkcs11TokenBackend {
             extractable: None,
             wrap_with_trusted_only: None,
             local: None,
+            object_id: id.as_deref().map(base16ct::lower::encode_string),
             usages: key.permitted,
             refused_usages: key.refused,
         };
@@ -531,7 +550,7 @@ impl Pkcs11Backend for Pkcs11TokenBackend {
         // private key's own record does not depend on them. A token that is
         // gone is the answer, as everywhere.
         if class == KeyClass::Private {
-            match public_half(&session, key_id, handle) {
+            match public_half(&session, key_id, id.as_deref()) {
                 Ok(Some(public)) => {
                     record.usages |= public.permitted;
                     record.refused_usages |= public.refused;
@@ -564,14 +583,6 @@ impl Pkcs11Backend for Pkcs11TokenBackend {
         Ok(mechanisms.into_iter().map(mechanism_name).collect())
     }
 
-    fn login(&mut self, pin: &[u8]) -> Result<(), BackendError> {
-        let pin = std::str::from_utf8(pin)
-            .map_err(|_| BackendError::InvalidData("PIN is not valid UTF-8".to_string()))?;
-        self.session()?
-            .login(UserType::User, Some(&AuthPin::from(pin.to_string())))
-            .map_err(|e| backend_error("login", &e))
-    }
-
     fn logout(&mut self) -> Result<(), BackendError> {
         match self.session()?.logout() {
             // Not logged in is where a logout leads.
@@ -582,6 +593,54 @@ impl Pkcs11Backend for Pkcs11TokenBackend {
             Err(e) => Err(backend_error("logout", &e)),
         }
     }
+}
+
+impl LoginBackend for Pkcs11TokenBackend {
+    fn login_state(&mut self) -> Result<LoginState, BackendError> {
+        login_state(&self.token_info()?)
+    }
+
+    fn login(&mut self, presented: Presented<'_>) -> Result<LoginReport, BackendError> {
+        let pin = match presented {
+            Presented::Secret(pin) => Some(AuthPin::from(
+                std::str::from_utf8(pin)
+                    .map_err(|_| BackendError::InvalidData("PIN is not valid UTF-8".to_string()))?
+                    .to_string(),
+            )),
+            // A null PIN sends the token to its own path, a PIN pad or a PED.
+            Presented::OnDevice => None,
+        };
+        self.session()?
+            .login(UserType::User, pin.as_ref())
+            .map_err(|e| backend_error("login", &e))?;
+        Ok(LoginReport::default())
+    }
+}
+
+/// What the token's flags say of its user PIN.
+///
+/// PKCS#11 gives no count of tries. A final try is one, and a low count is
+/// all the token says after a wrong entry.
+fn login_state(info: &Pkcs11TokenInfo) -> Result<LoginState, BackendError> {
+    let flags = info.flags;
+    if !flags.contains(Pkcs11TokenFlags::USER_PIN_INITIALIZED) {
+        return Err(BackendError::UserPinNotInitialized);
+    }
+    if flags.contains(Pkcs11TokenFlags::USER_PIN_LOCKED) {
+        return Err(BackendError::PinBlocked);
+    }
+    let tries = if flags.contains(Pkcs11TokenFlags::USER_PIN_FINAL_TRY) {
+        TriesLeft::Exactly(1)
+    } else if flags.contains(Pkcs11TokenFlags::USER_PIN_COUNT_LOW) {
+        TriesLeft::Low
+    } else {
+        TriesLeft::Unknown
+    };
+    Ok(LoginState {
+        pin_length: info.pin_length,
+        tries,
+        must_change: flags.contains(Pkcs11TokenFlags::USER_PIN_TO_BE_CHANGED),
+    })
 }
 
 /// Find the slot holding the token labelled `token_label` with the serial
@@ -768,6 +827,57 @@ mod tests {
             )
         );
         assert_eq!(escape("100%"), "100%25");
+    }
+
+    fn token_with(flags: Pkcs11TokenFlags) -> Pkcs11TokenInfo {
+        Pkcs11TokenInfo {
+            label: "ca".to_string(),
+            manufacturer: String::new(),
+            model: String::new(),
+            serial: "6a3f".to_string(),
+            firmware_version: "2.7".to_string(),
+            flags: flags | Pkcs11TokenFlags::USER_PIN_INITIALIZED,
+            pin_length: PinLengthBounds::new(4, 255),
+        }
+    }
+
+    /// PKCS#11 counts no tries: a final try is one, a low count stays low,
+    /// and a token that says neither is not read as having many.
+    #[test]
+    fn the_pin_flags_say_how_many_tries_are_left() {
+        let tries = |flags| login_state(&token_with(flags)).map(|state| state.tries);
+        assert_eq!(
+            tries(Pkcs11TokenFlags::empty()).ok(),
+            Some(TriesLeft::Unknown)
+        );
+        assert_eq!(
+            tries(Pkcs11TokenFlags::USER_PIN_COUNT_LOW).ok(),
+            Some(TriesLeft::Low)
+        );
+        assert_eq!(
+            tries(Pkcs11TokenFlags::USER_PIN_COUNT_LOW | Pkcs11TokenFlags::USER_PIN_FINAL_TRY).ok(),
+            Some(TriesLeft::Exactly(1))
+        );
+        let state = login_state(&token_with(Pkcs11TokenFlags::USER_PIN_TO_BE_CHANGED))
+            .expect("a PIN to change still logs in");
+        assert!(state.must_change);
+        assert_eq!(state.pin_length, PinLengthBounds::new(4, 255));
+    }
+
+    /// A locked PIN or a token with none is refused before anything is
+    /// asked.
+    #[test]
+    fn a_locked_or_missing_pin_is_refused_before_the_prompt() {
+        assert!(matches!(
+            login_state(&token_with(Pkcs11TokenFlags::USER_PIN_LOCKED)),
+            Err(BackendError::PinBlocked)
+        ));
+        let mut token = token_with(Pkcs11TokenFlags::empty());
+        token.flags = Pkcs11TokenFlags::TOKEN_INITIALIZED;
+        assert!(matches!(
+            login_state(&token),
+            Err(BackendError::UserPinNotInitialized)
+        ));
     }
 
     /// A vendor mechanism has no name to give, and its value identifies it.

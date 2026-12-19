@@ -5,7 +5,10 @@ use rite_runtime::{
     Action, ActionError, ArtifactValue, HandlerContext, Icon, Reporter, StepInfo, StepResult,
     parse_params,
 };
-use rite_sdk::{AccessAxis, AccessPolicy, Backend, KeyAlgorithm, KeyMetadata, KeyPolicy, KeySpec};
+use rite_sdk::{
+    AccessAxis, AccessPolicy, Backend, KeyAlgorithm, KeyId, KeyMetadata, KeyPolicy,
+    KeySecurityAttributes, KeySpec,
+};
 use serde_json::json;
 
 use rite_model::params::GenerateKeyParams;
@@ -79,7 +82,10 @@ impl Action for GenerateKeyAction {
         };
         let spec = KeySpec {
             algorithm: key_algorithm,
-            label: format!("key-{}", step.id_str()),
+            label: typed
+                .label
+                .clone()
+                .unwrap_or_else(|| GenerateKeyParams::default_label(step.id_str())),
             policy: policy.clone(),
             location_hint: typed.slot.clone(),
         };
@@ -98,6 +104,8 @@ impl Action for GenerateKeyAction {
             }
         };
 
+        let token_attributes = token_attributes(backend, &metadata.key_id, reporter)?;
+
         let public_key_fingerprint = metadata
             .public_key
             .as_ref()
@@ -114,7 +122,12 @@ impl Action for GenerateKeyAction {
         reporter.backend_operation(
             "generate_key",
             requested(&typed, &policy),
-            produced(&metadata, public_key_fingerprint.as_deref(), access),
+            produced(
+                &metadata,
+                public_key_fingerprint.as_deref(),
+                access,
+                token_attributes.as_ref(),
+            ),
             public_key_fingerprint,
         )?;
         if let Some(reported) = access {
@@ -138,6 +151,29 @@ impl Action for GenerateKeyAction {
     }
 }
 
+/// What a PKCS#11 token says of the key it made: its `CKA_ID`, that it
+/// made it, that it never left. `None` on another backend. Read after the
+/// key exists, so a failed read leaves the record without it.
+fn token_attributes(
+    backend: &mut dyn Backend,
+    key_id: &KeyId,
+    reporter: &mut Reporter<'_>,
+) -> Result<Option<KeySecurityAttributes>, ActionError> {
+    let Some(token) = backend.as_pkcs11_mut() else {
+        return Ok(None);
+    };
+    match token.key_security_attributes(key_id) {
+        Ok(attributes) => Ok(Some(attributes)),
+        Err(error) => {
+            reporter.log(
+                Icon::Warning,
+                format!("The token did not report the key's attributes: {error}"),
+            )?;
+            Ok(None)
+        }
+    }
+}
+
 /// What the ceremony asked this step for.
 ///
 /// The policy is recorded whether or not the ceremony declared one: an auditor
@@ -147,6 +183,9 @@ fn requested(typed: &GenerateKeyParams, policy: &KeyPolicy) -> serde_json::Value
     inputs.insert("algorithm".to_string(), typed.algorithm.as_str().into());
     if let Some(slot) = &typed.slot {
         inputs.insert("slot".to_string(), slot.clone().into());
+    }
+    if let Some(label) = &typed.label {
+        inputs.insert("label".to_string(), label.clone().into());
     }
     inputs.insert("policy".to_string(), crate::params::policy_json(policy));
     json!(inputs)
@@ -161,6 +200,7 @@ fn produced(
     metadata: &KeyMetadata,
     public_key_fingerprint: Option<&str>,
     access: Option<AccessPolicy>,
+    token_attributes: Option<&KeySecurityAttributes>,
 ) -> serde_json::Value {
     let mut outputs = serde_json::Map::new();
     outputs.insert("key_id".to_string(), metadata.key_id.as_str().into());
@@ -172,6 +212,12 @@ fn produced(
     }
     if let Some(access) = access {
         outputs.insert("access".to_string(), json!(access));
+    }
+    if let Some(attributes) = token_attributes {
+        outputs.insert(
+            "token_attributes".to_string(),
+            crate::params::token_attributes_json(attributes),
+        );
     }
     json!(outputs)
 }
@@ -226,6 +272,18 @@ mod tests {
         backend: &mut dyn Backend,
         policy: &serde_json::Value,
     ) -> Result<(serde_json::Value, serde_json::Value), ActionError> {
+        generate_with(
+            backend,
+            &json!({"algorithm": "ECDSA-P256", "slot": "9c", "policy": policy}),
+        )
+    }
+
+    /// Run a `generate_key` step with `params` on `backend`, and return the
+    /// run's error or its `generate_key` record.
+    fn generate_with(
+        backend: &mut dyn Backend,
+        params: &serde_json::Value,
+    ) -> Result<(serde_json::Value, serde_json::Value), ActionError> {
         let mut harness = ReporterHarness::new();
         let state = ExecutionState::new(HashMap::new(), HashMap::new(), HashMap::new(), false);
         let step = StepInfo::new(
@@ -237,13 +295,7 @@ mod tests {
         );
         let ctx = state.handler_context();
         let mut reporter = harness.reporter(step.id.clone());
-        GenerateKeyAction.execute(
-            &step,
-            &ctx,
-            &json!({"algorithm": "ECDSA-P256", "slot": "9c", "policy": policy}),
-            &mut reporter,
-            Some(backend),
-        )?;
+        GenerateKeyAction.execute(&step, &ctx, params, &mut reporter, Some(backend))?;
         Ok(harness
             .facts()
             .iter()
@@ -276,6 +328,21 @@ mod tests {
         let (_, outputs) = generate(&mut mock, &json!({})).unwrap();
         // Slot 9C's default PIN policy is `always`.
         assert_eq!(outputs["access"]["authentication"], "per_use");
+    }
+
+    /// A declared label is the one the device is asked for, and the record
+    /// says so; without one the record names none.
+    #[test]
+    fn a_declared_label_is_asked_for_and_recorded() {
+        let mut mock = MockBackend::new("token".to_string(), "seed".to_string());
+        let (inputs, _) = generate_with(
+            &mut mock,
+            &json!({"algorithm": "ECDSA-P256", "label": "root-ca-2026"}),
+        )
+        .unwrap();
+        assert_eq!(inputs["label"], "root-ca-2026");
+        let (inputs, _) = generate_with(&mut mock, &json!({"algorithm": "ECDSA-P256"})).unwrap();
+        assert!(inputs.get("label").is_none(), "{inputs}");
     }
 
     /// A device that reports another value than the one asked for fails

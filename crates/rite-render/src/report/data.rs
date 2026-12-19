@@ -112,6 +112,8 @@ pub struct ReportBackend {
     pub provider: String,
     /// Identity reported by the backend (serial, firmware, software version).
     pub identity: String,
+    /// Whether a PKCS#11 token's slot claims to be hardware.
+    pub hardware_slot: Option<bool>,
 }
 
 /// How a key in the report's key inventory entered the ceremony.
@@ -611,6 +613,7 @@ impl Builder {
                     name: name.clone(),
                     provider: provider.clone(),
                     identity: identity.clone(),
+                    hardware_slot: fact.claims_hardware_slot(),
                 });
             }
             StepFact::KeyBound {

@@ -1,0 +1,152 @@
+version: "0.3"
+name: "Root CA on a PKCS#11 token"
+description: |
+  Generate a P-384 root CA key and a P-256 subordinate CA key on a PKCS#11
+  token. Issue the root's self-signed certificate and the subordinate CA's
+  certificate, signing both on the token. Sign a manifest with the subordinate
+  CA key, then verify its signature in software against the subordinate
+  certificate.
+
+  The token is SoftHSM, initialized before the ceremony with:
+
+    softhsm2-util --init-token --free --label rite-root-ca --so-pin 1234 --pin 1234
+
+  `module` is the Homebrew path on macOS. Elsewhere, set the module with
+  `--backend-module hsm=<path>`.
+
+backends:
+  hsm:
+    provider: pkcs11
+    module: "/opt/homebrew/lib/softhsm/libsofthsm2.so"
+    token_label: rite-root-ca
+  openssl:
+    provider: openssl
+
+credentials:
+  hsm_pin:
+    title: "Token user PIN"
+    backend: hsm
+    grants: user
+    source: entered
+    description: "The user PIN set when the token was initialized."
+
+materials:
+  manifest:
+    type: bytes
+    path: "test_data/manifest.txt"
+    description: "A file the subordinate CA signs, to show its key works."
+
+output:
+  root_ca_cert:
+    type: certificate
+    description: "Self-signed root CA certificate"
+  sub_ca_cert:
+    type: certificate
+    description: "Subordinate CA certificate, issued by the root"
+  manifest_signature:
+    type: signature
+    description: "The subordinate CA's signature over the manifest"
+
+roles:
+  crypto_officer:
+    name: "Crypto Officer"
+    person: "Alice Smith"
+  witness:
+    person: "Bob Jones"
+
+sections:
+  login:
+    name: "Token Login"
+    role: ${role.crypto_officer}
+    steps:
+      unlock:
+        action: authenticate
+        backend: hsm
+        reads:
+          credential: ${credential.hsm_pin}
+        with:
+          message: "Enter the token's user PIN."
+
+  root:
+    name: "Root CA"
+    role: ${role.crypto_officer}
+    steps:
+      generate_root_key:
+        action: generate_key
+        backend: hsm
+        with:
+          algorithm: ECDSA-P384
+          label: root-ca-2026
+        creates: root_ca_key
+        description: "Generate the root CA key pair on the token."
+      generate_root_csr:
+        action: generate_csr
+        backend: hsm
+        reads:
+          signing_key: ${artifact.root_ca_key}
+        with:
+          subject: "CN=Example Root CA,O=Example Org,C=CH"
+        creates: root_ca_csr
+      issue_root_cert:
+        action: issue_certificate
+        backend: hsm
+        reads:
+          signing_key: ${artifact.root_ca_key}
+          csr: ${artifact.root_ca_csr}
+        with:
+          profile: root_ca
+          validity_days: 7300
+        creates: root_ca_cert
+
+  subordinate:
+    name: "Subordinate CA"
+    role: ${role.crypto_officer}
+    steps:
+      generate_sub_key:
+        action: generate_key
+        backend: hsm
+        with:
+          algorithm: ECDSA-P256
+          label: sub-ca-2026
+        creates: sub_ca_key
+      generate_sub_csr:
+        action: generate_csr
+        backend: hsm
+        reads:
+          signing_key: ${artifact.sub_ca_key}
+        with:
+          subject: "CN=Example Sub CA,O=Example Org,C=CH"
+        creates: sub_ca_csr
+      issue_sub_cert:
+        action: issue_certificate
+        backend: hsm
+        reads:
+          signing_key: ${artifact.root_ca_key}
+          csr: ${artifact.sub_ca_csr}
+          issuer_cert: ${artifact.root_ca_cert}
+        with:
+          profile: sub_ca
+          validity_days: 3650
+        creates: sub_ca_cert
+      sign_manifest:
+        action: sign_data
+        backend: hsm
+        reads:
+          key: ${artifact.sub_ca_key}
+          data: ${artifact.manifest}
+        creates: manifest_signature
+      verify_manifest:
+        action: verify_signature
+        reads:
+          signature: ${artifact.manifest_signature}
+          data: ${artifact.manifest}
+          key: ${artifact.sub_ca_cert}
+
+  attestation:
+    name: "Witness Attestation"
+    steps:
+      witness_attest:
+        action: attest
+        role: ${role.witness}
+        with:
+          statement: "I witnessed the CA key pairs generated on the token and the certificates issued."

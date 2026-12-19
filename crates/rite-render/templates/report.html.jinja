@@ -82,7 +82,7 @@
       <thead><tr><th>Backend</th><th>Provider</th><th>Reported Identity</th></tr></thead>
       <tbody>
 {%- for b in report.backends %}
-        <tr><td><strong>{{ b.name }}</strong></td><td><span class="item-kind">{{ b.provider }}</span></td><td><code class="digest">{{ b.identity }}</code></td></tr>
+        <tr><td><strong>{{ b.name }}</strong></td><td><span class="item-kind">{{ b.provider }}</span></td><td><code class="digest">{{ b.identity }}</code>{% if b.no_hardware_claim %}<br><span class="meta-muted">The slot does not claim to be hardware, so the key attributes may describe a software token. Check the module digest.</span>{% endif %}</td></tr>
 {%- endfor %}
       </tbody>
     </table>

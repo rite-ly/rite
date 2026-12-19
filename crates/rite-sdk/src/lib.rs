@@ -41,13 +41,15 @@ pub use attestation::{
 };
 pub use capability::Capability;
 pub use digest::{DigestFormatError, Sha256Digest};
-pub use key_material::{CertificateDer, EcCurve, EcPoint, PublicKeyDer, csr_from_file};
+pub use key_material::{
+    CertificateDer, EcCurve, EcPoint, PublicKeyDer, csr_from_file, rsa_algorithm_of_modulus,
+};
 
 pub use backend::{
     AttestationBackend, Backend, BackendError, CertStoreBackend, KeyAgreementBackend,
-    KeyDecryptBackend, KeyStoreBackend, KeyTransportBackend, PivBackend, Pkcs11AdminBackend,
-    Pkcs11Backend, RandomBackend, Retriability, SignBackend, TpmBackend, VerifyBackend,
-    YubikeyBackend, lock_device,
+    KeyDecryptBackend, KeyStoreBackend, KeyTransportBackend, LoginBackend, PivBackend,
+    Pkcs11AdminBackend, Pkcs11Backend, RandomBackend, Retriability, SignBackend, TpmBackend,
+    VerifyBackend, YubikeyBackend, lock_device,
 };
 
 pub use types::{
@@ -55,9 +57,10 @@ pub use types::{
     CertificateFingerprint, DataKey, DeviceInfo, DeviceSerial, EncryptedData, FromCmsError,
     IncoherentContainer, InvalidSerial, KeyAlgorithm, KeyCheckValue, KeyDeletion, KeyFingerprint,
     KeyId, KeyMetadata, KeyPolicy, KeyProtection, KeySecurityAttributes, KeySpec, KeyUsages,
-    ManagementKey, ManagementKeyAlgorithm, ManagementSession, Oid, ParseError, PcrValue,
-    PinDefaults, PinLengthBounds, PivDeviceInfo, PivKeyOrigin, PivPinPolicy, PivSlot, PivSlotInfo,
-    PivTouchPolicy, Pkcs11Mechanism, Pkcs11TokenFlags, Pkcs11TokenInfo, Provider,
-    RecipientInfoKind, Rfc5280KeyId, Rfc7093KeyId, SecretKeyValue, SignAlgorithm, TpmInfo,
-    UnkeptOnPiv, WrapDescription, WrapScheme, WrappedKey, YubikeySlotMetadata, oid,
+    LoginReport, LoginState, ManagementKey, ManagementKeyAlgorithm, ManagementSession, Oid,
+    ParseError, PcrValue, PinDefaults, PinLengthBounds, PivDeviceInfo, PivKeyOrigin, PivPinPolicy,
+    PivSlot, PivSlotInfo, PivTouchPolicy, Pkcs11Mechanism, Pkcs11TokenFlags, Pkcs11TokenInfo,
+    Presented, Provider, RecipientInfoKind, Rfc5280KeyId, Rfc7093KeyId, SecretKeyValue,
+    SignAlgorithm, TpmInfo, TriesLeft, UnkeptOnPiv, WrapDescription, WrapScheme, WrappedKey,
+    YubikeySlotMetadata, oid,
 };

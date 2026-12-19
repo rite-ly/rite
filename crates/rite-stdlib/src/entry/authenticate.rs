@@ -10,21 +10,25 @@ use rite_runtime::{
     Action, ActionError, HandlerContext, Icon, Reporter, Response, StepInfo, StepResult,
     parse_params, resolve_artifact_bytes,
 };
-use rite_sdk::{Backend, ManagementKey, PinDefaults, PivBackend, YubikeyBackend};
-use secrecy::ExposeSecret;
+use rite_sdk::{
+    Backend, LoginState, ManagementKey, PinDefaults, PinLengthBounds, Presented, TriesLeft,
+    YubikeyBackend,
+};
+use secrecy::{ExposeSecret, SecretString};
 use serde_json::json;
 
 /// Open a session on a backend with one of its credentials.
 ///
-/// A user credential is a PIV PIN its holder types. The device stays
-/// unlocked for later steps on the same backend until the run ends, the
-/// device is reset or removed, or a key whose PIN policy is `always` is used
-/// once. An admin credential is a `YubiKey`'s management key: the factory
-/// default, a value held in an artifact, or one the card releases after the
-/// PIN, which then unlocks the device too. The transcript records the
-/// credential, what it grants, where its value came from, how many PIN tries
-/// the device had left, and for a management key its algorithm and whether
-/// it is still the default; never a value or its length.
+/// A user credential is a PIN its holder types: a PIV card's, or a PKCS#11
+/// token's user PIN. The device stays unlocked for later steps on the same
+/// backend until the run ends, the device is reset or removed, or a PIV key
+/// whose PIN policy is `always` is used once. An admin credential is a
+/// `YubiKey`'s management key: the factory default, a value held in an
+/// artifact, or one the card releases after the PIN, which then unlocks the
+/// device too. The transcript records the credential, what it grants, where
+/// its value came from, how many PIN tries the device had left where it
+/// says, and for a management key its algorithm and whether it is still the
+/// default; never a value or its length.
 pub struct AuthenticateAction;
 
 impl Action for AuthenticateAction {
@@ -164,22 +168,38 @@ fn recorded(credential: &Credential) -> serde_json::Map<String, serde_json::Valu
     inputs
 }
 
-/// Have the holder of a user credential type it, and record the
-/// authentication.
+/// Have the holder of a user credential type it, log in with it, and record
+/// the authentication.
 fn unlock_with_pin(
     backend: &mut dyn Backend,
     credential: &Credential,
     reporter: &mut Reporter<'_>,
 ) -> Result<(), ActionError> {
     let backend_name = backend.name().to_string();
-    let piv = backend.as_piv_mut().ok_or_else(|| {
+    let name = credential.display_name();
+    let login = backend.as_login_mut().ok_or_else(|| {
         ActionError::Failed(format!(
-            "backend '{backend_name}' takes no PIN: it is not a PIV device"
+            "backend '{backend_name}' takes no PIN: it has no user to log in as"
         ))
     })?;
-    let retries_before = enter_and_verify_pin(piv, credential.display_name(), reporter)?;
+    // Read before the PIN is asked, so a warning at the last try comes
+    // before that try is spent.
+    let state = login.login_state()?;
+    warn_of_state(state, name, reporter)?;
+    let pin = enter_pin(state.pin_length, name, reporter)?;
+    let report = login.login(Presented::Secret(pin.expose_secret().as_bytes()))?;
+    reporter.log(Icon::Checkmark, "PIN verified")?;
+
     let mut inputs = recorded(credential);
-    inputs.insert("retries_before".into(), json!(retries_before));
+    match state.tries {
+        TriesLeft::Exactly(retries) => {
+            inputs.insert("retries_before".into(), json!(retries));
+        }
+        TriesLeft::Low => {
+            inputs.insert("retries_low".into(), json!(true));
+        }
+        TriesLeft::Unknown => {}
+    }
     // The PIN is verified by now: a card that cannot say whether it is the
     // factory value has not failed the step.
     let defaults = match backend
@@ -196,8 +216,11 @@ fn unlock_with_pin(
             PinDefaults::default()
         }
     };
-    warn_of_defaults(defaults, credential.display_name(), reporter)?;
+    warn_of_defaults(defaults, name, reporter)?;
     let mut outputs = serde_json::Map::new();
+    if let Some(principal) = report.principal {
+        outputs.insert("principal".into(), principal.into());
+    }
     if let Some(pin) = defaults.pin {
         outputs.insert("pin_is_default".into(), pin.into());
     }
@@ -205,6 +228,39 @@ fn unlock_with_pin(
         outputs.insert("puk_is_default".into(), puk.into());
     }
     reporter.backend_operation("authenticate", inputs.into(), outputs.into(), None)?;
+    Ok(())
+}
+
+/// Warn of what the device says of its PIN before it is entered: a last try,
+/// a wrong entry since the last login, a PIN it wants changed.
+fn warn_of_state(
+    state: LoginState,
+    name: &str,
+    reporter: &mut Reporter<'_>,
+) -> Result<(), ActionError> {
+    // 0 comes only from a card that reads a verified PIN so; a blocked PIN
+    // is `PinBlocked` from `login_state`.
+    match state.tries {
+        TriesLeft::Exactly(1) => reporter.log(
+            Icon::Warning,
+            "Only 1 PIN attempt remaining. The device locks the PIN on failure.",
+        )?,
+        TriesLeft::Low => reporter.log(
+            Icon::Warning,
+            "The device reports a low PIN retry count after a wrong PIN, but not how many \
+             tries remain.",
+        )?,
+        TriesLeft::Exactly(_) | TriesLeft::Unknown => {}
+    }
+    if state.must_change {
+        reporter.log(
+            Icon::Warning,
+            format!(
+                "The device requires '{name}' to be changed before use and may refuse login \
+                 until the PIN is changed."
+            ),
+        )?;
+    }
     Ok(())
 }
 
@@ -262,65 +318,53 @@ fn open_admin_session(
     Ok(())
 }
 
-/// Ask for the device's PIN and have the device verify it, returning how many tries the device had left before this entry.
+/// Ask for the device's PIN until one of a length it accepts is entered.
 ///
-/// The retry count is read before the PIN is sent, so the warning at one
-/// try left comes before that try is spent.
-///
-/// # Errors
-///
-/// The backend's errors: `PinFailed` with the tries left for a wrong PIN,
-/// `PinBlocked` once none are. A PIN of the wrong length is asked again
-/// before anything reaches the device, so it costs no try.
-fn enter_and_verify_pin(
-    piv: &mut dyn PivBackend,
+/// The length is checked here so a slip costs a retype rather than one of
+/// the device's few tries. The prompt counts characters and the device
+/// counts bytes, so a PIN with a character outside ASCII can pass the one
+/// and fail the other: it is asked again.
+fn enter_pin(
+    bounds: Option<PinLengthBounds>,
     name: &str,
     reporter: &mut Reporter<'_>,
-) -> Result<u32, ActionError> {
-    let retries = piv.pin_retries()?;
-    // 0 comes only from a card that reads a verified PIN so; a blocked PIN
-    // is `PinBlocked` from `pin_retries`.
-    if retries == 1 {
-        reporter.log(
-            Icon::Warning,
-            "Only 1 PIN attempt remaining. Card will lock on failure.",
-        )?;
-    }
-
-    // Six to eight bytes, which is what SP 800-73 gives a PIV PIN and what
-    // the card will refuse otherwise. Checked here so a slip costs a retype
-    // rather than one of the card's few attempts. The prompt counts
-    // characters and the card counts bytes, so a PIN with a character
-    // outside ASCII can pass the one and fail the other: it is asked again.
-    let pin = loop {
+) -> Result<SecretString, ActionError> {
+    let label = match bounds {
+        Some(bounds) => format!(
+            "Enter the PIN of '{name}' ({} to {} characters)",
+            bounds.min(),
+            bounds.max()
+        ),
+        None => format!("Enter the PIN of '{name}'"),
+    };
+    loop {
         let response = reporter.prompt(&Prompt::Secret {
-            label: format!("Enter the PIN of '{name}' (6 to 8 characters)"),
+            label: label.clone(),
             validator: ValidatorSpec::Format {
                 format: Format::Text,
-                min_length: Some(6),
-                max_length: Some(8),
+                min_length: Some(bounds.map_or(1, PinLengthBounds::min)),
+                max_length: bounds.map(PinLengthBounds::max),
             },
         })?;
         let Response::Secret(pin) = response else {
             return Err(ActionError::Failed(
-                "expected a secret response for the PIV PIN".to_string(),
+                "expected a secret response for the PIN".to_string(),
             ));
         };
         let length = pin.expose_secret().len();
-        if (6..=8).contains(&length) {
-            break pin;
-        }
+        let Some(bounds) = bounds.filter(|bounds| !bounds.contains(length)) else {
+            return Ok(pin);
+        };
         reporter.log(
             Icon::Warning,
             format!(
-                "The PIN is {length} bytes and a PIV PIN is 6 to 8; nothing was sent to \
-                 the card. Enter it again."
+                "The PIN is {length} bytes, but the device accepts {} to {} bytes. Nothing \
+                 was sent to the device. Enter the PIN again.",
+                bounds.min(),
+                bounds.max()
             ),
         )?;
-    };
-    piv.verify_pin(pin.expose_secret().as_bytes())?;
-    reporter.log(Icon::Checkmark, "PIN verified")?;
-    Ok(retries)
+    }
 }
 
 #[cfg(test)]
@@ -332,8 +376,8 @@ mod tests {
     use rite_runtime::ArtifactValue;
     use rite_runtime::test_support::ReporterHarness;
     use rite_sdk::{
-        BackendError, ManagementKeyAlgorithm, ManagementSession, PivBackend, PivDeviceInfo,
-        PivSlotInfo,
+        BackendError, LoginBackend, LoginReport, ManagementKeyAlgorithm, ManagementSession,
+        PivBackend, PivDeviceInfo, PivSlotInfo,
     };
     use secrecy::SecretBox;
     use secrecy::SecretString;
@@ -375,7 +419,21 @@ mod tests {
         fn fingerprint(&self) -> String {
             "stub".to_string()
         }
-        rite_sdk::backend_capabilities!(as_piv_mut: PivBackend, as_yubikey_mut: YubikeyBackend);
+        rite_sdk::backend_capabilities!(
+            as_login_mut: LoginBackend,
+            as_piv_mut: PivBackend,
+            as_yubikey_mut: YubikeyBackend,
+        );
+    }
+
+    impl LoginBackend for Card {
+        fn login_state(&mut self) -> Result<LoginState, BackendError> {
+            Ok(LoginState::piv(self.pin_retries()?))
+        }
+        fn login(&mut self, presented: Presented<'_>) -> Result<LoginReport, BackendError> {
+            self.verify_pin(presented.secret()?)?;
+            Ok(LoginReport::default())
+        }
     }
 
     impl YubikeyBackend for Card {
@@ -757,6 +815,126 @@ mod tests {
         assert!(error.to_string().contains("does not support"), "{error}");
         assert_eq!(card.sent, 0);
         assert_eq!(card.admin, None);
+    }
+
+    /// A PKCS#11 token: a user PIN of 4 to 255 bytes, a count it does not
+    /// give, and a login it refuses once one is open.
+    struct Token {
+        tries: TriesLeft,
+        logged_in: bool,
+        principal: Option<String>,
+    }
+
+    impl Token {
+        fn new(tries: TriesLeft) -> Self {
+            Self {
+                tries,
+                logged_in: false,
+                principal: None,
+            }
+        }
+    }
+
+    impl Backend for Token {
+        fn name(&self) -> &'static str {
+            "token"
+        }
+        fn provider(&self) -> &'static str {
+            "stub"
+        }
+        fn fingerprint(&self) -> String {
+            "stub".to_string()
+        }
+        rite_sdk::backend_capabilities!(as_login_mut: LoginBackend);
+    }
+
+    impl LoginBackend for Token {
+        fn login_state(&mut self) -> Result<LoginState, BackendError> {
+            Ok(LoginState {
+                pin_length: PinLengthBounds::new(4, 255),
+                tries: self.tries,
+                must_change: false,
+            })
+        }
+        fn login(&mut self, presented: Presented<'_>) -> Result<LoginReport, BackendError> {
+            if self.logged_in {
+                return Err(BackendError::AlreadyLoggedIn);
+            }
+            if presented.secret()? != b"1234" {
+                return Err(BackendError::PinFailed(None));
+            }
+            self.logged_in = true;
+            Ok(LoginReport {
+                principal: self.principal.clone(),
+            })
+        }
+    }
+
+    /// A token's own bounds replace a PIV card's, and the transcript says
+    /// what the token said of its tries, which is no count.
+    #[test]
+    fn a_token_takes_a_pin_of_its_own_length_and_records_no_count() {
+        let mut token = Token::new(TriesLeft::Unknown);
+        let mut harness = ReporterHarness::new();
+        run(&mut token, "1234", &mut harness).expect("a 4-byte PIN logs in");
+        assert!(token.logged_in);
+        let [(inputs, outputs)] = operations(&harness).try_into().expect("one operation");
+        assert_eq!(
+            inputs,
+            json!({"credential": "card_pin", "grants": "user", "source": "entered"})
+        );
+        assert_eq!(outputs, json!({}));
+    }
+
+    /// A token that saw a wrong PIN says only that tries are low: the
+    /// operator is warned, and the record says so.
+    #[test]
+    fn a_low_count_is_warned_and_recorded() {
+        let mut token = Token::new(TriesLeft::Low);
+        let mut harness = ReporterHarness::new();
+        run(&mut token, "1234", &mut harness).expect("the right PIN logs in");
+        let logged = harness.logged().join("\n");
+        assert!(logged.contains("low PIN retry count"), "{logged}");
+        let [(inputs, _)] = operations(&harness).try_into().expect("one operation");
+        assert_eq!(inputs.get("retries_low"), Some(&json!(true)));
+        assert_eq!(inputs.get("retries_before"), None);
+    }
+
+    /// A token's final try is a count of one, warned as a card's is.
+    #[test]
+    fn a_final_try_is_warned() {
+        let mut token = Token::new(TriesLeft::Exactly(1));
+        let mut harness = ReporterHarness::new();
+        run(&mut token, "1234", &mut harness).expect("the right PIN logs in");
+        let logged = harness.logged().join("\n");
+        assert!(logged.contains("Only 1 PIN attempt remaining"), "{logged}");
+    }
+
+    /// A device that names who logged in has it recorded.
+    #[test]
+    fn a_principal_the_device_names_is_recorded() {
+        let mut token = Token::new(TriesLeft::Unknown);
+        token.principal = Some("ceremony-operator".to_string());
+        let mut harness = ReporterHarness::new();
+        run(&mut token, "1234", &mut harness).expect("the right PIN logs in");
+        let [(_, outputs)] = operations(&harness).try_into().expect("one operation");
+        assert_eq!(outputs, json!({"principal": "ceremony-operator"}));
+    }
+
+    /// A second login checked nothing, so the step fails and records no
+    /// authentication.
+    #[test]
+    fn a_login_the_device_did_not_check_fails_the_step() {
+        let mut token = Token::new(TriesLeft::Unknown);
+        token.logged_in = true;
+        let mut harness = ReporterHarness::new();
+        let error = run(&mut token, "0000", &mut harness).unwrap_err();
+        assert!(
+            matches!(error, ActionError::Backend(BackendError::AlreadyLoggedIn)),
+            "{error:?}"
+        );
+        assert!(!error.retriability().is_retriable());
+        assert!(operations(&harness).is_empty());
     }
 
     #[test]

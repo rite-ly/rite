@@ -1477,12 +1477,23 @@
                 }
               ]
             },
+            "label": {
+              "description": "The name the key gets on a `pkcs11` backend, its `CKA_LABEL`. Required there. The token refuses a label already used by one of its keys. Other backends refuse this field.",
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "$ref": "#/$defs/Expression"
+                }
+              ]
+            },
             "policy": {
               "description": "The key's permitted operations and whether it can be exported from the backend. A key used by a later `wrap_key` step must be extractable.",
               "$ref": "#/$defs/GenerateKeyPolicyParams"
             },
             "slot": {
-              "description": "A backend-specific location for the key, such as a PIV slot or PKCS#11 slot. The software backend ignores this field.",
+              "description": "The PIV slot the key goes into, such as `9c`, on a `yubikey` backend. Other backends refuse this field.",
               "anyOf": [
                 {
                   "type": "string"

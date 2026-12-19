@@ -24,7 +24,7 @@ use rite_model::{
     SymbolTable,
 };
 use rite_sdk::{Capability, KeyAlgorithm};
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 /// Schema versions this resolver understands.
 ///
@@ -99,6 +99,8 @@ pub(crate) fn resolve_ceremony(
     ctx.check_access_policies(&execution_plan, &ceremony.backends);
     ctx.check_piv_key_policies(&execution_plan, &ceremony.backends);
     ctx.check_backend_capabilities(&execution_plan, &ceremony.backends);
+    ctx.check_key_names(&execution_plan, &ceremony.backends);
+    ctx.check_shared_tokens(&ceremony.backends);
     ctx.check_reads_after_deletion(&execution_plan);
     ctx.check_attestations_verified(&execution_plan);
     ctx.validate_output_kinds(&execution_plan);
@@ -1319,6 +1321,107 @@ impl ResolveContext {
         })
     }
 
+    /// Where a generated key goes, as its backend names keys: a `slot` only
+    /// on a device with slots, a `label` only on one that keeps it, and
+    /// always there. A token refuses a label it already holds, from an
+    /// earlier step or a key the ceremony says it holds. Labels given by an
+    /// expression are left to the token.
+    fn check_key_names(
+        &mut self,
+        execution_plan: &[Step],
+        backends: &HashMap<String, rite_sdk::BackendConfig>,
+    ) {
+        // Labels taken on each backend that keeps them, with what took them.
+        let mut taken: HashMap<(String, String), String> = HashMap::new();
+        for (id, material) in self.materials.iter() {
+            if let MaterialKind::BackendKey(key) = &material.kind
+                && backends
+                    .get(&key.backend)
+                    .is_some_and(|config| config.provider.takes_label())
+            {
+                taken.insert(
+                    (key.backend.clone(), key.key_id.as_str().to_string()),
+                    format!("material '{id}'"),
+                );
+            }
+        }
+        for step in execution_plan {
+            if step.action != ActionType::GenerateKey {
+                continue;
+            }
+            let Some(backend) = step.backend.as_deref() else {
+                continue;
+            };
+            let Some(provider) = backends.get(backend).map(|config| config.provider) else {
+                continue;
+            };
+            if step.with.get("slot").is_some() && !provider.takes_slot() {
+                self.errors.push(ResolveError::SlotRefused {
+                    step: step.id.clone(),
+                    backend: backend.to_string(),
+                    provider,
+                });
+            }
+            let Some(label) = step.with.get("label") else {
+                if provider.needs_label() {
+                    self.errors.push(ResolveError::LabelMissing {
+                        step: step.id.clone(),
+                        backend: backend.to_string(),
+                    });
+                }
+                continue;
+            };
+            if !provider.takes_label() {
+                self.errors.push(ResolveError::LabelRefused {
+                    step: step.id.clone(),
+                    backend: backend.to_string(),
+                    provider,
+                });
+                continue;
+            }
+            let Some(label) = label.as_literal_string() else {
+                continue;
+            };
+            let by = format!("step '{}'", step.id);
+            if let Some(earlier) = taken.insert((backend.to_string(), label.to_string()), by) {
+                self.errors.push(ResolveError::LabelTaken {
+                    step: step.id.clone(),
+                    backend: backend.to_string(),
+                    label: label.to_string(),
+                    by: earlier,
+                });
+            }
+        }
+    }
+
+    /// Two PKCS#11 backends that name one token: the token keeps one login
+    /// for the process, so a login through either is a login through both.
+    /// A token is its module and the label and serial that pick it.
+    fn check_shared_tokens(&mut self, backends: &HashMap<String, rite_sdk::BackendConfig>) {
+        let field = |config: &rite_sdk::BackendConfig, name: &str| {
+            config.extra.get(name)?.as_str().map(str::to_string)
+        };
+        let mut names: Vec<_> = backends
+            .iter()
+            .filter(|(_, config)| config.provider == rite_sdk::Provider::Pkcs11)
+            .collect();
+        names.sort_by_key(|(name, _)| *name);
+        let mut seen = BTreeMap::new();
+        for (name, config) in names {
+            let token = (
+                field(config, "module"),
+                field(config, "token_label"),
+                field(config, "serial"),
+            );
+            if let Some(first) = seen.insert(token, name) {
+                self.errors.push(ResolveError::SharedToken {
+                    first: first.clone(),
+                    second: name.clone(),
+                });
+            }
+        }
+    }
+
     /// Refuse a step whose backend's provider lacks a capability its action
     /// needs, as `attest_key` on a backend that does not attest, and a
     /// `delete_key` or `import_key` on a provider whose key store cannot
@@ -1438,6 +1541,10 @@ impl ResolveContext {
     /// device held before the run or one a step made on it. A held key's
     /// policy may differ from its slot's default, so these are warnings; a
     /// key `generate_key` made has its slot's default.
+    ///
+    /// On a PKCS#11 token, refuses a second user login, which the token
+    /// answers without checking the PIN, and a `generate_key` before the
+    /// first: a token makes private keys for a logged-in user only.
     fn check_pin_steps(
         &mut self,
         execution_plan: &[Step],
@@ -1449,6 +1556,8 @@ impl ResolveContext {
         // the PIN policy when the step shows it.
         let mut made_on: HashMap<&str, (&str, Option<rite_sdk::PivPinPolicy>)> = HashMap::new();
         let mut unlocked: HashSet<&str> = HashSet::new();
+        // PKCS#11 backends a user login opened, with the step that did.
+        let mut logged_in: HashMap<&str, &StepId> = HashMap::new();
         // `always` keys used since their device's last PIN step.
         let mut spent: HashSet<(&str, &str)> = HashSet::new();
         for step in execution_plan {
@@ -1461,17 +1570,39 @@ impl ResolveContext {
                 // another backend.
                 // An admin credential unlocks no key, unless the PIN
                 // released it.
-                if self
-                    .authenticated_credential(step)
-                    .is_none_or(|credential| {
-                        credential.grants == rite_model::CredentialGrant::User
-                            || credential.protected_by().is_some()
-                    })
-                {
+                let credential = self.authenticated_credential(step);
+                let user = credential.is_some_and(|credential| {
+                    credential.grants == rite_model::CredentialGrant::User
+                });
+                if user || credential.is_none_or(|credential| credential.protected_by().is_some()) {
                     unlocked.insert(backend);
                     spent.retain(|(holder, _)| *holder != backend);
                 }
+                // A token stays logged in until the run ends, and answers a
+                // second login without checking its PIN.
+                if user && provider(backend) == Some(rite_sdk::Provider::Pkcs11) {
+                    if let Some(first) = logged_in.get(backend) {
+                        self.errors.push(ResolveError::SecondLogin {
+                            step: step.id.clone(),
+                            backend: backend.to_string(),
+                            first: (*first).clone(),
+                        });
+                    } else {
+                        logged_in.insert(backend, &step.id);
+                    }
+                }
                 continue;
+            }
+            if step.action == ActionType::GenerateKey
+                && let Some(backend) = on
+                && provider(backend).is_some_and(rite_model::generates_in_user_session)
+                && !unlocked.contains(backend)
+            {
+                self.errors.push(ResolveError::UserSessionRequired {
+                    step: step.id.clone(),
+                    backend: backend.to_string(),
+                    user: self.only_credential(backend, rite_model::CredentialGrant::User),
+                });
             }
             let held = held_keys_used_privately(&self.materials, step)
                 .into_iter()
@@ -1514,7 +1645,10 @@ impl ResolveContext {
                 && takes_pin(backend)
                 && step_makes(step).contains(&ArtifactKind::BackendKey)
             {
-                made_on.insert(created.as_str(), (backend, generated_pin_policy(step)));
+                made_on.insert(
+                    created.as_str(),
+                    (backend, generated_pin_policy(step, provider(backend))),
+                );
             }
         }
     }
@@ -1585,20 +1719,28 @@ impl ResolveContext {
                 });
                 continue;
             }
-            // Named when the ceremony declares exactly one.
-            let mut declared = self.credentials.iter().filter(|(_, credential)| {
-                credential.backend == backend
-                    && credential.grants == rite_model::CredentialGrant::Admin
-            });
-            let named = match (declared.next(), declared.next()) {
-                (Some((only, _)), None) => Some(only.clone()),
-                _ => None,
-            };
             self.errors.push(ResolveError::AdminSessionRequired {
                 step: step.id.clone(),
                 backend: backend.to_string(),
-                admin: named,
+                admin: self.only_credential(backend, rite_model::CredentialGrant::Admin),
             });
+        }
+    }
+
+    /// The credential of `backend` that grants `grants`, when the ceremony
+    /// declares exactly one, to name it in an error.
+    fn only_credential(
+        &self,
+        backend: &str,
+        grants: rite_model::CredentialGrant,
+    ) -> Option<CredentialId> {
+        let mut declared = self
+            .credentials
+            .iter()
+            .filter(|(_, credential)| credential.backend == backend && credential.grants == grants);
+        match (declared.next(), declared.next()) {
+            (Some((only, _)), None) => Some(only.clone()),
+            _ => None,
         }
     }
 
@@ -1954,15 +2096,22 @@ fn access_by_expression(step: &Step) -> Option<&'static str> {
         .map(rite_sdk::AccessAxis::as_str)
 }
 
-/// The PIN policy of the key a `generate_key` step makes on a PIV device:
-/// the declared `authentication`, or else its slot's default. `None` for
-/// another action, or a slot given by an expression.
-fn generated_pin_policy(step: &Step) -> Option<rite_sdk::PivPinPolicy> {
+/// The PIN policy of the key a `generate_key` step makes on a device of
+/// `provider` that takes a PIN: the declared `authentication`, or else the
+/// device's default, a PKCS#11 login or a PIV slot's. `None` for another
+/// action, or a slot given by an expression.
+fn generated_pin_policy(
+    step: &Step,
+    provider: Option<rite_sdk::Provider>,
+) -> Option<rite_sdk::PivPinPolicy> {
     if step.action != ActionType::GenerateKey {
         return None;
     }
     if let Some(declared) = declared_access(step).authentication {
         return declared.to_pin_policy();
+    }
+    if provider == Some(rite_sdk::Provider::Pkcs11) {
+        return Some(rite_sdk::PivPinPolicy::Once);
     }
     let slot = match step.with.get("slot") {
         None => rite_sdk::PivSlot::GENERATE_DEFAULT,
@@ -3018,8 +3167,8 @@ sections:
         assert_eq!(
             schema_messages(&result.errors, "gen"),
             [
-                "action 'generate_key' has no 'algorythm' parameter. Accepted: algorithm, policy, \
-                 slot"
+                "action 'generate_key' has no 'algorythm' parameter. Accepted: algorithm, label, \
+                 policy, slot"
             ],
             "{:?}",
             result.errors

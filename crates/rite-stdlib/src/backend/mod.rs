@@ -290,6 +290,20 @@ fn mock_held_keys(config: &BackendConfig) -> Result<Vec<(KeyId, KeyAlgorithm)>, 
         .collect())
 }
 
+/// The provider a mock stands in for: `rehearses`, which `rite run --dry-run`
+/// writes for every backend it routes through the mock.
+fn mock_rehearses(config: &BackendConfig) -> Result<Option<Provider>, BackendError> {
+    config
+        .extra
+        .get("rehearses")
+        .map(|provider| {
+            serde_json::from_value(provider.clone()).map_err(|e| {
+                BackendError::Configuration(format!("a mock's 'rehearses' is a provider: {e}"))
+            })
+        })
+        .transpose()
+}
+
 /// Create a backend by provider and config.
 ///
 /// A provider this build lacks is a configuration error naming the feature
@@ -312,9 +326,11 @@ pub fn create_backend(
                 .unwrap_or("")
                 .to_string();
             let held = mock_held_keys(config)?;
-            Ok(Box::new(
-                MockBackend::new(name, seed).with_held_keys(&held)?,
-            ))
+            let mut mock = MockBackend::new(name, seed).with_held_keys(&held)?;
+            if let Some(provider) = mock_rehearses(config)? {
+                mock = mock.rehearsing(provider);
+            }
+            Ok(Box::new(mock))
         }
         Provider::Openssl => {
             #[cfg(feature = "openssl")]

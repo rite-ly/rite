@@ -6,11 +6,11 @@ as two opt-in crates and a set of ceremony actions in `rite-stdlib`.
 
 ## Crates and features
 
-| Crate          | Provider string | Capabilities                                                              |
-|----------------|-----------------|---------------------------------------------------------------------------|
-| `rite-piv`     | `piv`           | `KeyStore`, `Sign`, `KeyAgreement`, `KeyDecrypt`, `CertStore`, `Piv`      |
-| `rite-yubikey` | `yubikey`       | the above plus `Attest` and `Yubikey`                                     |
-| `rite-pkcs11`  | `pkcs11`        | `Pkcs11`                                                                  |
+| Crate          | Provider string | Capabilities                                                                |
+|----------------|-----------------|-----------------------------------------------------------------------------|
+| `rite-piv`     | `piv`           | `KeyStore`, `Sign`, `KeyAgreement`, `KeyDecrypt`, `CertStore`, `Login`, `Piv` |
+| `rite-yubikey` | `yubikey`       | the above plus `Attest` and `Yubikey`                                       |
+| `rite-pkcs11`  | `pkcs11`        | `KeyStore`, `Sign`, `Login`, `Pkcs11`                                       |
 
 `Provider::capabilities` in `rite-sdk` holds this list, and `rite check` reads it:
 a step whose action needs a capability its backend's provider lacks is refused
@@ -43,7 +43,7 @@ binary are built.
 | Action                 | Feature       | Backend capability used                  | Produces      |
 |------------------------|---------------|------------------------------------------|---------------|
 | `piv_read_certificate` | `piv`         | `CertStoreBackend::read_cert`            | `Certificate` |
-| `authenticate`         | (none)        | `PivBackend::verify_pin`                 | nothing       |
+| `authenticate`         | (none)        | `LoginBackend::login`                    | nothing       |
 | `attest_key`           | `attestation` | `AttestationBackend::attest_key`         | `Attestation` |
 | `verify_attestation`   | `attestation`, `openssl` | none: the evidence and the roots | `key_attested` |
 
@@ -367,8 +367,9 @@ it was protected by the PIN.
 ## PKCS#11 tokens
 
 `rite-pkcs11` (provider `pkcs11`, Cargo feature `pkcs11`) reaches a token through
-the vendor's PKCS#11 module, loaded at run time. It reads the token and its keys
-(`Pkcs11Backend`); no action uses it yet. The feature is off by default and out
+the vendor's PKCS#11 module, loaded at run time. A user logs in with
+`authenticate`. The token generates, signs with, and deletes EC P-256, EC P-384,
+RSA-2048 and RSA-4096 keys, and reports their attributes (`Pkcs11Backend`). The feature is off by default and out
 of the release builds: a static musl binary cannot load a library at run time.
 
 The module path belongs to the machine, so it is not part of the ceremony's
@@ -397,6 +398,17 @@ export SOFTHSM2_CONF=/tmp/softhsm/softhsm2.conf
 softhsm2-util --init-token --slot 0 --label rite-test --so-pin 1234 --pin 1234
 SOFTHSM2_MODULE=/opt/homebrew/lib/softhsm/libsofthsm2.so \
     cargo test -p rite-pkcs11 -- --ignored --test-threads=1
+```
+
+The `rite-pkcs11` tests call the backend directly. `crates/rite/tests/hardware_pkcs11.rs`
+runs whole ceremonies on the same token, through the runtime and the actions. It runs
+the root CA example, then a ceremony that signs with a key an earlier one generated.
+OpenSSL checks the certificates and signatures. Each run deletes its keys. It writes no
+transcript, so `rite verify` is not part of it:
+
+```sh
+SOFTHSM2_MODULE=/opt/homebrew/lib/softhsm/libsofthsm2.so cargo test -p rite \
+    --features pkcs11 --test hardware_pkcs11 -- --ignored --test-threads=1
 ```
 
 ## Operations left unimplemented

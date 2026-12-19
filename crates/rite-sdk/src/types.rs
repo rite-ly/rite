@@ -1088,6 +1088,9 @@ pub struct KeySecurityAttributes {
     /// `CKA_LOCAL`: the token generated the key, rather than receiving it
     /// by import or unwrap.
     pub local: Option<bool>,
+    /// `CKA_ID` in lowercase hex, when the key has a non-empty one. Tools
+    /// pair the objects of one key by it: private, public, certificate.
+    pub object_id: Option<String>,
     /// The usages the token reports as permitted.
     pub usages: KeyUsages,
     /// The usages the token reports as refused.
@@ -2378,6 +2381,94 @@ pub struct PinDefaults {
     pub puk: Option<bool>,
 }
 
+/// What a device says of its user credential before one is presented.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LoginState {
+    /// The lengths of PIN the device accepts, or `None` when it reports none.
+    pub pin_length: Option<PinLengthBounds>,
+    /// How many wrong entries the device still accepts.
+    pub tries: TriesLeft,
+    /// Whether the device wants the credential changed before it is used
+    /// (PKCS#11 `CKF_USER_PIN_TO_BE_CHANGED`).
+    pub must_change: bool,
+}
+
+impl LoginState {
+    /// A PIV card's PIN: 6 to 8 bytes, as SP 800-73 gives it, with the
+    /// tries left the card counts.
+    #[must_use]
+    pub fn piv(retries: u32) -> Self {
+        Self {
+            pin_length: PinLengthBounds::new(6, 8),
+            tries: TriesLeft::Exactly(retries),
+            must_change: false,
+        }
+    }
+}
+
+/// How many wrong entries a device still accepts before it locks the
+/// credential, as far as the device says.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TriesLeft {
+    /// The device counts them. A PIV card does. A PKCS#11 token's
+    /// `CKF_USER_PIN_FINAL_TRY` is one.
+    Exactly(u32),
+    /// A wrong entry was made since the last login, and the device does not
+    /// say how many remain (PKCS#11 `CKF_USER_PIN_COUNT_LOW`).
+    Low,
+    /// The device says nothing.
+    Unknown,
+}
+
+/// How a user credential reaches the device.
+#[derive(Clone, Copy)]
+pub enum Presented<'a> {
+    /// A secret the host passes to the device: a PIN, a passphrase.
+    Secret(&'a [u8]),
+    /// The device takes the credential on its own path, and the host sees
+    /// nothing: a PIN pad, a PED key (PKCS#11
+    /// `CKF_PROTECTED_AUTHENTICATION_PATH`).
+    OnDevice,
+}
+
+impl<'a> Presented<'a> {
+    /// The secret, for a device that takes its credential only from the
+    /// host, such as a PIV card.
+    ///
+    /// # Errors
+    ///
+    /// [`BackendError::UnsupportedOperation`](crate::BackendError::UnsupportedOperation)
+    /// for a credential presented on the device.
+    pub fn secret(self) -> Result<&'a [u8], crate::BackendError> {
+        match self {
+            Presented::Secret(secret) => Ok(secret),
+            Presented::OnDevice => Err(crate::BackendError::UnsupportedOperation(
+                "this device takes its credential from the host, not on a PIN pad of its own"
+                    .to_string(),
+            )),
+        }
+    }
+}
+
+// A PIN never reaches a log.
+impl fmt::Debug for Presented<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Presented::Secret(_) => f.write_str("Secret(..)"),
+            Presented::OnDevice => f.write_str("OnDevice"),
+        }
+    }
+}
+
+/// What a device reports once a login succeeds.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct LoginReport {
+    /// Who the device says is logged in, when it names someone beyond the
+    /// credential: a cloud principal. A PIV card and a PKCS#11 token have
+    /// one user and name none.
+    pub principal: Option<String>,
+}
+
 /// What a card reports about its management key once a step authenticated
 /// with it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -2599,33 +2690,58 @@ names!(Provider {
 });
 
 impl Provider {
-    /// Whether the device behind it locks its keys behind a PIN.
+    /// Whether the device behind it locks its keys behind a user PIN: a PIV
+    /// card, a PKCS#11 token.
     ///
     /// The mock answers PIN prompts so a rehearsal can walk a PIN step, but
     /// locks nothing.
     #[must_use]
     pub const fn takes_pin(self) -> bool {
-        matches!(self, Provider::Piv | Provider::Yubikey)
+        matches!(self, Provider::Piv | Provider::Yubikey | Provider::Pkcs11)
     }
 
     /// Whether the backend can delete a key it holds.
     ///
     /// Standard PIV has no command for it: a slot is overwritten, or the
     /// whole application reset. YubiKey firmware 5.7 adds one, which the
-    /// `yubikey` backend does not use. A PKCS#11 token deletes once its key
-    /// store exists. The mock deletes, so a rehearsal walks the step.
+    /// `yubikey` backend does not use. A PKCS#11 token destroys the key
+    /// pair. The mock deletes, so a rehearsal walks the step.
     #[must_use]
     pub const fn deletes_keys(self) -> bool {
-        matches!(self, Provider::Openssl | Provider::Mock)
+        matches!(self, Provider::Openssl | Provider::Pkcs11 | Provider::Mock)
     }
 
     /// Whether the backend can import a key from its bytes.
     ///
-    /// The PIV and YubiKey backends do not implement it. A PKCS#11 token has
-    /// no key store yet. The mock imports, so a rehearsal walks the step.
+    /// The PIV and YubiKey backends do not implement it, and Rite does not
+    /// yet import a key onto a PKCS#11 token. The mock imports, so a rehearsal walks the step.
     #[must_use]
     pub const fn imports_keys(self) -> bool {
         matches!(self, Provider::Openssl | Provider::Mock)
+    }
+
+    /// Whether a key generated on the device goes into a slot the ceremony
+    /// picks: a PIV slot, a fixed place whose number decides what the key
+    /// may do. The mock takes one, so a rehearsal walks the step.
+    #[must_use]
+    pub const fn takes_slot(self) -> bool {
+        matches!(self, Provider::Piv | Provider::Yubikey | Provider::Mock)
+    }
+
+    /// Whether the device keeps a name the ceremony gives a key, and finds
+    /// the key by it later: a PKCS#11 token's `CKA_LABEL`. The mock takes
+    /// one, so a rehearsal walks the step.
+    #[must_use]
+    pub const fn takes_label(self) -> bool {
+        matches!(self, Provider::Pkcs11 | Provider::Mock)
+    }
+
+    /// Whether a key generated on the device needs a name from the
+    /// ceremony. A token keeps its labels after the run, so the label is
+    /// chosen, never derived from a step.
+    #[must_use]
+    pub const fn needs_label(self) -> bool {
+        matches!(self, Provider::Pkcs11)
     }
 }
 

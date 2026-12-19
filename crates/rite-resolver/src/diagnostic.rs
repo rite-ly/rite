@@ -372,7 +372,8 @@ impl SpanMap {
             | ResolveError::UnsupportedVersion { .. }
             | ResolveError::DutyUnknownRole { .. }
             | ResolveError::CustomDutyMissingDescription { .. }
-            | ResolveError::UnsafeArtifactId { .. } => None,
+            | ResolveError::UnsafeArtifactId { .. }
+            | ResolveError::SharedToken { .. } => None,
             ResolveError::DuplicateRole(id) => self.roles.get(id).copied(),
             ResolveError::DuplicateStep(id) => self.steps.get(id).copied(),
             ResolveError::DuplicateSection(id) => self.sections.get(id).copied(),
@@ -396,6 +397,12 @@ impl SpanMap {
             | ResolveError::HeldCredentialWithoutValue { step, .. }
             | ResolveError::ValueForUnheldCredential { step, .. }
             | ResolveError::AdminSessionRequired { step, .. }
+            | ResolveError::UserSessionRequired { step, .. }
+            | ResolveError::SecondLogin { step, .. }
+            | ResolveError::SlotRefused { step, .. }
+            | ResolveError::LabelRefused { step, .. }
+            | ResolveError::LabelMissing { step, .. }
+            | ResolveError::LabelTaken { step, .. }
             | ResolveError::AdminSessionUnavailable { step, .. }
             | ResolveError::UnenforceableAccess { step, .. }
             | ResolveError::UnkeptKeyPolicy { step, .. }

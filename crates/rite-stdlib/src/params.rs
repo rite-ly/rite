@@ -27,6 +27,35 @@ pub fn policy_json(policy: &rite_sdk::KeyPolicy) -> serde_json::Value {
     fields.into()
 }
 
+/// What a PKCS#11 token reports of a key, as a record: each flag the token
+/// returned, the `CKA_ID`, and the usages it permits and refuses, named as
+/// a policy names them.
+#[cfg(feature = "crypto")]
+pub fn token_attributes_json(attributes: &rite_sdk::KeySecurityAttributes) -> serde_json::Value {
+    let mut fields = serde_json::Map::new();
+    for (name, value) in [
+        ("always_sensitive", attributes.always_sensitive),
+        ("never_extractable", attributes.never_extractable),
+        ("sensitive", attributes.sensitive),
+        ("extractable", attributes.extractable),
+        ("wrap_with_trusted_only", attributes.wrap_with_trusted_only),
+        ("local", attributes.local),
+    ] {
+        if let Some(value) = value {
+            fields.insert(name.into(), value.into());
+        }
+    }
+    if let Some(id) = &attributes.object_id {
+        fields.insert("object_id".into(), id.clone().into());
+    }
+    fields.insert("usages".into(), attributes.usages.names().into());
+    fields.insert(
+        "refused_usages".into(),
+        attributes.refused_usages.names().into(),
+    );
+    fields.into()
+}
+
 /// The policy a key installed from material the ceremony holds gets when the
 /// step declares none. Shared by `unwrap_key` and `import_key`.
 ///
@@ -81,5 +110,37 @@ mod tests {
         // The key was held in the clear here whatever it is, so claiming it
         // cannot leave would be a claim the run does not support.
         assert!(secret.extractable && keypair.extractable);
+    }
+
+    /// A flag the token did not return is left out, not read as false, and
+    /// usages are named as a policy names them.
+    #[cfg(feature = "crypto")]
+    #[test]
+    fn token_attributes_keep_what_the_token_did_not_say_out() {
+        use rite_sdk::{KeySecurityAttributes, KeyUsages};
+
+        let attributes = KeySecurityAttributes {
+            always_sensitive: Some(true),
+            never_extractable: None,
+            sensitive: Some(true),
+            extractable: Some(false),
+            wrap_with_trusted_only: None,
+            local: Some(true),
+            object_id: Some("68317fcd".to_string()),
+            usages: KeyUsages::SIGN | KeyUsages::VERIFY,
+            refused_usages: KeyUsages::DECRYPT,
+        };
+        assert_eq!(
+            token_attributes_json(&attributes),
+            serde_json::json!({
+                "always_sensitive": true,
+                "sensitive": true,
+                "extractable": false,
+                "local": true,
+                "object_id": "68317fcd",
+                "usages": ["sign", "verify"],
+                "refused_usages": ["decrypt"],
+            })
+        );
     }
 }

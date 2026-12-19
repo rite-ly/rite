@@ -113,7 +113,10 @@ pub fn run(args: Args) {
         if args.dry_run {
             // Dry-run rehearsal: route every backend through the mock. It
             // performs real (software) crypto, so the ceremony runs end to end
-            // without touching the declared provider's hardware.
+            // without touching the declared provider's hardware. It answers
+            // a login as the declared provider would.
+            let declared = config.provider.as_str().into();
+            set_extra(&mut config, "rehearses", declared);
             config.provider = rite_model::Provider::Mock;
         }
         if config.provider == rite_model::Provider::Mock {

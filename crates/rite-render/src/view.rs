@@ -1260,6 +1260,8 @@ pub struct ReportBackendView {
     pub provider: String,
     /// Device or software identity string.
     pub identity: String,
+    /// Whether the slot of a PKCS#11 token says it is not hardware.
+    pub no_hardware_claim: bool,
 }
 
 /// One entry in the report's key inventory.
@@ -1681,6 +1683,7 @@ impl ReportView {
                 name: b.name.clone(),
                 provider: b.provider.clone(),
                 identity: b.identity.clone(),
+                no_hardware_claim: b.hardware_slot == Some(false),
             })
             .collect();
 

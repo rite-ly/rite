@@ -92,6 +92,13 @@ jobs:
           SOFTHSM2_CONF: ${{ runner.temp }}/softhsm/softhsm2.conf
           SOFTHSM2_MODULE: /usr/lib/softhsm/libsofthsm2.so
         run: cargo test -p rite-pkcs11 -- --ignored --nocapture --test-threads=1
+      # Whole ceremonies on the same token, through the runtime and the
+      # actions, as `rite run` would run them.
+      - name: Run ceremonies on the token
+        env:
+          SOFTHSM2_CONF: ${{ runner.temp }}/softhsm/softhsm2.conf
+          SOFTHSM2_MODULE: /usr/lib/softhsm/libsofthsm2.so
+        run: cargo test -p rite --features pkcs11 --test hardware_pkcs11 -- --ignored --nocapture --test-threads=1
 
   msrv:
     # Verifies the MSRV floor declared on the library crates that are

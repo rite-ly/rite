@@ -1940,6 +1940,31 @@ pub const FACT_TYPES: &[&str] = &[
 ];
 
 impl StepFact {
+    /// Whether the slot of a PKCS#11 token claims to be hardware, from the
+    /// `hardware-slot` field of the identity its binding recorded. `None`
+    /// for another fact, another provider, or an identity without the field.
+    ///
+    /// The claim is the module's own (`CKF_HW_SLOT`): a software token leaves
+    /// it unset, and so do some clients of a network HSM. The label and the
+    /// serial are escaped in the identity, so neither can pass for the field.
+    #[must_use]
+    pub fn claims_hardware_slot(&self) -> Option<bool> {
+        let StepFact::BackendBound {
+            provider, identity, ..
+        } = self
+        else {
+            return None;
+        };
+        if provider != rite_sdk::Provider::Pkcs11.as_str() {
+            return None;
+        }
+        identity
+            .split('+')
+            .find_map(|field| field.strip_prefix("hardware-slot="))?
+            .parse()
+            .ok()
+    }
+
     /// The level a fact of this type is recorded at.
     ///
     /// Method facts (what was done, in what order, with what result) are
@@ -2190,6 +2215,24 @@ mod validator_tests {
 mod schema_snapshot_tests {
     use super::*;
     use serde_json::json;
+
+    /// Only a PKCS#11 binding speaks of a slot, and one without the field
+    /// claims nothing either way.
+    #[test]
+    fn reads_the_hardware_claim_of_a_token_binding() {
+        let claim = |provider: &str, field: &str| {
+            StepFact::BackendBound {
+                name: "hsm".to_string(),
+                provider: provider.to_string(),
+                identity: format!("pkcs11-token=ca+serial=6a{field}+module=sha256:00"),
+            }
+            .claims_hardware_slot()
+        };
+        assert_eq!(claim("pkcs11", "+hardware-slot=false"), Some(false));
+        assert_eq!(claim("pkcs11", "+hardware-slot=true"), Some(true));
+        assert_eq!(claim("pkcs11", ""), None);
+        assert_eq!(claim("yubikey", "+hardware-slot=false"), None);
+    }
 
     fn assert_json(fact: &StepFact, expected: &serde_json::Value) {
         let actual = serde_json::to_value(fact).expect("serialize StepFact");

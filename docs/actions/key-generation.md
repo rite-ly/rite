@@ -1,8 +1,9 @@
 # Key generation
 
 `generate_key` creates a key in a backend, `export_public` exports a key pair's public key as a
-standalone artifact, and `delete_key` deletes a key from its backend. Key pairs can sign, receive wrapped keys, or decrypt data. AES keys can
-wrap other keys and encrypt data. To install an existing key, see [Key wrapping](key-wrapping.md).
+standalone artifact, and `delete_key` deletes a key from its backend. Key pairs can sign, receive
+wrapped keys, or decrypt data. AES keys can wrap other keys and encrypt data. To install an
+existing key, see [Key wrapping](key-wrapping.md).
 
 ## `generate_key`
 
@@ -12,17 +13,27 @@ wrap other keys and encrypt data. To install an existing key, see [Key wrapping]
 - **Parameters:**
   - `algorithm`, by default `RSA-4096` (see [Algorithms](#algorithms)).
   - `policy`, which limits the key's permitted operations (see [Key policy](#key-policy)).
-  - `slot`, the target slot on a hardware device, such as a PIV slot.
+  - `slot`, the PIV slot the key goes into, such as `9c`. Only a YubiKey takes it.
+  - `label`, the name the key gets on a PKCS#11 token. A token requires it, and no other backend
+    takes it.
 - **Creates:** a key held by the backend.
 - **Backends:**
-  - OpenSSL supports every algorithm and ignores `slot`.
+  - OpenSSL supports every algorithm and refuses `slot` and `label`.
   - YubiKey supports the algorithms and default slot listed on
     [YubiKey](../backends/yubikey.md#the-management-key-in-a-ceremony).
   - The `piv` backend cannot generate keys (see [PIV](../backends/piv.md)).
+  - A PKCS#11 token generates `ECDSA-P256`, `ECDSA-P384`, `RSA-2048`, and `RSA-4096` key pairs. It
+    refuses `slot`, a `label` one of its keys already has, and any access policy other than
+    `authentication: per_session`. The step needs a user login first (see
+    [Authentication](authentication.md)).
 - **Transcript:** a public `backend_operation` fact recording:
   - The algorithm, slot, and full policy, including defaults.
   - The key's ID and either the public key's fingerprint or the AES key's check value.
   - On a YubiKey, the PIN and touch policies reported by the card.
+  - On a PKCS#11 token, the `label` set by the step and the attributes the token reports, as
+    `token_attributes`. These include `object_id` (the `CKA_ID` in hexadecimal), whether the token
+    generated the key (`local`), and what it reports about sensitivity, extractability, and
+    permitted and refused usages.
 
 ```yaml
 make_root_key:
@@ -37,6 +48,9 @@ The generated key stays inside the backend. Later steps refer to it as `${artifa
 and the backend performs operations with it. Steps that need only its public key, such as
 `wrap_key` or `encrypt_data` with a `recipient`, can read the key pair directly. The public half
 needs no export.
+
+A later ceremony names the key by its slot or label (see
+[Materials](../writing/artifacts-and-credentials.md#materials)).
 
 ## `export_public`
 
@@ -67,8 +81,9 @@ declares it as an output. An AES key has no public half, so `export_public` refu
 - **Reads:** a key held by the backend, as a lone reference.
 - **Parameters:** none.
 - **Creates:** none.
-- **Backends:** OpenSSL. Rite does not delete keys on PIV or YubiKey, and `rite check` refuses the
-  step on them.
+- **Backends:** OpenSSL and PKCS#11. A PKCS#11 token destroys the private key and its public half.
+  The step needs a user login first (see [Authentication](authentication.md)). Rite does not delete
+  keys on PIV or YubiKey, and `rite check` refuses the step on them.
 - **Transcript:** a public `backend_operation` fact recording:
   - The key artifact, the key's ID and algorithm, and its fingerprint or check value.
   - What the device reports it did with the key, as `outcome`.
@@ -156,6 +171,10 @@ Enforcement depends on the backend. OpenSSL enforces `extractable` for key wrapp
 for signing, wrapping, unwrapping, and key agreement. It records `persistent`, `sensitive`, and
 `wrap_with_trusted_only` in the transcript without enforcing them.
 
+A PKCS#11 token receives the requested key attributes. Rite reads back the token's reported
+`usages`, `sensitive`, and `extractable` values. If any differ from the request, Rite destroys the
+key pair and the step fails. Rite does not read back `persistent` or `wrap_with_trusted_only`.
+
 A PIV slot has none of these attributes. A key on a YubiKey never leaves the card, the card never
 reveals it, and it stays in its slot. Its slot decides which operations it can perform.
 On a YubiKey, `rite check` rejects `extractable`, `sensitive`, `persistent`,
@@ -163,5 +182,10 @@ On a YubiKey, `rite check` rejects `extractable`, `sensitive`, `persistent`,
 
 `authentication` and `presence` set a YubiKey's PIN and touch policies (see
 [Access policy](../backends/yubikey.md#access-policy)). `rite check` refuses these fields on
-OpenSSL because software keys have no PIN or touch. Write them as literal values, not expressions:
-a key's access policy is fixed when the key is made.
+OpenSSL because software keys have no PIN or touch. On PKCS#11, it accepts only
+`authentication: per_session`: one user login covers every use of the key until the run ends. Rite
+compares that value with the `CKA_ALWAYS_AUTHENTICATE` the token reports, and treats a difference as
+it does for the other attributes.
+
+Write both fields as literal values, not expressions: a key's access policy is fixed when the key is
+made.

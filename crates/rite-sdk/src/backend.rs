@@ -32,9 +32,10 @@ use crate::attestation::Attestation;
 use crate::key_material::PublicKeyDer;
 use crate::types::{
     AccessPolicy, AgreedSecret, CertRef, DataKey, KeyAlgorithm, KeyDeletion, KeyId, KeyMetadata,
-    KeyPolicy, KeyProtection, KeySecurityAttributes, KeySpec, ManagementKey, ManagementSession,
-    PcrValue, PinDefaults, PivDeviceInfo, PivSlot, PivSlotInfo, Pkcs11Mechanism, Pkcs11TokenInfo,
-    SecretKeyValue, SignAlgorithm, TpmInfo, WrapScheme, WrappedKey, YubikeySlotMetadata,
+    KeyPolicy, KeyProtection, KeySecurityAttributes, KeySpec, LoginReport, LoginState,
+    ManagementKey, ManagementSession, PcrValue, PinDefaults, PivDeviceInfo, PivSlot, PivSlotInfo,
+    Pkcs11Mechanism, Pkcs11TokenInfo, Presented, SecretKeyValue, SignAlgorithm, TpmInfo,
+    WrapScheme, WrappedKey, YubikeySlotMetadata,
 };
 
 /// Implement the `as_*_mut` upcasting helpers on a backend struct.
@@ -151,6 +152,11 @@ pub trait Backend: Send + Sync {
 
     /// Not supported by this backend, always returns `None`.
     fn as_attest_mut(&mut self) -> Option<&mut dyn AttestationBackend> {
+        None
+    }
+
+    /// Not supported by this backend, always returns `None`.
+    fn as_login_mut(&mut self) -> Option<&mut dyn LoginBackend> {
         None
     }
 
@@ -627,10 +633,42 @@ pub trait KeyDecryptBackend: Backend {
     ) -> Result<Zeroizing<Vec<u8>>, BackendError>;
 }
 
+/// Logging in to a device as its user, which opens the session later steps
+/// use its keys in.
+///
+/// One login for every device with a user credential: a PIV PIN, a PKCS#11
+/// user PIN. A device that takes the credential on its own path, a PIN pad or
+/// a PED, is given [`Presented::OnDevice`], and a
+/// device that knows who logged in says so in the [`LoginReport`].
+pub trait LoginBackend: Backend {
+    /// What the device says of its user credential now: the PIN lengths it
+    /// accepts and the tries it has left. Read before the credential is
+    /// asked for, so a warning at the last try comes before that try is
+    /// spent.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`BackendError::PinBlocked`] when the credential is locked,
+    /// and [`BackendError::UserPinNotInitialized`] when the device has none.
+    fn login_state(&mut self) -> Result<LoginState, BackendError>;
+
+    /// Log in as the device's user.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`BackendError::PinFailed`] for a credential the device
+    /// refused, with the tries left where it counts them,
+    /// [`BackendError::PinBlocked`] once none are, and
+    /// [`BackendError::AlreadyLoggedIn`] when the device was logged in
+    /// already and checked nothing: PKCS#11 answers so without reading the
+    /// PIN, which is not a successful login.
+    fn login(&mut self, presented: Presented<'_>) -> Result<LoginReport, BackendError>;
+}
+
 /// PKCS#11 token operations.
 ///
 /// Provides access to PKCS#11-specific functionality: token info, key
-/// security attributes, mechanism enumeration, and session login/logout.
+/// security attributes, mechanism enumeration, and logout.
 pub trait Pkcs11Backend: Backend {
     /// Get token information (label, manufacturer, serial, flags, PIN
     /// lengths), read from the token at the call, so the PIN state flags are
@@ -646,16 +684,7 @@ pub trait Pkcs11Backend: Backend {
     /// List mechanisms supported by this token.
     fn supported_mechanisms(&self) -> Result<Vec<Pkcs11Mechanism>, BackendError>;
 
-    /// Log in to the token with a PIN.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`BackendError::AlreadyLoggedIn`] when the application is
-    /// already logged in to the token: PKCS#11 answers that without checking
-    /// the PIN, so it is not a successful login.
-    fn login(&mut self, pin: &[u8]) -> Result<(), BackendError>;
-
-    /// Log out of the token.
+    /// Log out of the token. A login goes through [`LoginBackend`].
     fn logout(&mut self) -> Result<(), BackendError>;
 }
 

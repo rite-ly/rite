@@ -526,7 +526,7 @@ acts:
             slot.detail
                 .as_deref()
                 .unwrap()
-                .starts_with("A backend-specific location")
+                .starts_with("The PIV slot the key goes into")
         );
         assert_eq!(slot.insert_text.as_deref(), Some("slot: "));
     }

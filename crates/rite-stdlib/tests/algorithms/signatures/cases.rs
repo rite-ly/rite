@@ -110,7 +110,7 @@ use Stage::{Check, Import, Step};
 use Why::{Refused, Unsupported};
 
 /// A key whose type cannot sign, held for what it can do.
-const CANNOT_SIGN: &str = "cannot produce signatures";
+const CANNOT_SIGN: &str = "which cannot sign";
 
 /// How `rite check` refuses a signature algorithm Rite has no name for.
 const NO_SUCH_SIGNATURE: &str = "'with.algorithm' must be one of: RSA-PKCS1-SHA256";
@@ -183,11 +183,11 @@ pub const SIGNS: &[SignCase] = &[
     sign(K::Ed448, sign_fails(Unsupported, Check, NO_SUCH_ALGORITHM)),
     sign(K::SlhDsaSha2_128s, sign_fails(Unsupported, Check, NO_SUCH_ALGORITHM)),
     // Keys whose type cannot sign.
-    sign(K::MlKem512, sign_fails(Refused, Step, CANNOT_SIGN)),
-    sign(K::MlKem768, sign_fails(Refused, Step, CANNOT_SIGN)),
-    sign(K::MlKem1024, sign_fails(Refused, Step, CANNOT_SIGN)),
-    sign(K::Aes128, sign_fails(Refused, Step, CANNOT_SIGN)),
-    sign(K::Aes256, sign_fails(Refused, Step, CANNOT_SIGN)),
+    sign(K::MlKem512, sign_fails(Refused, Check, CANNOT_SIGN)),
+    sign(K::MlKem768, sign_fails(Refused, Check, CANNOT_SIGN)),
+    sign(K::MlKem1024, sign_fails(Refused, Check, CANNOT_SIGN)),
+    sign(K::Aes128, sign_fails(Refused, Check, CANNOT_SIGN)),
+    sign(K::Aes256, sign_fails(Refused, Check, CANNOT_SIGN)),
     sign(K::Aes192, sign_fails(Refused, Check, NO_SUCH_ALGORITHM)),
     sign(K::X25519, sign_fails(Refused, Check, NO_SUCH_ALGORITHM)),
     sign(K::X448, sign_fails(Refused, Check, NO_SUCH_ALGORITHM)),

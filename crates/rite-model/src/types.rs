@@ -709,6 +709,9 @@ pub struct Accepts {
 pub enum KeyUse {
     /// Uses its private half, which a device may lock behind a PIN.
     Private,
+    /// Signs with its private half, so its algorithm must have a signature
+    /// scheme.
+    Sign,
     /// Names it to the device that holds it, which acts with keys of its own:
     /// `attest_key` signs with the device's attestation key.
     Named,
@@ -730,6 +733,15 @@ impl Accepts {
     pub const fn naming_keys(self) -> Self {
         Self {
             key_use: KeyUse::Named,
+            ..self
+        }
+    }
+
+    /// The same input, signing with the backend key it takes.
+    #[must_use]
+    pub const fn signing(self) -> Self {
+        Self {
+            key_use: KeyUse::Sign,
             ..self
         }
     }
@@ -836,6 +848,8 @@ const CREDENTIAL_VALUE: Accepts = Accepts::kinds(&[
 const BACKEND_KEY: Accepts = Accepts::kinds(&[ArtifactKind::BackendKey]);
 /// A backend key named to its device, which acts with keys of its own.
 const NAMED_BACKEND_KEY: Accepts = BACKEND_KEY.naming_keys();
+/// A backend key the step signs with.
+const SIGNING_KEY: Accepts = BACKEND_KEY.signing();
 /// A credential a backend has, and nothing else.
 const BACKEND_CREDENTIAL: Accepts = Accepts::kinds(&[ArtifactKind::Credential]);
 /// Any artifact that is bytes once written.
@@ -1253,7 +1267,7 @@ impl ActionType {
                 reads: ReadsContract::required(&[
                     ReadInput {
                         name: "key",
-                        accepts: BACKEND_KEY,
+                        accepts: SIGNING_KEY,
                     },
                     ReadInput {
                         name: "data",
@@ -1361,7 +1375,7 @@ impl ActionType {
                     required: &[
                         ReadInput {
                             name: "signing_key",
-                            accepts: BACKEND_KEY,
+                            accepts: SIGNING_KEY,
                         },
                         ReadInput {
                             name: "csr",
@@ -1398,7 +1412,7 @@ impl ActionType {
                 backend: BackendUsage::Required,
                 reads: ReadsContract::required(&[ReadInput {
                     name: "signing_key",
-                    accepts: BACKEND_KEY,
+                    accepts: SIGNING_KEY,
                 }]),
                 creates: &[ArtifactKind::File(FileKind::Csr)],
                 needs: SIGN,

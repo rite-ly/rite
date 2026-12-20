@@ -569,6 +569,37 @@ fn a_symmetric_key_has_no_public_half() {
     );
 }
 
+/// A key whose algorithm has no signature scheme cannot be the key a step
+/// signs with.
+#[test]
+fn a_key_that_cannot_sign_is_refused_as_a_signing_key() {
+    let sign = "      sign:
+        action: sign_data
+        backend: ssl
+        reads:
+          key: ${artifact.kek}
+          data: ${artifact.note}
+";
+    assert_eq!(
+        sole_error(&ceremony_reading("", sign)),
+        "Step 'sign' ('sign_data') signs with 'kek', but 'kek' is an AES-256 key, which cannot \
+         sign"
+    );
+    let csr = "      csr:
+        action: generate_csr
+        backend: ssl
+        reads:
+          signing_key: ${artifact.kek}
+        with:
+          subject: \"CN=Example\"
+";
+    assert_eq!(
+        sole_error(&ceremony_reading("", csr)),
+        "Step 'csr' ('generate_csr') signs with 'kek', but 'kek' is an AES-256 key, which \
+         cannot sign"
+    );
+}
+
 /// A key pair is named by its public half, so it has no check value.
 #[test]
 fn a_key_pair_has_no_check_value() {

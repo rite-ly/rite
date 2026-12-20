@@ -826,6 +826,22 @@ pub enum ResolveError {
         algorithm: KeyAlgorithm,
     },
 
+    /// A step signs with a key whose algorithm has no signature scheme.
+    #[error(
+        "Step '{step}' ('{action}') signs with '{artifact}', but '{artifact}' is an {algorithm} \
+         key, which cannot sign"
+    )]
+    KeyCannotSign {
+        /// The step that signs.
+        step: StepId,
+        /// That step's action.
+        action: ActionType,
+        /// The key, as the step names it.
+        artifact: String,
+        /// The key's algorithm.
+        algorithm: KeyAlgorithm,
+    },
+
     /// A step names an artifact under `creates:`, but its action makes none.
     #[error("Step '{step}' names '{artifact}' under 'creates:', but '{action}' makes no artifact")]
     CreatesNothing {

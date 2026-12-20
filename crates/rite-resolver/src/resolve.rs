@@ -811,6 +811,15 @@ impl ResolveContext {
                             artifact: reference.artifact_id().to_string(),
                             algorithm,
                         })
+                    } else if accepts.key_use == KeyUse::Sign
+                        && algorithm.default_sign_algorithm().is_none()
+                    {
+                        Some(ResolveError::KeyCannotSign {
+                            step: step.id.clone(),
+                            action: step.action,
+                            artifact: reference.artifact_id().to_string(),
+                            algorithm,
+                        })
                     } else if reference.property() == Some("kcv") && !algorithm.is_symmetric() {
                         Some(ResolveError::AsymmetricKeyCheckValue {
                             step: step.id.clone(),
@@ -2022,7 +2031,7 @@ fn reads_held(step: &Step) -> impl Iterator<Item = (&ArtifactRef, Accepts)> {
 /// to its device without using.
 fn reads_privately(step: &Step) -> impl Iterator<Item = &ArtifactRef> {
     reads_held(step)
-        .filter(|(_, accepts)| accepts.key_use == KeyUse::Private)
+        .filter(|(_, accepts)| accepts.key_use != KeyUse::Named)
         .map(|(reference, _)| reference)
 }
 

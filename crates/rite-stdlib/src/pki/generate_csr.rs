@@ -16,7 +16,7 @@ use serde_json::json;
 use x509_cert::attr::Attribute;
 use x509_cert::der::{
     Decode, Encode,
-    asn1::{BitString, Ia5String, OctetString, SetOfVec},
+    asn1::{BitString, OctetString, SetOfVec},
     oid::AssociatedOid,
 };
 use x509_cert::ext::pkix::name::GeneralName;
@@ -27,8 +27,9 @@ use x509_cert::{
     spki::SubjectPublicKeyInfoOwned,
 };
 
-use rite_model::params::GenerateCsrParams;
+use rite_model::params::{AltName, GenerateCsrParams};
 
+use super::extensions::alt_name;
 use super::oids::sig_profile_for_algorithm;
 
 /// Generate a PKCS#10 CSR using a backend-managed signing key.
@@ -169,30 +170,12 @@ impl Action for GenerateCsrAction {
 }
 
 /// Build a PKCS#9 extensionRequest attribute containing a `SubjectAltName` extension.
-fn build_san_attribute(san_strings: &[String]) -> Result<Attribute, ActionError> {
-    let mut names: Vec<GeneralName> = Vec::new();
-    for s in san_strings {
-        if let Some(value) = s.strip_prefix("DNS:") {
-            let ia5 = Ia5String::new(value)
-                .map_err(|e| ActionError::Failed(format!("Invalid DNS SAN '{value}': {e}")))?;
-            names.push(GeneralName::DnsName(ia5));
-        } else if let Some(value) = s.strip_prefix("IP:") {
-            let ip: std::net::IpAddr = value.parse().map_err(|_| {
-                ActionError::Failed(format!(
-                    "Invalid IP SAN '{value}': must be a valid IPv4 or IPv6 address"
-                ))
-            })?;
-            names.push(GeneralName::from(ip));
-        } else if let Some(value) = s.strip_prefix("email:") {
-            let ia5 = Ia5String::new(value)
-                .map_err(|e| ActionError::Failed(format!("Invalid email SAN '{value}': {e}")))?;
-            names.push(GeneralName::Rfc822Name(ia5));
-        } else {
-            return Err(ActionError::Failed(format!(
-                "Unknown SAN prefix in '{s}': supported prefixes are DNS:, IP:, email:"
-            )));
-        }
-    }
+fn build_san_attribute(names: &[AltName]) -> Result<Attribute, ActionError> {
+    let names = names
+        .iter()
+        .map(alt_name)
+        .collect::<Result<Vec<GeneralName>, _>>()
+        .map_err(|e| ActionError::Failed(format!("Invalid SAN: {e}")))?;
 
     let san = SubjectAltName(names);
     let san_der = san

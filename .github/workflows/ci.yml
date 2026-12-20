@@ -90,14 +90,14 @@ jobs:
       - name: Ask the token
         env:
           SOFTHSM2_CONF: ${{ runner.temp }}/softhsm/softhsm2.conf
-          SOFTHSM2_MODULE: /usr/lib/softhsm/libsofthsm2.so
+          RITE_TOKEN_MODULE: /usr/lib/softhsm/libsofthsm2.so
         run: cargo test -p rite-pkcs11 -- --ignored --nocapture --test-threads=1
       # Whole ceremonies on the same token, through the runtime and the
       # actions, as `rite run` would run them.
       - name: Run ceremonies on the token
         env:
           SOFTHSM2_CONF: ${{ runner.temp }}/softhsm/softhsm2.conf
-          SOFTHSM2_MODULE: /usr/lib/softhsm/libsofthsm2.so
+          RITE_TOKEN_MODULE: /usr/lib/softhsm/libsofthsm2.so
         run: cargo test -p rite --features pkcs11 --test hardware_pkcs11 -- --ignored --nocapture --test-threads=1
 
   nethsm:
@@ -146,7 +146,7 @@ jobs:
       # the Administrator generates.
       - name: Run ceremonies on the NetHSM
         env:
-          SOFTHSM2_MODULE: ${{ runner.temp }}/${{ env.NETHSM_MODULE }}
+          RITE_TOKEN_MODULE: ${{ runner.temp }}/${{ env.NETHSM_MODULE }}
           P11NETHSM_CONFIG_FILE: ${{ runner.temp }}/p11nethsm.conf
           RITE_TOKEN_PIN: operator-passphrase
           RITE_TOKEN_SO_PIN: admin-passphrase

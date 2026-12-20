@@ -390,7 +390,7 @@ evidence:
   was initialized, not the backend's name in the ceremony. With neither, the module must
   present exactly one initialized token.
 
-The tests that need a token are `#[ignore]`d and read `SOFTHSM2_MODULE`. CI runs
+The tests that need a token are `#[ignore]`d and read `RITE_TOKEN_MODULE`. CI runs
 them against SoftHSM; locally:
 
 ```sh
@@ -398,7 +398,7 @@ mkdir -p /tmp/softhsm/tokens
 printf 'directories.tokendir = /tmp/softhsm/tokens\n' > /tmp/softhsm/softhsm2.conf
 export SOFTHSM2_CONF=/tmp/softhsm/softhsm2.conf
 softhsm2-util --init-token --slot 0 --label rite-test --so-pin 1234 --pin 1234
-SOFTHSM2_MODULE=/opt/homebrew/lib/softhsm/libsofthsm2.so \
+RITE_TOKEN_MODULE=/opt/homebrew/lib/softhsm/libsofthsm2.so \
     cargo test -p rite-pkcs11 -- --ignored --test-threads=1
 ```
 
@@ -409,7 +409,7 @@ OpenSSL checks the certificates and signatures. Each run deletes its keys. It wr
 transcript, so `rite verify` is not part of it:
 
 ```sh
-SOFTHSM2_MODULE=/opt/homebrew/lib/softhsm/libsofthsm2.so cargo test -p rite \
+RITE_TOKEN_MODULE=/opt/homebrew/lib/softhsm/libsofthsm2.so cargo test -p rite \
     --features pkcs11 --test hardware_pkcs11 -- --ignored --test-threads=1
 ```
 

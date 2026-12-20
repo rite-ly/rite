@@ -5,13 +5,13 @@
 //! transcript format is about to freeze around them. These tests replace the
 //! reading with measurement.
 //!
-//! They are `#[ignore]`d and read `SOFTHSM2_MODULE`, so a normal `cargo test`
+//! They are `#[ignore]`d and read `RITE_TOKEN_MODULE`, so a normal `cargo test`
 //! skips them and a machine with `SoftHSM` installed runs them:
 //!
 //! ```sh
 //! softhsm2-util --init-token --slot 0 --label rite-test \
 //!     --so-pin 1234 --pin 1234
-//! SOFTHSM2_MODULE=/opt/homebrew/lib/softhsm/libsofthsm2.so \
+//! RITE_TOKEN_MODULE=/opt/homebrew/lib/softhsm/libsofthsm2.so \
 //!     cargo test -p rite-pkcs11 -- --ignored --nocapture --test-threads=1
 //! ```
 //!
@@ -43,7 +43,7 @@ const CKM_RSA_AES_KEY_WRAP: u64 = 0x0011;
 
 /// The module under test, or `None` when this machine has no token.
 fn module() -> Option<String> {
-    std::env::var("SOFTHSM2_MODULE").ok()
+    std::env::var("RITE_TOKEN_MODULE").ok()
 }
 
 /// The initialized module, finalized when the test ends, so that the next test
@@ -149,7 +149,7 @@ fn aes_kek(session: &Session, label: &str) -> cryptoki::object::ObjectHandle {
 /// The whole wrapping model depends on the answer. If the token were to wrap
 /// a non-extractable key, "non-extractable" would mean nothing.
 #[test]
-#[ignore = "needs SOFTHSM2_MODULE"]
+#[ignore = "needs RITE_TOKEN_MODULE"]
 fn q1_wrapping_a_non_extractable_key_is_refused() {
     let Some((_context, session)) = session() else {
         return;
@@ -175,7 +175,7 @@ fn q1_wrapping_a_non_extractable_key_is_refused() {
 ///
 /// P7 and P8 can only use mechanisms the token advertises here.
 #[test]
-#[ignore = "needs SOFTHSM2_MODULE"]
+#[ignore = "needs RITE_TOKEN_MODULE"]
 fn q2_which_wrapping_mechanisms_are_advertised() {
     let Some((context, slot)) = token() else {
         return;
@@ -220,7 +220,7 @@ fn q2_which_wrapping_mechanisms_are_advertised() {
 /// handed to a CMS reader. If the output were a `ContentInfo`, the wrapping
 /// model could be shared between backends; if it is raw bytes, it cannot.
 #[test]
-#[ignore = "needs SOFTHSM2_MODULE"]
+#[ignore = "needs RITE_TOKEN_MODULE"]
 fn q3_wrap_output_is_raw_mechanism_bytes() {
     let Some((_context, session)) = session() else {
         return;
@@ -278,7 +278,7 @@ fn is_der_sequence(bytes: &[u8]) -> bool {
 /// Q4. Does `CKA_WRAP` gate wrapping, and is `CKA_WRAP_WITH_TRUSTED`
 /// enforced at use time or only at provisioning?
 #[test]
-#[ignore = "needs SOFTHSM2_MODULE"]
+#[ignore = "needs RITE_TOKEN_MODULE"]
 fn q4_cka_wrap_gates_wrapping() {
     let Some((_context, session)) = session() else {
         return;
@@ -318,7 +318,7 @@ fn q4_cka_wrap_gates_wrapping() {
 ///
 /// P8 assumes so. Without it, `AES-KW` has no key to wrap with.
 #[test]
-#[ignore = "needs SOFTHSM2_MODULE"]
+#[ignore = "needs RITE_TOKEN_MODULE"]
 fn q5_an_aes_key_can_be_generated_and_wrap() {
     let Some((_context, session)) = session() else {
         return;
@@ -339,7 +339,7 @@ fn q5_an_aes_key_can_be_generated_and_wrap() {
 /// F14 says a third-party recipient has to guess whether Rite's wrapped
 /// payload is PKCS#8 or PKCS#1/SEC1. This asks the token which it accepts.
 #[test]
-#[ignore = "needs SOFTHSM2_MODULE"]
+#[ignore = "needs RITE_TOKEN_MODULE"]
 fn q6_unwrap_expects_pkcs8() {
     let Some((_context, session)) = session() else {
         return;

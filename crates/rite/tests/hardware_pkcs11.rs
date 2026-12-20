@@ -8,11 +8,11 @@
 //!
 //! ```sh
 //! softhsm2-util --init-token --free --label rite-test --so-pin 1234 --pin 1234
-//! SOFTHSM2_MODULE=/opt/homebrew/lib/softhsm/libsofthsm2.so cargo test -p rite \
+//! RITE_TOKEN_MODULE=/opt/homebrew/lib/softhsm/libsofthsm2.so cargo test -p rite \
 //!     --features pkcs11 --test hardware_pkcs11 -- --ignored --test-threads=1
 //! ```
 //!
-//! Without `SOFTHSM2_MODULE`, each test returns without touching anything.
+//! Without `RITE_TOKEN_MODULE`, each test returns without touching anything.
 //! `RITE_TOKEN_PIN` replaces the user PIN `1234`. On a token whose security
 //! officer generates keys, such as a `NetHSM`, `RITE_TOKEN_SO_PIN` gives the
 //! officer's PIN, and the `NetHSM` example runs too.
@@ -57,8 +57,8 @@ const EXAMPLE_MODULE: &str = "/opt/homebrew/lib/softhsm/libsofthsm2.so";
 /// module when it is dropped, so two runs must not overlap.
 fn token() -> Option<(MutexGuard<'static, ()>, String)> {
     static TURN: Mutex<()> = Mutex::new(());
-    let Ok(module) = std::env::var("SOFTHSM2_MODULE") else {
-        eprintln!("SOFTHSM2_MODULE is not set: skipping the PKCS#11 tests");
+    let Ok(module) = std::env::var("RITE_TOKEN_MODULE") else {
+        eprintln!("RITE_TOKEN_MODULE is not set: skipping the PKCS#11 tests");
         return None;
     };
     // A test that failed holding the turn poisons it; the token is still

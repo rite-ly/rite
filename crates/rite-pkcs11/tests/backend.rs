@@ -9,7 +9,7 @@
 //! ```sh
 //! softhsm2-util --init-token --slot 0 --label rite-test \
 //!     --so-pin 1234 --pin 1234
-//! SOFTHSM2_MODULE=/opt/homebrew/lib/softhsm/libsofthsm2.so \
+//! RITE_TOKEN_MODULE=/opt/homebrew/lib/softhsm/libsofthsm2.so \
 //!     cargo test -p rite-pkcs11 -- --ignored --test-threads=1
 //! ```
 #![allow(clippy::expect_used)]
@@ -32,7 +32,7 @@ static PIN: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
 });
 
 fn backend() -> Option<Pkcs11TokenBackend> {
-    let module = std::env::var("SOFTHSM2_MODULE").ok()?;
+    let module = std::env::var("RITE_TOKEN_MODULE").ok()?;
     Some(
         Pkcs11TokenBackend::try_new(
             "softhsm",
@@ -71,7 +71,7 @@ fn login(backend: &mut Pkcs11TokenBackend) {
 /// module and finalizes it when dropped, so this context only borrows that
 /// initialization.
 fn fixture_session(_open: &Pkcs11TokenBackend) -> Session {
-    let module = std::env::var("SOFTHSM2_MODULE").expect("checked by the caller");
+    let module = std::env::var("RITE_TOKEN_MODULE").expect("checked by the caller");
     let context = cryptoki::context::Pkcs11::new(module).expect("load module");
     let initialized = context.initialize(cryptoki::context::CInitializeArgs::new(
         cryptoki::context::CInitializeFlags::OS_LOCKING_OK,
@@ -186,7 +186,7 @@ fn put_key_pair_with_id(session: &Session, label: &str, id: &[u8]) -> ObjectHand
 }
 
 #[test]
-#[ignore = "needs SOFTHSM2_MODULE"]
+#[ignore = "needs RITE_TOKEN_MODULE"]
 fn identifies_itself_and_the_token_it_opened() {
     let Some(backend) = backend() else {
         return;
@@ -209,7 +209,7 @@ fn identifies_itself_and_the_token_it_opened() {
 }
 
 #[test]
-#[ignore = "needs SOFTHSM2_MODULE"]
+#[ignore = "needs RITE_TOKEN_MODULE"]
 fn lists_the_mechanisms_the_token_offers() {
     let Some(backend) = backend() else {
         return;
@@ -229,7 +229,7 @@ fn lists_the_mechanisms_the_token_offers() {
 }
 
 #[test]
-#[ignore = "needs SOFTHSM2_MODULE"]
+#[ignore = "needs RITE_TOKEN_MODULE"]
 fn reads_the_attributes_a_key_was_created_with() {
     let Some((backend, fixture)) = logged_in() else {
         return;
@@ -262,7 +262,7 @@ fn reads_the_attributes_a_key_was_created_with() {
 /// A key pair's usages come from both objects: `sign` from the private one,
 /// `verify` from the public one, each asked only for what its class defines.
 #[test]
-#[ignore = "needs SOFTHSM2_MODULE"]
+#[ignore = "needs RITE_TOKEN_MODULE"]
 fn reads_a_key_pairs_usages_from_both_objects() {
     let Some((backend, fixture)) = logged_in() else {
         return;
@@ -291,7 +291,7 @@ fn reads_a_key_pairs_usages_from_both_objects() {
 /// Without the public object, the public-key usages are unknown rather
 /// than refused.
 #[test]
-#[ignore = "needs SOFTHSM2_MODULE"]
+#[ignore = "needs RITE_TOKEN_MODULE"]
 fn a_key_pair_without_its_public_object_leaves_public_usages_unreported() {
     let Some((backend, fixture)) = logged_in() else {
         return;
@@ -315,7 +315,7 @@ fn a_key_pair_without_its_public_object_leaves_public_usages_unreported() {
 /// Two keys under one label are refused by name rather than resolved by
 /// taking whichever the token lists first.
 #[test]
-#[ignore = "needs SOFTHSM2_MODULE"]
+#[ignore = "needs RITE_TOKEN_MODULE"]
 fn two_keys_under_one_label_are_ambiguous() {
     let Some((backend, fixture)) = logged_in() else {
         return;
@@ -335,7 +335,7 @@ fn two_keys_under_one_label_are_ambiguous() {
 /// A label on a private key and on a secret key is refused, whichever the
 /// lookup would have found first.
 #[test]
-#[ignore = "needs SOFTHSM2_MODULE"]
+#[ignore = "needs RITE_TOKEN_MODULE"]
 fn a_label_on_a_private_and_a_secret_key_is_ambiguous() {
     let Some((backend, fixture)) = logged_in() else {
         return;
@@ -352,7 +352,7 @@ fn a_label_on_a_private_and_a_secret_key_is_ambiguous() {
 /// Two public objects under the label leave the public usages unreported,
 /// and the private key's record is still read.
 #[test]
-#[ignore = "needs SOFTHSM2_MODULE"]
+#[ignore = "needs RITE_TOKEN_MODULE"]
 fn a_duplicate_public_object_leaves_public_usages_unreported() {
     let Some((backend, fixture)) = logged_in() else {
         return;
@@ -380,7 +380,7 @@ fn a_duplicate_public_object_leaves_public_usages_unreported() {
 /// A key pair's public object is the one with the private key's `CKA_ID`;
 /// another public key left under the same label is not read for it.
 #[test]
-#[ignore = "needs SOFTHSM2_MODULE"]
+#[ignore = "needs RITE_TOKEN_MODULE"]
 fn a_public_key_under_the_label_with_another_id_is_not_the_pair() {
     let Some((backend, fixture)) = logged_in() else {
         return;
@@ -410,7 +410,7 @@ fn a_public_key_under_the_label_with_another_id_is_not_the_pair() {
 /// Logging out of a session that is not logged in leaves it where a logout
 /// would, and is not reported as a missing PIN.
 #[test]
-#[ignore = "needs SOFTHSM2_MODULE"]
+#[ignore = "needs RITE_TOKEN_MODULE"]
 fn logging_out_without_a_login_succeeds() {
     let Some(mut backend) = backend() else {
         return;
@@ -421,7 +421,7 @@ fn logging_out_without_a_login_succeeds() {
 /// The token says which PIN lengths it accepts, so a prompt can check a PIN
 /// before it costs a try.
 #[test]
-#[ignore = "needs SOFTHSM2_MODULE"]
+#[ignore = "needs RITE_TOKEN_MODULE"]
 fn reports_the_pin_lengths_the_token_accepts() {
     let Some(backend) = backend() else {
         return;
@@ -433,7 +433,7 @@ fn reports_the_pin_lengths_the_token_accepts() {
 
 /// A wrong PIN is refused as such, with no count, since PKCS#11 gives none.
 #[test]
-#[ignore = "needs SOFTHSM2_MODULE"]
+#[ignore = "needs RITE_TOKEN_MODULE"]
 fn a_wrong_pin_is_refused_without_a_count() {
     let Some(mut backend) = backend() else {
         return;
@@ -455,7 +455,7 @@ fn a_wrong_pin_is_refused_without_a_count() {
 /// The token's PIN state comes from its flags, with the lengths it accepts,
 /// so a prompt can check a PIN and warn of a last try before it is spent.
 #[test]
-#[ignore = "needs SOFTHSM2_MODULE"]
+#[ignore = "needs RITE_TOKEN_MODULE"]
 fn reports_the_state_of_its_user_pin() {
     let Some(mut backend) = backend() else {
         return;
@@ -475,7 +475,7 @@ fn reports_the_state_of_its_user_pin() {
 /// A second login is refused: the token checked nothing, and a ceremony
 /// must not record it as an authentication.
 #[test]
-#[ignore = "needs SOFTHSM2_MODULE"]
+#[ignore = "needs RITE_TOKEN_MODULE"]
 fn a_second_login_is_refused_whatever_the_pin() {
     let Some(mut backend) = backend() else {
         return;
@@ -490,7 +490,7 @@ fn a_second_login_is_refused_whatever_the_pin() {
 /// A label the token does not hold is reported as `KeyNotFound`, not as a
 /// hardware error.
 #[test]
-#[ignore = "needs SOFTHSM2_MODULE"]
+#[ignore = "needs RITE_TOKEN_MODULE"]
 fn a_key_the_token_does_not_hold_is_reported_as_missing() {
     let Some(mut backend) = backend() else {
         return;
@@ -507,7 +507,7 @@ fn a_key_the_token_does_not_hold_is_reported_as_missing() {
 /// second keeps working after the first is dropped, and the module can be
 /// opened again after both are gone.
 #[test]
-#[ignore = "needs SOFTHSM2_MODULE"]
+#[ignore = "needs RITE_TOKEN_MODULE"]
 fn backends_on_one_module_share_its_initialization() {
     let Some(first) = backend() else {
         return;
@@ -527,9 +527,9 @@ fn backends_on_one_module_share_its_initialization() {
 /// A token the configuration names but the module does not present is
 /// missing, as an unplugged device is, so the reconnect path can wait for it.
 #[test]
-#[ignore = "needs SOFTHSM2_MODULE"]
+#[ignore = "needs RITE_TOKEN_MODULE"]
 fn a_named_token_that_is_not_there_is_not_present() {
-    let Ok(module) = std::env::var("SOFTHSM2_MODULE") else {
+    let Ok(module) = std::env::var("RITE_TOKEN_MODULE") else {
         return;
     };
     let error = Pkcs11TokenBackend::try_new(
@@ -603,9 +603,9 @@ fn a_module_with_another_digest_is_refused_before_it_is_loaded() {
 /// that `SoftHSM`'s slot does not claim to be hardware. A pin that matches
 /// lets the module load.
 #[test]
-#[ignore = "needs SOFTHSM2_MODULE"]
+#[ignore = "needs RITE_TOKEN_MODULE"]
 fn the_fingerprint_names_the_module_by_its_digest() {
-    let Ok(module) = std::env::var("SOFTHSM2_MODULE") else {
+    let Ok(module) = std::env::var("RITE_TOKEN_MODULE") else {
         return;
     };
     let digest = Sha256Digest::of(&std::fs::read(&module).expect("read the module"));
@@ -624,13 +624,13 @@ fn the_fingerprint_names_the_module_by_its_digest() {
 /// A token is found by its serial, and a serial no token has is a token
 /// not present.
 #[test]
-#[ignore = "needs SOFTHSM2_MODULE"]
+#[ignore = "needs RITE_TOKEN_MODULE"]
 fn a_token_is_found_by_its_serial() {
     let Some(backend) = backend() else {
         return;
     };
     let serial = backend.token_info().expect("read token info").serial;
-    let module = std::env::var("SOFTHSM2_MODULE").expect("checked by backend()");
+    let module = std::env::var("RITE_TOKEN_MODULE").expect("checked by backend()");
     drop(backend);
 
     let mut config = config_for(&module);
@@ -671,7 +671,7 @@ fn fresh_label(prefix: &str) -> String {
 /// nothing else. It signs in DER, and the public half the token reports is
 /// the one generation returned.
 #[test]
-#[ignore = "needs SOFTHSM2_MODULE"]
+#[ignore = "needs RITE_TOKEN_MODULE"]
 fn generates_an_ec_pair_and_signs_with_it() {
     let Some(mut backend) = backend() else {
         return;
@@ -721,7 +721,7 @@ fn generates_an_ec_pair_and_signs_with_it() {
 
 /// An RSA pair signs PKCS#1 v1.5 and PSS, at the modulus length.
 #[test]
-#[ignore = "needs SOFTHSM2_MODULE"]
+#[ignore = "needs RITE_TOKEN_MODULE"]
 fn generates_an_rsa_pair_and_signs_with_it() {
     let Some(mut backend) = backend() else {
         return;
@@ -745,7 +745,7 @@ fn generates_an_rsa_pair_and_signs_with_it() {
 
 /// A deleted pair is gone from the listing, both halves.
 #[test]
-#[ignore = "needs SOFTHSM2_MODULE"]
+#[ignore = "needs RITE_TOKEN_MODULE"]
 fn deletes_both_halves_of_a_pair() {
     let Some(mut backend) = backend() else {
         return;
@@ -786,7 +786,7 @@ fn deletes_both_halves_of_a_pair() {
 /// A held key's public half is read before any login: the token hides its
 /// private objects until then, and the public object is found by its label.
 #[test]
-#[ignore = "needs SOFTHSM2_MODULE"]
+#[ignore = "needs RITE_TOKEN_MODULE"]
 fn the_public_half_of_a_token_key_is_read_before_a_login() {
     let label = fresh_label("held-before-login");
     let public = {
@@ -821,7 +821,7 @@ fn the_public_half_of_a_token_key_is_read_before_a_login() {
 /// `SoftHSM` does not: the backend refuses before sending the token a null
 /// PIN.
 #[test]
-#[ignore = "needs SOFTHSM2_MODULE"]
+#[ignore = "needs RITE_TOKEN_MODULE"]
 fn a_login_on_the_device_needs_a_path_of_its_own() {
     let Some(mut backend) = backend() else {
         return;

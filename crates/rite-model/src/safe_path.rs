@@ -19,12 +19,12 @@
 //!   ceremony directory). This is used for *reading* files that already exist
 //!   on the host, so it only enforces containment, not name portability.
 //!
-//! Both are purely lexical: they never touch the filesystem, so they are safe to
-//! call on paths that do not exist yet and cannot be confused by the current
-//! working directory. Lexical checks do **not** defend against symlinks placed
-//! at the destination — call sites that create files should additionally open
-//! with `create_new` (no-follow, no-clobber) so a pre-planted symlink cannot
-//! redirect the write.
+//! These checks are lexical. They do not touch the filesystem, so they work on
+//! paths that do not exist and do not depend on the current working directory.
+//! They do not detect symbolic links. [`check_links`] checks that an existing
+//! path resolves inside its root and names a regular file. Call sites that
+//! create files use `create_new` to avoid following a symbolic link or
+//! overwriting an existing file.
 
 use std::fmt;
 use std::path::{Component, Path, PathBuf};
@@ -82,6 +82,10 @@ pub enum PathSafetyError {
     /// The name exceeds 255 bytes, the common filesystem limit for a single
     /// path component.
     TooLong,
+    /// The resolved path is outside its root.
+    LinkLeavesRoot,
+    /// The resolved path is not a regular file.
+    NotAFile,
 }
 
 impl fmt::Display for PathSafetyError {
@@ -109,6 +113,10 @@ impl fmt::Display for PathSafetyError {
             PathSafetyError::TooLong => {
                 write!(f, "name exceeds {MAX_COMPONENT_BYTES} bytes")
             }
+            PathSafetyError::LinkLeavesRoot => {
+                write!(f, "a symbolic link leads out of its directory")
+            }
+            PathSafetyError::NotAFile => write!(f, "path is not a regular file"),
         }
     }
 }
@@ -241,6 +249,42 @@ pub fn confine(root: &Path, candidate: &Path) -> Result<PathBuf, PathSafetyError
     }
 
     Ok(root.join(relative))
+}
+
+/// Check that a confined path resolves to a regular file under its root.
+///
+/// [`confine`] checks path text only. This function follows symbolic links
+/// before checking the resolved path. If `root` cannot be resolved or `path`
+/// does not exist, this check passes and the later file operation reports its
+/// error. An empty path stands for the current directory, as an empty root does.
+///
+/// # Errors
+/// Returns [`PathSafetyError::LinkLeavesRoot`] if the resolved path is outside
+/// `root`, or [`PathSafetyError::NotAFile`] if it is not a regular file or
+/// cannot be resolved for another reason, such as a link loop or a device.
+pub fn check_links(root: &Path, path: &Path) -> Result<(), PathSafetyError> {
+    let current = |path: &Path| -> PathBuf {
+        if path.as_os_str().is_empty() {
+            PathBuf::from(".")
+        } else {
+            path.to_path_buf()
+        }
+    };
+    let Ok(root) = current(root).canonicalize() else {
+        return Ok(());
+    };
+    let target = match current(path).canonicalize() {
+        Ok(target) => target,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(_) => return Err(PathSafetyError::NotAFile),
+    };
+    if !target.starts_with(&root) {
+        return Err(PathSafetyError::LinkLeavesRoot);
+    }
+    if !target.is_file() {
+        return Err(PathSafetyError::NotAFile);
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -459,5 +503,105 @@ mod tests {
             Err(PathSafetyError::NotRelative)
         );
         assert_eq!(confine(root, Path::new("")), Err(PathSafetyError::Empty));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn check_links_rejects_a_link_outside_its_root() {
+        use std::os::unix::fs::symlink;
+        let outside = tempfile::tempdir().expect("tempdir");
+        let secret = outside.path().join("id_ed25519");
+        std::fs::write(&secret, "secret").expect("write");
+        let root = tempfile::tempdir().expect("tempdir");
+        let link = root.path().join("notes.txt");
+        symlink(&secret, &link).expect("symlink");
+
+        assert_eq!(
+            check_links(root.path(), &link),
+            Err(PathSafetyError::LinkLeavesRoot)
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn check_links_accepts_a_link_inside_its_root() {
+        use std::os::unix::fs::symlink;
+        let root = tempfile::tempdir().expect("tempdir");
+        std::fs::create_dir(root.path().join("keys")).expect("mkdir");
+        std::fs::write(root.path().join("keys/root.pem"), "pem").expect("write");
+        let link = root.path().join("root.pem");
+        symlink("keys/root.pem", &link).expect("symlink");
+
+        assert_eq!(check_links(root.path(), &link), Ok(()));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn check_links_rejects_a_linked_directory_on_the_way() {
+        use std::os::unix::fs::symlink;
+        let outside = tempfile::tempdir().expect("tempdir");
+        std::fs::write(outside.path().join("secret"), "secret").expect("write");
+        let root = tempfile::tempdir().expect("tempdir");
+        symlink(outside.path(), root.path().join("sub")).expect("symlink");
+
+        assert_eq!(
+            check_links(root.path(), &root.path().join("sub/secret")),
+            Err(PathSafetyError::LinkLeavesRoot)
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn check_links_rejects_a_sibling_whose_name_extends_the_root() {
+        use std::os::unix::fs::symlink;
+        let parent = tempfile::tempdir().expect("tempdir");
+        let root = parent.path().join("root");
+        let sibling = parent.path().join("root-evil");
+        std::fs::create_dir(&root).expect("mkdir");
+        std::fs::create_dir(&sibling).expect("mkdir");
+        std::fs::write(sibling.join("secret"), "secret").expect("write");
+        symlink(sibling.join("secret"), root.join("notes.txt")).expect("symlink");
+
+        assert_eq!(
+            check_links(&root, &root.join("notes.txt")),
+            Err(PathSafetyError::LinkLeavesRoot)
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn check_links_rejects_a_link_loop() {
+        let root = tempfile::tempdir().expect("tempdir");
+        let link = root.path().join("loop");
+        std::os::unix::fs::symlink(&link, &link).expect("symlink");
+
+        assert_eq!(
+            check_links(root.path(), &link),
+            Err(PathSafetyError::NotAFile)
+        );
+    }
+
+    #[test]
+    fn check_links_reads_an_empty_path_as_the_current_directory() {
+        assert_eq!(
+            check_links(Path::new(""), Path::new("")),
+            Err(PathSafetyError::NotAFile)
+        );
+    }
+
+    #[test]
+    fn check_links_rejects_a_directory_and_accepts_a_missing_path() {
+        let root = tempfile::tempdir().expect("tempdir");
+        let dir = root.path().join("keys");
+        std::fs::create_dir(&dir).expect("mkdir");
+
+        assert_eq!(
+            check_links(root.path(), &dir),
+            Err(PathSafetyError::NotAFile)
+        );
+        assert_eq!(
+            check_links(root.path(), &root.path().join("missing")),
+            Ok(())
+        );
     }
 }

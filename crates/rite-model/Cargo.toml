@@ -31,6 +31,7 @@ schemars = { workspace = true }
 # The published JSON Schemas are checked against the generated ones by this
 # crate's tests, and `validate`'s engine against a complete validator.
 jsonschema = { workspace = true }
+tempfile = { workspace = true }
 
 [lints]
 workspace = true

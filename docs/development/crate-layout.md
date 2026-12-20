@@ -90,10 +90,17 @@ Do not hand-roll these checks. Route every ceremony-derived path through
 - `confine` for a value that may legitimately be a relative subpath but must
   stay within a known root (material `path` under the ceremony directory).
 
-These helpers are purely lexical. When *creating* a file at a confined path,
-also open it with `create_new` (see `executor::write_new_file`) so a
-pre-planted symlink cannot redirect the write and an existing file is never
-clobbered.
+`validate_component`, `safe_join` and `confine` check path text only. They do
+not detect symbolic links inside a directory.
+
+- Before reading a confined path, call `check_links`. It follows symbolic
+  links and rejects paths outside the root or paths that are not regular files.
+- When *creating* a file at a confined path, use `create_new` (see
+  `executor::write_new_file`). It prevents following a symbolic link and
+  overwriting an existing file.
+- To replace a file, as `rite report` and `rite script` do, write a new file
+  beside it and rename it over the target. The rename replaces a symbolic link
+  instead of following it.
 
 ## Terminal safety
 

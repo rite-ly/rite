@@ -38,7 +38,8 @@ Without `creates`, the transcript records the signature's digest, and Rite keeps
 `algorithm` accepts `RSA-PKCS1-SHA256`, `RSA-PSS-SHA256`, `ECDSA-SHA256`, `ECDSA-SHA384`, `Ed25519`,
 `ML-DSA-44`, `ML-DSA-65`, and `ML-DSA-87`. An RSA key can use either RSA algorithm. Every other key
 has one signature algorithm. For example, `ECDSA-SHA384` requires a P-384 key. ML-KEM and AES keys
-cannot sign. Rite refuses a mismatched algorithm before signing anything.
+cannot sign. Rite refuses a mismatched algorithm before signing anything. `rite check` refuses
+an ML-KEM or AES key when the file gives the key's algorithm.
 
 RSA-PSS uses SHA-256, MGF1 with SHA-256, and a 32-byte salt. ECDSA signatures are written in DER
 encoding.

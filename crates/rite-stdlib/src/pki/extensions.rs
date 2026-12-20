@@ -271,7 +271,7 @@ fn uri_name(uri: &Uri) -> Result<GeneralName, String> {
     Ok(GeneralName::UniformResourceIdentifier(ia5(uri.as_str())?))
 }
 
-fn alt_name(name: &AltName) -> Result<GeneralName, String> {
+pub(super) fn alt_name(name: &AltName) -> Result<GeneralName, String> {
     Ok(match name {
         AltName::Dns(name) => GeneralName::DnsName(ia5(name)?),
         AltName::Ip(address) => GeneralName::from(*address),

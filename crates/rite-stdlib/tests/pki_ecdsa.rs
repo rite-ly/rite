@@ -207,6 +207,7 @@ fn an_ecdsa_p256_key_carries_a_csr_through_to_a_certificate() {
 /// `tls_server` certificate: `generate_csr` encodes it as a PKCS#9
 /// extensionRequest attribute, `issue_certificate` extracts and copies it.
 #[test]
+#[allow(clippy::too_many_lines)]
 fn a_csr_keeps_the_subject_alternative_names_it_was_given() {
     let mut backend = OpenSslBackend::try_new("test").unwrap();
     let mut harness = ReporterHarness::new();
@@ -245,7 +246,12 @@ fn a_csr_keeps_the_subject_alternative_names_it_was_given() {
     );
     let csr_params = serde_json::json!({
         "subject": "CN=tls.example.test",
-        "san": ["DNS:tls.example.test", "IP:192.0.2.1", "email:ops@example.test"],
+        "san": [
+            "DNS:tls.example.test",
+            "IP:192.0.2.1",
+            "email:ops@example.test",
+            "URI:https://tls.example.test/",
+        ],
     });
 
     let csr_result = {
@@ -307,9 +313,15 @@ fn a_csr_keeps_the_subject_alternative_names_it_was_given() {
     let dns: Vec<_> = sans.iter().filter_map(|n| n.dnsname()).collect();
     let ips: Vec<_> = sans.iter().filter_map(|n| n.ipaddress()).collect();
     let emails: Vec<_> = sans.iter().filter_map(|n| n.email()).collect();
+    let uris: Vec<_> = sans.iter().filter_map(|n| n.uri()).collect();
     assert_eq!(dns, ["tls.example.test"], "DNS SAN must round-trip");
     assert_eq!(ips, [&[192u8, 0, 2, 1][..]], "IP SAN must round-trip");
     assert_eq!(emails, ["ops@example.test"], "email SAN must round-trip");
+    assert_eq!(
+        uris,
+        ["https://tls.example.test/"],
+        "URI SAN must round-trip"
+    );
 
     drop(harness);
 }

@@ -8,7 +8,7 @@ use jiff::civil::DateTime;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use super::extensions::CertificateExtensions;
+use super::extensions::{AltName, CertificateExtensions};
 use crate::CertProfile;
 
 /// The `with` block of `generate_csr`.
@@ -19,10 +19,10 @@ pub struct GenerateCsrParams {
     /// The certificate subject, written as an RFC 4514 name such as
     /// `CN=example.com,O=Acme,C=US`.
     pub subject: String,
-    /// Subject alternative names to include, such as `DNS:example.com` or
-    /// `IP:192.0.2.1`.
+    /// Subject alternative names to request, such as `DNS:example.com`,
+    /// `IP:192.0.2.1`, `email:admin@example.com` or `URI:https://example.com`.
     #[serde(default)]
-    pub san: Option<Vec<String>>,
+    pub san: Option<Vec<AltName>>,
 }
 
 /// The `with` block of `issue_certificate`.

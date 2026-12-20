@@ -415,6 +415,7 @@ impl SpanMap {
             | ResolveError::InputKindMismatch { step, .. }
             | ResolveError::SymmetricKeyRead { step, .. }
             | ResolveError::AsymmetricKeyCheckValue { step, .. }
+            | ResolveError::KeyCannotSign { step, .. }
             | ResolveError::UnknownProperty { step, .. }
             | ResolveError::ArtifactNeverProduced { step, .. } => self.steps.get(step).copied(),
             ResolveError::SchemaViolation {

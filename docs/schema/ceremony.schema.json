@@ -1417,19 +1417,12 @@
           "type": "object",
           "properties": {
             "san": {
-              "description": "Subject alternative names to include, such as `DNS:example.com` or `IP:192.0.2.1`.",
+              "description": "Subject alternative names to request, such as `DNS:example.com`, `IP:192.0.2.1`, `email:admin@example.com` or `URI:https://example.com`.",
               "anyOf": [
                 {
                   "type": "array",
                   "items": {
-                    "anyOf": [
-                      {
-                        "type": "string"
-                      },
-                      {
-                        "$ref": "#/$defs/Expression"
-                      }
-                    ]
+                    "$ref": "#/$defs/AltName"
                   }
                 },
                 {

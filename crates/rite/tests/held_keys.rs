@@ -24,7 +24,7 @@ backends:
 credentials:
   card_pin:
     backend: token
-    grants: user
+    grants: [use_keys]
     source: entered
 materials:
   signing_key:
@@ -240,7 +240,7 @@ backends:
 credentials:
   card_pin:
     backend: token
-    grants: user
+    grants: [use_keys]
     source: entered
 materials:
   decryption_key:

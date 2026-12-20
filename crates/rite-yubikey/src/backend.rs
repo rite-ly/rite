@@ -12,9 +12,9 @@ use rite_sdk::{
     AccessPolicy, AgreedSecret, Attestation, AttestationBackend, AttestationFormat, Backend,
     BackendConfig, BackendError, CertRef, CertStoreBackend, CertificateDer, KeyAgreementBackend,
     KeyDecryptBackend, KeyDeletion, KeyId, KeyMetadata, KeyProtection, KeySpec, KeyStoreBackend,
-    LoginBackend, LoginReport, LoginState, ManagementKey, ManagementSession, PinDefaults,
-    PivBackend, PivDeviceInfo, PivSlot, PivSlotInfo, Presented, PublicKeyDer, SignAlgorithm,
-    SignBackend, YubikeyBackend, YubikeySlotMetadata,
+    LoginBackend, LoginReport, LoginState, LoginType, ManagementKey, ManagementSession,
+    PinDefaults, PivBackend, PivDeviceInfo, PivSlot, PivSlotInfo, Presented, PublicKeyDer,
+    SignAlgorithm, SignBackend, YubikeyBackend, YubikeySlotMetadata,
 };
 use zeroize::Zeroizing;
 
@@ -243,13 +243,26 @@ impl CertStoreBackend for YubikeyDevice {
 }
 
 impl LoginBackend for YubikeyDevice {
-    fn login_state(&mut self) -> Result<LoginState, BackendError> {
+    fn login_state(&mut self, login: LoginType) -> Result<LoginState, BackendError> {
+        login.only_user()?;
         Ok(LoginState::piv(self.pin_retries()?))
     }
 
-    fn login(&mut self, presented: Presented<'_>) -> Result<LoginReport, BackendError> {
+    fn login(
+        &mut self,
+        login: LoginType,
+        presented: Presented<'_>,
+    ) -> Result<LoginReport, BackendError> {
+        login.only_user()?;
         self.verify_pin(presented.secret()?)?;
         Ok(LoginReport::default())
+    }
+
+    /// A PIV card keeps the PIN verified until it is reset or removed.
+    fn logout(&mut self) -> Result<(), BackendError> {
+        Err(BackendError::UnsupportedOperation(
+            "a PIV card keeps its PIN verified until it is reset or removed".to_string(),
+        ))
     }
 }
 

@@ -29,8 +29,8 @@ When the operator must run a `ykman` command during the ceremony, record the ope
 
 ## The management key in a ceremony
 
-Generating a key on the card requires an admin session. Add an `authenticate` step with the
-management key, declared as a credential with `grants: admin`. An `authenticate` step also warns
+Generating a key on the card requires a session granting `manage_keys`. Add an `authenticate` step
+with the management key, declared as a credential with `grants: [manage_keys]`. An `authenticate` step also warns
 when the card's PIN or PUK is still at its factory value. The credential's `source` describes how
 the management key is supplied:
 
@@ -53,11 +53,11 @@ backends:
 credentials:
   card_pin:
     backend: token
-    grants: user
+    grants: [use_keys]
     source: entered
   card_admin:
     backend: token
-    grants: admin
+    grants: [manage_keys]
     source:
       protected_by: ${credential.card_pin}
 

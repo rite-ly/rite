@@ -303,8 +303,14 @@ pub struct Credential {
     pub description: Option<String>,
     /// The backend the credential belongs to, by its name in the ceremony.
     pub backend: String,
-    /// What the credential is used for.
-    pub grants: crate::CredentialGrant,
+    /// What a session opened with it allows.
+    pub grants: crate::CredentialGrants,
+    /// Which of the device's logins it opens, when the definition says: on a
+    /// device with more than one, the user's otherwise.
+    pub login: Option<rite_sdk::LoginType>,
+    /// Who logs in with it, as the definition names them: a device user, a
+    /// key ID. A declaration: the device may know no names.
+    pub principal: Option<String>,
     /// Where its value comes from.
     pub source: crate::CredentialSource,
 }
@@ -316,8 +322,35 @@ impl Credential {
         self.title.as_deref().unwrap_or(self.id.as_str())
     }
 
-    /// The user credential that releases this one, when its source is
-    /// protected.
+    /// The login it opens: the one written, or the user's.
+    #[must_use]
+    pub fn login_type(&self) -> rite_sdk::LoginType {
+        self.login.unwrap_or_default()
+    }
+
+    /// Whether Rite logs in with it: every source but `out_of_band`.
+    #[must_use]
+    pub fn rite_logs_in(&self) -> bool {
+        self.source != crate::CredentialSource::OutOfBand
+    }
+
+    /// Whether it can release a credential stored `protected_by` it: a PIN
+    /// its holder types, granting `use_keys`.
+    #[must_use]
+    pub fn releases_protected(&self) -> bool {
+        self.grants.contains(crate::CredentialGrant::UseKeys)
+            && self.source == crate::CredentialSource::Entered
+    }
+
+    /// Whether a session it opens allows more than using keys, or logs in as
+    /// the security officer: a session to end once its work is done.
+    #[must_use]
+    pub fn grants_beyond_use(&self) -> bool {
+        self.login_type() == rite_sdk::LoginType::SecurityOfficer
+            || !self.grants.within(&[crate::CredentialGrant::UseKeys])
+    }
+
+    /// The credential that releases this one, when its source is protected.
     #[must_use]
     pub fn protected_by(&self) -> Option<&CredentialId> {
         match &self.source {
@@ -327,13 +360,13 @@ impl Credential {
     }
 }
 
-/// `user credential of token, entered`.
+/// `credential of token granting [use_keys], entered`.
 impl std::fmt::Display for Credential {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(
             f,
-            "{} credential of {}, {}",
-            self.grants, self.backend, self.source
+            "credential of {} granting {}, {}",
+            self.backend, self.grants, self.source
         )
     }
 }

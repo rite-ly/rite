@@ -31,3 +31,31 @@ existing keys or initialize a new token before running the ceremony again.
 SoftHSM stores its keys in files on the host. Anyone who can read those files
 and knows the PIN can copy the keys. `CKA_NEVER_EXTRACTABLE` on SoftHSM does not
 provide the same protection as the attribute on a hardware token.
+
+### `root_ca_nethsm.rite.yaml`: Root CA on a NetHSM
+
+The same keys and certificates on a Nitrokey NetHSM, where two people hold
+the token's credentials. The Administrator logs in as the PKCS#11 security
+officer and generates both keys. An `end_session` step logs the Administrator
+out, because a PKCS#11 token holds one login at a time. The Operator then logs
+in as the PKCS#11 user and signs.
+
+The module is Nitrokey's `nethsm-pkcs11`. Name it with
+`--backend-module hsm=<path>`. Its configuration file, named by
+`P11NETHSM_CONFIG_FILE`, gives the slot label `rite-root-ca`, the NetHSM's URL,
+and the user names `admin` and `operator`. Leave the passphrases out of the
+file: each person types theirs at their `authenticate` step.
+
+```yaml
+slots:
+  - label: rite-root-ca
+    operator:
+      username: operator
+    administrator:
+      username: admin
+    instances:
+      - url: https://nethsm.example:8443/api/v1
+```
+
+A NetHSM reports every key as not generated on the token (`CKA_LOCAL` false),
+whether it was or not. The transcript records the claim as the token made it.

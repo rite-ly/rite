@@ -45,7 +45,7 @@ backends:
 credentials:
   yk_admin:
     backend: yk
-    grants: admin
+    grants: [manage_keys, manage_device]
     source: factory_default
 sections:
   main:

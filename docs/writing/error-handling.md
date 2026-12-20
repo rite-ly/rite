@@ -54,7 +54,7 @@ backends:
 credentials:
   card_pin:
     backend: yubikey
-    grants: user
+    grants: [use_keys]
     source: entered
 
 steps:

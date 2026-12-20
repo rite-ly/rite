@@ -8,8 +8,8 @@ use std::sync::{Mutex, MutexGuard};
 use rite_sdk::{
     AccessPolicy, AgreedSecret, Backend, BackendConfig, BackendError, CertRef, CertStoreBackend,
     KeyAgreementBackend, KeyDecryptBackend, KeyDeletion, KeyId, KeyMetadata, KeyProtection,
-    KeySpec, KeyStoreBackend, LoginBackend, LoginReport, LoginState, PivBackend, PivDeviceInfo,
-    PivSlotInfo, Presented, PublicKeyDer, SignAlgorithm, SignBackend,
+    KeySpec, KeyStoreBackend, LoginBackend, LoginReport, LoginState, LoginType, PivBackend,
+    PivDeviceInfo, PivSlotInfo, Presented, PublicKeyDer, SignAlgorithm, SignBackend,
 };
 use zeroize::Zeroizing;
 
@@ -203,13 +203,26 @@ impl CertStoreBackend for PivCardBackend {
 }
 
 impl LoginBackend for PivCardBackend {
-    fn login_state(&mut self) -> Result<LoginState, BackendError> {
+    fn login_state(&mut self, login: LoginType) -> Result<LoginState, BackendError> {
+        login.only_user()?;
         Ok(LoginState::piv(self.pin_retries()?))
     }
 
-    fn login(&mut self, presented: Presented<'_>) -> Result<LoginReport, BackendError> {
+    fn login(
+        &mut self,
+        login: LoginType,
+        presented: Presented<'_>,
+    ) -> Result<LoginReport, BackendError> {
+        login.only_user()?;
         self.verify_pin(presented.secret()?)?;
         Ok(LoginReport::default())
+    }
+
+    /// A PIV card keeps the PIN verified until it is reset or removed.
+    fn logout(&mut self) -> Result<(), BackendError> {
+        Err(BackendError::UnsupportedOperation(
+            "a PIV card keeps its PIN verified until it is reset or removed".to_string(),
+        ))
     }
 }
 

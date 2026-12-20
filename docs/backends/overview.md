@@ -55,7 +55,8 @@ by any backend. For `verify_signature`, omit `backend` or name an OpenSSL backen
 | Encrypt data ([Data encryption](../actions/data-encryption.md)) | Yes | No | No | No |
 | Decrypt data | Yes | RSA and EC recipients | RSA and EC recipients | No |
 | Split a secret ([Secret sharing](../actions/secret-sharing.md)) | Yes | No | No | No |
-| Enter a PIN or management key | No | PIN | PIN and management key | PIN |
+| Log in ([Authentication](../actions/authentication.md)) | No | PIN | PIN and management key | User or security officer |
+| End a session | No | No | No | Yes |
 | Read a slot certificate | No | Yes | Yes | No |
 | Attest a key | No | No | Yes | No |
 | Delete a key ([Key generation](../actions/key-generation.md#delete_key)) | Yes | No | No | Yes |
@@ -72,9 +73,12 @@ OpenSSL verifies the signature or wraps a key for backup.
 
 The `pkcs11` provider reaches a token through its vendor's PKCS#11 module, a library loaded at run
 time. It needs a build with the `pkcs11` feature, which no release build includes. `authenticate`
-logs in to the token with its user PIN (see [Authentication](../actions/authentication.md)).
-After login, the token generates, signs with, and deletes RSA and ECDSA key pairs. See the
-[SoftHSM root CA example](https://github.com/rite-ly/rite/blob/main/examples/pkcs11/root_ca_softhsm.rite.yaml).
+logs in to the token as its user or its security officer, and `end_session` logs out (see
+[Authentication](../actions/authentication.md)). After login, the token generates, signs with, and
+deletes RSA and ECDSA key pairs. See the
+[SoftHSM root CA example](https://github.com/rite-ly/rite/blob/main/examples/pkcs11/root_ca_softhsm.rite.yaml),
+and the [NetHSM example](https://github.com/rite-ly/rite/blob/main/examples/pkcs11/root_ca_nethsm.rite.yaml),
+where the security officer generates the keys and the user signs.
 
 ```yaml
 backends:

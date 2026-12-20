@@ -396,14 +396,15 @@ impl SpanMap {
             | ResolveError::CredentialProperty { step, .. }
             | ResolveError::HeldCredentialWithoutValue { step, .. }
             | ResolveError::ValueForUnheldCredential { step, .. }
-            | ResolveError::AdminSessionRequired { step, .. }
-            | ResolveError::UserSessionRequired { step, .. }
+            | ResolveError::GrantRequired { step, .. }
+            | ResolveError::EndWithoutSession { step, .. }
+            | ResolveError::EndSessionUnsupported { step, .. }
             | ResolveError::SecondLogin { step, .. }
             | ResolveError::SlotRefused { step, .. }
             | ResolveError::LabelRefused { step, .. }
             | ResolveError::LabelMissing { step, .. }
             | ResolveError::LabelTaken { step, .. }
-            | ResolveError::AdminSessionUnavailable { step, .. }
+            | ResolveError::GrantUnavailable { step, .. }
             | ResolveError::UnenforceableAccess { step, .. }
             | ResolveError::UnkeptKeyPolicy { step, .. }
             | ResolveError::AccessByExpression { step, .. }
@@ -470,6 +471,9 @@ impl SpanMap {
             }
             ResolveError::CredentialUndeclaredBackend { credential, .. }
             | ResolveError::UnsupportedCredential { credential, .. }
+            | ResolveError::InvalidGrants { credential }
+            | ResolveError::EmptyPrincipal { credential }
+            | ResolveError::LoginTypeUnsupported { credential, .. }
             | ResolveError::InvalidProtectedBy { credential, .. } => {
                 self.credentials.get(credential).copied()
             }
@@ -540,7 +544,9 @@ impl SpanMap {
             ResolveWarning::UnusedBackend { step }
             | ResolveWarning::HeldKeyWithoutPin { step, .. }
             | ResolveWarning::PinSpentBySlot { step, .. }
+            | ResolveWarning::LongLabel { step, .. }
             | ResolveWarning::AttestationNotVerified { step, .. } => self.steps.get(step).copied(),
+            ResolveWarning::SessionLeftOpen { last_use, .. } => self.steps.get(last_use).copied(),
         }
     }
 }

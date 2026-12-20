@@ -83,23 +83,55 @@ kind, the step fails.
 
 ## Credentials
 
-Declare credentials under `credentials`, keyed by ID. Each declaration requires a `backend`,
-`grants`, and `source`. A credential holds no value. Its `title` and `description` describe it in
-the script and at prompts.
+Declare credentials under `credentials`, keyed by ID. Each declaration requires a `backend`, a
+non-empty list of distinct `grants`, and a `source`. A credential holds no value. Its `title` and
+`description` describe it in the script and at prompts.
 
-`grants` identifies what the credential is used for: `user`, `admin`, or `unblock`. `source`
-identifies where its value comes from:
+`grants` identifies what the credential permits:
+
+- `manage_keys`: generate, import, unwrap, wrap, or delete keys.
+- `use_keys`: use a private key to sign or decrypt.
+- `manage_device`: change device settings.
+- `unblock`: reset a blocked PIN.
+
+`unblock` is part of the credential model, but no backend supports a credential with that grant yet.
+For example, `grants: [manage_keys, use_keys]` grants both permissions.
+
+`source` identifies how the credential is supplied:
 
 - `entered`: typed by the person assigned to the step's role.
 - `factory_default`: the vendor's default value.
 - `held`: supplied from an artifact.
-- `on_device`: presented directly to the device.
+- `on_device`: the device asks for the value directly, such as through a PIN pad or protected
+  authentication path. Rite starts the login but sends no value.
+- `out_of_band`: a person logs in outside Rite, such as on the HSM's terminal or with a vendor tool.
+  Rite does not start the login.
 - `{ protected_by: ${credential.<id>} }`: stored on the device and released by another credential.
 
-Rite supports `entered` for a `user` credential. For an `admin` credential, Rite supports
-`factory_default`, `held`, and `protected_by`. The schema accepts `unblock` and `on_device`, but no
-backend supports them.
+A PKCS#11 credential can also declare `login: so` or `login: user`. The default is `user`. `so` logs
+in as the PKCS#11 security officer (`CKU_SO`). `rite check` refuses `login` on providers other than
+PKCS#11. The mock backend accepts this field for dry runs.
 
-An `authenticate` step reads a credential with `reads: credential: ${credential.<id>}`. The
-Authentication page covers that action. A credential reference in text resolves to its title or ID,
+`principal` is optional free text naming the account on the device that owns the credential, such as
+a NetHSM user name `admin`. It must not be empty. Rite records it in the transcript but does not
+send it to the device. The module configuration names the account.
+
+Supported combinations are:
+
+- PIV: `grants: [use_keys]` with `source: entered`.
+- YubiKey: `grants: [use_keys]` with `source: entered`; management-key grants within `manage_keys`
+  and `manage_device` with `source: factory_default`, `held`, or `protected_by`.
+- PKCS#11: any grants with `source: entered`, `on_device`, or `out_of_band`.
+- OpenSSL: no credentials.
+
+The mock backend accepts PKCS#11 and YubiKey management-key combinations for dry runs. `rite check`
+refuses other combinations.
+
+A credential with `source: protected_by` must name a credential that grants `use_keys`, uses
+`source: entered`, and belongs to the same backend.
+
+An `authenticate` step reads a credential with `reads: credential: ${credential.<id>}`. A credential
+with `source: held` also requires a `value` input that references an artifact containing its value.
+Other credential sources do not use `value`. The [Authentication](../actions/authentication.md) page
+covers `authenticate` and `end_session`. A credential reference in text resolves to its title or ID,
 never its value.

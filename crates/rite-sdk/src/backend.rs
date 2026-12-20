@@ -32,7 +32,7 @@ use crate::attestation::Attestation;
 use crate::key_material::PublicKeyDer;
 use crate::types::{
     AccessPolicy, AgreedSecret, CertRef, DataKey, KeyAlgorithm, KeyDeletion, KeyId, KeyMetadata,
-    KeyPolicy, KeyProtection, KeySecurityAttributes, KeySpec, LoginReport, LoginState,
+    KeyPolicy, KeyProtection, KeySecurityAttributes, KeySpec, LoginReport, LoginState, LoginType,
     ManagementKey, ManagementSession, PcrValue, PinDefaults, PivDeviceInfo, PivSlot, PivSlotInfo,
     Pkcs11Mechanism, Pkcs11TokenInfo, Presented, SecretKeyValue, SignAlgorithm, TpmInfo,
     WrapScheme, WrappedKey, YubikeySlotMetadata,
@@ -633,36 +633,53 @@ pub trait KeyDecryptBackend: Backend {
     ) -> Result<Zeroizing<Vec<u8>>, BackendError>;
 }
 
-/// Logging in to a device as its user, which opens the session later steps
-/// use its keys in.
+/// Logging in to a device, which opens the session later steps use its
+/// keys in, and logging out, which ends it.
 ///
-/// One login for every device with a user credential: a PIV PIN, a PKCS#11
-/// user PIN. A device that takes the credential on its own path, a PIN pad or
-/// a PED, is given [`Presented::OnDevice`], and a
-/// device that knows who logged in says so in the [`LoginReport`].
+/// One login for every device with a credential the host presents: a PIV
+/// PIN, a PKCS#11 user or security officer PIN. A device that takes the
+/// credential on its own path, a PIN pad or a PED, is given
+/// [`Presented::OnDevice`], and a device that knows who logged in says so in
+/// the [`LoginReport`].
 pub trait LoginBackend: Backend {
-    /// What the device says of its user credential now: the PIN lengths it
-    /// accepts and the tries it has left. Read before the credential is
-    /// asked for, so a warning at the last try comes before that try is
-    /// spent.
+    /// What the device says of the credential of `login` now: the PIN
+    /// lengths it accepts and the tries it has left. Read before the
+    /// credential is asked for, so a warning at the last try comes before
+    /// that try is spent.
     ///
     /// # Errors
     ///
     /// Returns [`BackendError::PinBlocked`] when the credential is locked,
-    /// and [`BackendError::UserPinNotInitialized`] when the device has none.
-    fn login_state(&mut self) -> Result<LoginState, BackendError>;
+    /// [`BackendError::UserPinNotInitialized`] when the device has no user
+    /// PIN, and [`BackendError::UnsupportedOperation`] for a login type the
+    /// device does not have.
+    fn login_state(&mut self, login: LoginType) -> Result<LoginState, BackendError>;
 
-    /// Log in as the device's user.
+    /// Log in as `login`.
     ///
     /// # Errors
     ///
     /// Returns [`BackendError::PinFailed`] for a credential the device
     /// refused, with the tries left where it counts them,
-    /// [`BackendError::PinBlocked`] once none are, and
+    /// [`BackendError::PinBlocked`] once none are,
     /// [`BackendError::AlreadyLoggedIn`] when the device was logged in
     /// already and checked nothing: PKCS#11 answers so without reading the
-    /// PIN, which is not a successful login.
-    fn login(&mut self, presented: Presented<'_>) -> Result<LoginReport, BackendError>;
+    /// PIN, which is not a successful login. Returns
+    /// [`BackendError::UnsupportedOperation`] for a login type the device
+    /// does not have.
+    fn login(
+        &mut self,
+        login: LoginType,
+        presented: Presented<'_>,
+    ) -> Result<LoginReport, BackendError>;
+
+    /// End the session a login opened. Not being logged in is success.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`BackendError::UnsupportedOperation`] for a device that
+    /// cannot end a session without a reset.
+    fn logout(&mut self) -> Result<(), BackendError>;
 }
 
 /// PKCS#11 token operations.
@@ -683,9 +700,6 @@ pub trait Pkcs11Backend: Backend {
 
     /// List mechanisms supported by this token.
     fn supported_mechanisms(&self) -> Result<Vec<Pkcs11Mechanism>, BackendError>;
-
-    /// Log out of the token. A login goes through [`LoginBackend`].
-    fn logout(&mut self) -> Result<(), BackendError>;
 }
 
 /// PKCS#11 Security Officer (SO) role operations.

@@ -178,7 +178,7 @@ backends:
 credentials:
   card_pin:
     backend: token
-    grants: user
+    grants: [use_keys]
     source: entered
 materials:
   rsa_key:
@@ -760,7 +760,8 @@ fn admin_ceremony(card: &Card, source: &str, steps: &str) -> String {
     ceremony(card, "", steps).replace(
         "credentials:\n",
         &format!(
-            "credentials:\n  card_admin:\n    backend: token\n    grants: admin\n    {source}\n"
+            "credentials:\n  card_admin:\n    backend: token\n    grants: [manage_keys, \
+             manage_device]\n    {source}\n"
         ),
     )
 }
@@ -785,7 +786,10 @@ fn admin_then_generate(slot: &str, value: &str) -> String {
 fn admin_outputs(run: &Run) -> serde_json::Value {
     run.facts_of("backend_operation")
         .into_iter()
-        .find(|fact| fact["kind"] == "authenticate" && fact["inputs"]["grants"] == "admin")
+        .find(|fact| {
+            fact["kind"] == "authenticate"
+                && fact["inputs"]["grants"] == serde_json::json!(["manage_keys", "manage_device"])
+        })
         .expect("an admin authentication")["outputs"]
         .clone()
 }
@@ -974,7 +978,10 @@ fn a_declared_access_policy_is_set_and_read_back() {
     let unlocked = run
         .facts_of("backend_operation")
         .into_iter()
-        .find(|fact| fact["kind"] == "authenticate" && fact["inputs"]["grants"] == "user")
+        .find(|fact| {
+            fact["kind"] == "authenticate"
+                && fact["inputs"]["grants"] == serde_json::json!(["use_keys"])
+        })
         .expect("a PIN authentication");
     assert_eq!(unlocked["outputs"]["pin_is_default"], true);
 }

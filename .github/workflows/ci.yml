@@ -100,6 +100,58 @@ jobs:
           SOFTHSM2_MODULE: /usr/lib/softhsm/libsofthsm2.so
         run: cargo test -p rite --features pkcs11 --test hardware_pkcs11 -- --ignored --nocapture --test-threads=1
 
+  nethsm:
+    name: PKCS#11 (NetHSM)
+    runs-on: ubuntu-26.04
+    env:
+      # Nitrokey's NetHSM test image and its PKCS#11 module, both pinned.
+      NETHSM_IMAGE: nitrokey/nethsm@sha256:bec52964ca1e33efd16296c69e68ca1b2f8dbf58b8baa8aafb751416268ded90
+      NETHSM_MODULE: nethsm-pkcs11-v3.0.1-x86_64-linux-glibc.so
+      NETHSM_MODULE_SHA256: 79e799a50080b24be3171d14e3db5c4e8a054215e16ec388cbcdd27a84fbe491
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Install OpenSSL headers
+        run: sudo apt-get update && sudo apt-get install -y libssl-dev
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          env-vars: ImageOS
+      - name: Start a NetHSM
+        run: docker run -d --name nethsm -p 127.0.0.1:8443:8443 "$NETHSM_IMAGE"
+      - name: Fetch its PKCS#11 module
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download v3.0.1 -R Nitrokey/nethsm-pkcs11 -p "$NETHSM_MODULE" -D "$RUNNER_TEMP"
+          echo "$NETHSM_MODULE_SHA256  $RUNNER_TEMP/$NETHSM_MODULE" | sha256sum -c -
+      # An Administrator, who generates and deletes keys, and an Operator, who
+      # signs. The module's configuration names them without their
+      # passphrases, so every login goes through the ceremony.
+      - name: Provision it
+        run: |
+          url=https://127.0.0.1:8443/api/v1
+          for _ in $(seq 1 60); do
+            case "$(curl -sk "$url/health/state")" in *Unprovisioned*) break ;; esac
+            sleep 2
+          done
+          curl -skf -X POST "$url/provision" -H 'Content-Type: application/json' \
+            -d "{\"unlockPassphrase\":\"unlock-passphrase\",\"adminPassphrase\":\"admin-passphrase\",\"systemTime\":\"$(date -u +%Y-%m-%dT%H:%M:%SZ)\"}"
+          curl -skf -X PUT "$url/users/operator" -u admin:admin-passphrase \
+            -H 'Content-Type: application/json' \
+            -d '{"realName":"Operator","role":"Operator","passphrase":"operator-passphrase"}'
+          printf '%s\n' 'slots:' '  - label: rite-test' '    operator:' '      username: operator' \
+            '    administrator:' '      username: admin' '    instances:' \
+            "      - url: $url" '        danger_insecure_cert: true' > "$RUNNER_TEMP/p11nethsm.conf"
+      # The ceremonies whose user generates keys skip themselves: on a NetHSM,
+      # the Administrator generates.
+      - name: Run ceremonies on the NetHSM
+        env:
+          SOFTHSM2_MODULE: ${{ runner.temp }}/${{ env.NETHSM_MODULE }}
+          P11NETHSM_CONFIG_FILE: ${{ runner.temp }}/p11nethsm.conf
+          RITE_TOKEN_PIN: operator-passphrase
+          RITE_TOKEN_SO_PIN: admin-passphrase
+        run: cargo test -p rite --features pkcs11 --test hardware_pkcs11 -- --ignored --nocapture --test-threads=1
+
   msrv:
     # Verifies the MSRV floor declared on the library crates that are
     # published to crates.io. Binary-supporting crates (rite-stdlib,

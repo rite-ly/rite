@@ -1007,7 +1007,7 @@ impl KeyPolicy {
     /// use rite_sdk::{KeyAlgorithm, KeyPolicy, KeyUsages};
     ///
     /// let signing = KeyPolicy::default_for(KeyAlgorithm::EcdsaP256);
-    /// assert_eq!(signing.usages, KeyUsages::SIGN | KeyUsages::VERIFY);
+    /// assert_eq!(signing.usages, KeyUsages::SIGN);
     ///
     /// let kek = KeyPolicy::default_for(KeyAlgorithm::Aes256);
     /// assert_eq!(kek.usages, KeyUsages::WRAP | KeyUsages::UNWRAP);
@@ -1030,14 +1030,18 @@ impl KeyPolicy {
 
 impl Default for KeyPolicy {
     /// Most secure configuration for ceremony signing keys:
-    /// persistent=true, sensitive=true, extractable=false, sign+verify only.
+    /// persistent=true, sensitive=true, extractable=false, sign only.
+    ///
+    /// Not `verify`: verifying takes the public key, which anyone holding it
+    /// can do, so the usage protects nothing, and a token that keeps no
+    /// public-key usages (`NetHSM`) would refuse the key.
     fn default() -> Self {
         Self {
             persistent: true,
             sensitive: true,
             extractable: false,
             wrap_with_trusted_only: false,
-            usages: KeyUsages::SIGN | KeyUsages::VERIFY,
+            usages: KeyUsages::SIGN,
             access: AccessPolicy::default(),
         }
     }
@@ -1056,7 +1060,7 @@ pub struct KeySpec {
     /// Security and usage policy.
     pub policy: KeyPolicy,
     /// Backend-specific location hint.
-    /// PIV: "9c" maps to Signature slot. PKCS#11: slot index or partition label.
+    /// PIV: "9c" maps to Signature slot. PKCS#11: unused; the backend selects the token.
     /// Software: ignored.
     pub location_hint: Option<String>,
 }
@@ -2420,7 +2424,46 @@ pub enum TriesLeft {
     Unknown,
 }
 
-/// How a user credential reaches the device.
+/// Which of a device's logins a credential opens, on a device that has more
+/// than one: PKCS#11 `CKU_USER` and `CKU_SO`.
+///
+/// What each login may do is the device's rule. The PKCS#11 specification
+/// gives the security officer the token's administration and keeps private
+/// objects from it; some HSMs have it generate and delete keys too.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[serde(into = "String", try_from = "String")]
+pub enum LoginType {
+    /// The device's user, who uses its keys (`CKU_USER`).
+    #[default]
+    User,
+    /// The security officer (`CKU_SO`).
+    SecurityOfficer,
+}
+
+names!(LoginType {
+    User => "user",
+    SecurityOfficer => "so",
+});
+
+impl LoginType {
+    /// Refuses any login but the user's, for a device that has only that
+    /// one, such as a PIV card.
+    ///
+    /// # Errors
+    ///
+    /// [`BackendError::UnsupportedOperation`](crate::BackendError::UnsupportedOperation)
+    /// for any other login type.
+    pub fn only_user(self) -> Result<(), crate::BackendError> {
+        match self {
+            LoginType::User => Ok(()),
+            LoginType::SecurityOfficer => Err(crate::BackendError::UnsupportedOperation(
+                "this device has no security officer login".to_string(),
+            )),
+        }
+    }
+}
+
+/// How a credential reaches the device.
 #[derive(Clone, Copy)]
 pub enum Presented<'a> {
     /// A secret the host passes to the device: a PIN, a passphrase.
@@ -2505,6 +2548,20 @@ bitflags::bitflags! {
         /// The user PIN must be changed before it is used
         /// (`CKF_USER_PIN_TO_BE_CHANGED`).
         const USER_PIN_TO_BE_CHANGED = 0b0000_1000_0000;
+        /// A wrong security officer PIN has been entered since the SO's last
+        /// successful login (`CKF_SO_PIN_COUNT_LOW`).
+        const SO_PIN_COUNT_LOW    = 0b0001_0000_0000;
+        /// One more wrong security officer PIN locks it
+        /// (`CKF_SO_PIN_FINAL_TRY`).
+        const SO_PIN_FINAL_TRY    = 0b0010_0000_0000;
+        /// The security officer PIN is locked (`CKF_SO_PIN_LOCKED`).
+        const SO_PIN_LOCKED       = 0b0100_0000_0000;
+        /// The security officer PIN must be changed before it is used
+        /// (`CKF_SO_PIN_TO_BE_CHANGED`).
+        const SO_PIN_TO_BE_CHANGED = 0b1000_0000_0000;
+        /// The token takes its PIN on its own path, a PIN pad or a PED, and
+        /// not from the host (`CKF_PROTECTED_AUTHENTICATION_PATH`).
+        const PROTECTED_AUTHENTICATION_PATH = 0b0001_0000_0000_0000;
     }
 }
 
@@ -3289,8 +3346,7 @@ mod tests {
             !policy.extractable,
             "ceremony keys must not be extractable by default"
         );
-        assert!(policy.usages.contains(KeyUsages::SIGN));
-        assert!(policy.usages.contains(KeyUsages::VERIFY));
+        assert_eq!(policy.usages, KeyUsages::SIGN);
         assert!(
             !policy.usages.contains(KeyUsages::ENCRYPT),
             "signing-only default must not permit encryption"

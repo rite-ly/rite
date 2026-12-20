@@ -13,6 +13,9 @@
 //! ```
 //!
 //! Without `SOFTHSM2_MODULE`, each test returns without touching anything.
+//! `RITE_TOKEN_PIN` replaces the user PIN `1234`. On a token whose security
+//! officer generates keys, such as a `NetHSM`, `RITE_TOKEN_SO_PIN` gives the
+//! officer's PIN, and the `NetHSM` example runs too.
 //! Each run labels its keys with a fresh suffix, and deletes them at the end.
 //!
 //! Steps run in-process, as in `hardware_yubikey.rs`, so each test can
@@ -38,8 +41,11 @@ use rite_runtime::test_support::StepRunner;
 use rite_runtime::{ArtifactValue, BackendRegistry, ExecutionError, Response};
 use secrecy::SecretString;
 
-/// The user PIN the setup command gives the token.
-const PIN: &str = "1234";
+/// The token's user PIN: `RITE_TOKEN_PIN`, or the `1234` the setup command
+/// above gives `SoftHSM`.
+static PIN: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
+    std::env::var("RITE_TOKEN_PIN").unwrap_or_else(|_| "1234".to_string())
+});
 /// The label the setup command gives the token.
 const TOKEN: &str = "rite-test";
 /// The module path the example names, which the tests replace.
@@ -61,6 +67,16 @@ fn token() -> Option<(MutexGuard<'static, ()>, String)> {
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     Some((turn, module))
+}
+
+/// Whether the token's user generates keys, as on `SoftHSM`; not when
+/// `RITE_TOKEN_SO_PIN` says the security officer does.
+fn user_generates() -> bool {
+    if std::env::var_os("RITE_TOKEN_SO_PIN").is_some() {
+        eprintln!("RITE_TOKEN_SO_PIN is set: skipping a ceremony whose user generates keys");
+        return false;
+    }
+    true
 }
 
 /// A suffix no earlier run used, so labels from a failed run left on the
@@ -150,7 +166,7 @@ fn run(yaml: &str, material: &[u8], responses: Vec<Response>) -> Run {
 }
 
 fn pin() -> Response {
-    Response::Secret(SecretString::from(PIN))
+    Response::Secret(SecretString::from(PIN.as_str()))
 }
 
 /// A certificate artifact, which a step leaves in DER.
@@ -169,13 +185,15 @@ fn verify_off_token(key: &PKey<Public>, data: &[u8], signature: &[u8]) {
     );
 }
 
-/// What the token reported of a key at `generate_key`: made on the token,
-/// never extractable, with a 16-byte `CKA_ID`, and asking for the PIN once
-/// per login.
+/// What the token reported of a key at `generate_key`: whether it was made
+/// on the token, never extractable, with a 16-byte `CKA_ID`, and asking for
+/// the PIN once per login.
 fn assert_token_key(fact: &serde_json::Value) {
     let outputs = &fact["outputs"];
     let attributes = &outputs["token_attributes"];
-    assert_eq!(attributes["local"], true, "{fact}");
+    // The token's claim, recorded as it is: NetHSM reports every key as not
+    // generated on the token.
+    assert!(attributes["local"].is_boolean(), "{fact}");
     assert_eq!(attributes["never_extractable"], true, "{fact}");
     assert_eq!(attributes["always_sensitive"], true, "{fact}");
     assert_eq!(
@@ -195,6 +213,9 @@ fn the_root_ca_example_runs_on_the_token() {
     let Some((_turn, module)) = token() else {
         return;
     };
+    if !user_generates() {
+        return;
+    }
     let run_id = fresh();
     let root = format!("root-ca-{run_id}");
     let sub = format!("sub-ca-{run_id}");
@@ -275,6 +296,128 @@ fn the_root_ca_example_runs_on_the_token() {
     );
 }
 
+/// A section that ends the user's session, then logs the officer in again
+/// to delete the keys the `NetHSM` example generated.
+const OFFICER_CLEANUP: &str = r"
+  cleanup:
+    name: Cleanup
+    role: ${role.administrator}
+    steps:
+      operator_logout:
+        action: end_session
+        backend: hsm
+        reads:
+          credential: ${credential.hsm_operator}
+      admin_login_again:
+        action: authenticate
+        backend: hsm
+        reads:
+          credential: ${credential.hsm_admin}
+      delete_root_key:
+        action: delete_key
+        backend: hsm
+        reads: ${artifact.root_ca_key}
+      delete_sub_key:
+        action: delete_key
+        backend: hsm
+        reads: ${artifact.sub_ca_key}
+      admin_logout_again:
+        action: end_session
+        backend: hsm
+        reads:
+          credential: ${credential.hsm_admin}
+";
+
+/// The `NetHSM` example runs on a token whose security officer generates
+/// keys and whose user signs: the officer generates both keys and ends its
+/// session, then the user signs the certificates and the manifest. The
+/// officer logs in again to delete the keys. It runs when
+/// `RITE_TOKEN_SO_PIN` gives the officer's PIN, which says the token is of
+/// that kind; `SoftHSM`'s officer cannot generate.
+#[test]
+#[ignore = "needs a PKCS#11 token; see the module documentation"]
+fn the_officer_and_user_example_runs_on_the_token() {
+    let Some((_turn, module)) = token() else {
+        return;
+    };
+    let Ok(so_pin) = std::env::var("RITE_TOKEN_SO_PIN") else {
+        eprintln!("RITE_TOKEN_SO_PIN is not set: skipping the officer and user example");
+        return;
+    };
+    let run_id = fresh();
+    let root = format!("root-{run_id}");
+    let sub = format!("sub-{run_id}");
+    let example = std::fs::read_to_string(examples_dir().join("root_ca_nethsm.rite.yaml")).unwrap();
+    let example_module = "/usr/local/lib/nethsm-pkcs11.so";
+    for named in [
+        example_module,
+        "token_label: rite-root-ca",
+        "root-ca-2026",
+        "sub-ca-2026",
+    ] {
+        assert!(
+            example.contains(named),
+            "the example no longer names {named}"
+        );
+    }
+    let yaml = example
+        .replace(example_module, &module)
+        .replace(
+            "token_label: rite-root-ca",
+            &format!("token_label: {TOKEN}"),
+        )
+        .replace("root-ca-2026", &root)
+        .replace("sub-ca-2026", &sub)
+        + OFFICER_CLEANUP;
+    let manifest = std::fs::read(examples_dir().join("test_data/manifest.txt")).unwrap();
+    let so = || Response::Secret(SecretString::from(so_pin.as_str()));
+
+    let run = run(
+        &yaml,
+        &manifest,
+        vec![so(), pin(), Response::Text("attest".to_string()), so()],
+    );
+    run.completed();
+
+    let logins = run.operations("authenticate");
+    let declared: Vec<_> = logins
+        .iter()
+        .map(|fact| {
+            (
+                fact["inputs"]["credential"].as_str().unwrap(),
+                fact["inputs"]["login"].as_str(),
+                fact["inputs"]["principal"].as_str(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        declared,
+        [
+            ("hsm_admin", Some("so"), Some("admin")),
+            ("hsm_operator", None, Some("operator")),
+            ("hsm_admin", Some("so"), Some("admin")),
+        ]
+    );
+    assert_eq!(run.operations("end_session").len(), 3);
+    let generated = run.operations("generate_key");
+    assert_eq!(generated.len(), 2, "{generated:#?}");
+    for fact in &generated {
+        assert_token_key(fact);
+    }
+    assert_eq!(run.operations("delete_key").len(), 2);
+
+    let root_cert = certificate(&run, "root_ca_cert");
+    let sub_cert = certificate(&run, "sub_ca_cert");
+    let root_key = root_cert.public_key().unwrap();
+    assert!(root_cert.verify(&root_key).unwrap(), "root self-signature");
+    assert!(sub_cert.verify(&root_key).unwrap(), "sub CA signed by root");
+    verify_off_token(
+        &sub_cert.public_key().unwrap(),
+        &manifest,
+        run.bytes("manifest_signature"),
+    );
+}
+
 /// A key generated in one ceremony, with `authentication: per_session`,
 /// signs in a later one that names it by its label. The later ceremony
 /// binds it before the login, and deletes it at the end.
@@ -284,6 +427,9 @@ fn a_key_the_token_held_signs_in_a_later_ceremony() {
     let Some((_turn, module)) = token() else {
         return;
     };
+    if !user_generates() {
+        return;
+    }
     let label = format!("held-{}", fresh());
     let data = b"second ceremony\n";
     let backend = format!(
@@ -295,7 +441,7 @@ fn a_key_the_token_held_signs_in_a_later_ceremony() {
 credentials:
   pin:
     backend: hsm
-    grants: user
+    grants: [manage_keys, use_keys]
     source: entered
 roles:
   officer:

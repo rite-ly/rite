@@ -21,12 +21,15 @@ use cryptoki::types::AuthPin;
 use rite_pkcs11::{Pkcs11Config, Pkcs11TokenBackend};
 use rite_sdk::{
     Backend, BackendError, KeyAlgorithm, KeyDeletion, KeyId, KeyPolicy, KeySpec, KeyStoreBackend,
-    KeyUsages, LoginBackend, Pkcs11Backend, Pkcs11TokenFlags, Presented, Sha256Digest,
+    KeyUsages, LoginBackend, LoginType, Pkcs11Backend, Pkcs11TokenFlags, Presented, Sha256Digest,
     SignAlgorithm, SignBackend,
 };
 
-/// The fixture PIN, matching the setup command above.
-const PIN: &str = "1234";
+/// The token's user PIN: `RITE_TOKEN_PIN`, or the `1234` the setup command
+/// above gives `SoftHSM`.
+static PIN: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
+    std::env::var("RITE_TOKEN_PIN").unwrap_or_else(|_| "1234".to_string())
+});
 
 fn backend() -> Option<Pkcs11TokenBackend> {
     let module = std::env::var("SOFTHSM2_MODULE").ok()?;
@@ -52,7 +55,7 @@ fn backend() -> Option<Pkcs11TokenBackend> {
 /// [`BackendError::AlreadyLoggedIn`], which a ceremony refuses; a test that
 /// only needs the session logged in can accept it.
 fn login(backend: &mut Pkcs11TokenBackend) {
-    match backend.login(Presented::Secret(PIN.as_bytes())) {
+    match backend.login(LoginType::User, Presented::Secret(PIN.as_bytes())) {
         Ok(_) | Err(BackendError::AlreadyLoggedIn) => {}
         Err(e) => panic!("log in: {e}"),
     }
@@ -436,8 +439,8 @@ fn a_wrong_pin_is_refused_without_a_count() {
         return;
     };
     let error = backend
-        .login(Presented::Secret(b"0000"))
-        .expect_err("the fixture PIN is 1234");
+        .login(LoginType::User, Presented::Secret(b"0000"))
+        .expect_err("the fixture PIN is not 0000");
     assert!(
         matches!(
             error,
@@ -457,7 +460,9 @@ fn reports_the_state_of_its_user_pin() {
     let Some(mut backend) = backend() else {
         return;
     };
-    let state = backend.login_state().expect("an initialized PIN");
+    let state = backend
+        .login_state(LoginType::User)
+        .expect("an initialized PIN");
     assert!(
         state
             .pin_length
@@ -477,7 +482,7 @@ fn a_second_login_is_refused_whatever_the_pin() {
     };
     login(&mut backend);
     let error = backend
-        .login(Presented::Secret(b"not the PIN"))
+        .login(LoginType::User, Presented::Secret(b"not the PIN"))
         .expect_err("already logged in");
     assert!(matches!(error, BackendError::AlreadyLoggedIn), "{error:?}");
 }
@@ -689,9 +694,11 @@ fn generates_an_ec_pair_and_signs_with_it() {
 
     let attributes = backend.key_security_attributes(&metadata.key_id).unwrap();
     assert_eq!(attributes.object_id.as_ref().map(String::len), Some(32));
-    assert_eq!(attributes.local, Some(true));
+    // The token's claim, recorded as it is: NetHSM reports every key as not
+    // generated on the token.
+    assert!(attributes.local.is_some(), "{attributes:?}");
     assert_eq!(attributes.never_extractable, Some(true));
-    assert_eq!(attributes.usages, KeyUsages::SIGN | KeyUsages::VERIFY);
+    assert_eq!(attributes.usages, KeyUsages::SIGN);
     assert!(attributes.unreported_usages().is_empty(), "{attributes:?}");
 
     let signature = backend
@@ -808,4 +815,31 @@ fn the_public_half_of_a_token_key_is_read_before_a_login() {
     );
     login(&mut backend);
     backend.delete_key(&key_id).expect("clean up");
+}
+
+/// A login on the device needs a token that asks for the PIN itself, which
+/// `SoftHSM` does not: the backend refuses before sending the token a null
+/// PIN.
+#[test]
+#[ignore = "needs SOFTHSM2_MODULE"]
+fn a_login_on_the_device_needs_a_path_of_its_own() {
+    let Some(mut backend) = backend() else {
+        return;
+    };
+    if backend
+        .token_info()
+        .expect("token info")
+        .flags
+        .contains(Pkcs11TokenFlags::PROTECTED_AUTHENTICATION_PATH)
+    {
+        eprintln!("the token has a protected authentication path: nothing to refuse");
+        return;
+    }
+    let error = backend
+        .login(LoginType::User, Presented::OnDevice)
+        .expect_err("no path of its own");
+    assert!(
+        matches!(error, BackendError::UnsupportedOperation(_)),
+        "{error:?}"
+    );
 }

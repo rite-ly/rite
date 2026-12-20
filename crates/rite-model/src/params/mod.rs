@@ -41,7 +41,7 @@ pub use extensions::{
     ExplicitText, Issuance, Issuer, IssuerCertificate, KeyPurpose, KeyType, KeyUsageBit,
     NameConstraints, NameSubtree, Oid, SanSource, Signing, SubjectAltName, Uri,
 };
-pub use piv::{AuthenticateParams, PIV_SLOT, PivReadCertificateParams};
+pub use piv::{AuthenticateParams, EndSessionParams, PIV_SLOT, PivReadCertificateParams};
 pub use pki::{
     CertificateTime, CertificateTimeError, DEFAULT_VALIDITY_DAYS, GenerateCsrParams,
     IssueCertificateParams, SECONDS_PER_DAY,
@@ -112,6 +112,7 @@ pub fn cross_field(action: ActionType, with: &serde_json::Value) -> Vec<ParamErr
         | ActionType::GatherEntropy
         | ActionType::PivReadCertificate
         | ActionType::Authenticate
+        | ActionType::EndSession
         | ActionType::GenerateCsr => Vec::new(),
     }
 }

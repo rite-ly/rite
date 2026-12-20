@@ -37,6 +37,17 @@ pub struct AuthenticateParams {
     pub message: Option<String>,
 }
 
+/// The `with` block of `end_session`.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+#[non_exhaustive]
+pub struct EndSessionParams {
+    /// Shown to the operator when the step starts, such as how to end a
+    /// login made out of band on the device.
+    #[serde(default)]
+    pub message: Option<String>,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

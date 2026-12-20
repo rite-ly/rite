@@ -26,7 +26,7 @@ credentials:
   hsm_pin:
     title: "Token user PIN"
     backend: hsm
-    grants: user
+    grants: [manage_keys, use_keys]
     source: entered
     description: "The user PIN set when the token was initialized."
 

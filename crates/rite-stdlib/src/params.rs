@@ -88,14 +88,14 @@ mod tests {
     use super::*;
 
     /// A recovered key's default usages follow what the ceremony declared it
-    /// is, because sign and verify is right for a keypair and impossible for a
+    /// is, because signing is right for a keypair and impossible for a
     /// symmetric key, which exists only to wrap.
     #[test]
     fn the_default_policy_for_a_recovered_key_follows_its_algorithm() {
         use rite_sdk::{KeyAlgorithm, KeyUsages};
 
         let keypair = installed_key_default_policy(Some(KeyAlgorithm::Rsa4096));
-        assert_eq!(keypair.usages, KeyUsages::SIGN | KeyUsages::VERIFY);
+        assert_eq!(keypair.usages, KeyUsages::SIGN);
 
         let secret = installed_key_default_policy(Some(KeyAlgorithm::Aes256));
         assert_eq!(secret.usages, KeyUsages::WRAP | KeyUsages::UNWRAP);

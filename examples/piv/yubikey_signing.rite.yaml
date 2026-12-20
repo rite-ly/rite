@@ -19,7 +19,7 @@ backends:
 credentials:
   card_pin:
     backend: token
-    grants: user
+    grants: [use_keys]
     source: entered
     description: "PIV PIN of the signing YubiKey, known to the release signer."
 

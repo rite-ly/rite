@@ -71,8 +71,10 @@ For a symmetric key, write the check value on the envelope:
 ```yaml
 read_back_archive_key:
   action: oral_readback
+  reads:
+    value: ${artifact.archive_key.kcv}
   with:
-    value: ${artifact.archive_key.kcv | hex}
+    format: hex
 ```
 
 For symmetric-key check values, see

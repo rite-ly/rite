@@ -196,7 +196,9 @@ fn script_renders_step_specs_resolved_params_and_clean_layout() {
     let backup_html = render_script(&backup, &Branding::default(), Theme::Formal).unwrap();
     assert!(backup_html.contains("class=\"val-origin\""));
     assert!(backup_html.contains("param.escrow_fingerprint"));
-    assert!(backup_html.contains("class=\"val-expr\""));
+    let wrap = resolve("examples/showcase/wrap_and_unwrap.rite.yaml");
+    let wrap_html = render_script(&wrap, &Branding::default(), Theme::Formal).unwrap();
+    assert!(wrap_html.contains("class=\"val-expr\""));
 
     // Retry policy badges render on constrained steps.
     let retry_ceremony = resolve("examples/showcase/retry_guards.rite.yaml");

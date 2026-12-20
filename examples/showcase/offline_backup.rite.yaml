@@ -178,8 +178,10 @@ sections:
           confirms it is copied to ceremony media, not internal disk.
       readback_fingerprint:
         action: oral_readback
-        with:
+        reads:
           value: "${artifact.backup_key}"
+        with:
+          digest: sha256
           format: hex
           characters: 32
           message: "Read the first 32 hex characters of the public-key fingerprint aloud; the second witness confirms them against the worksheet."

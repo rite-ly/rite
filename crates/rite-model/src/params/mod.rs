@@ -51,13 +51,13 @@ pub use schema::{KEYWORDS, generator, with_schema};
 pub use sharing::{EnterShareParams, RevealParams, SplitSecretParams};
 pub use verification::{
     CheckValueParams, ClockCheckParams, ConfirmParams, MachineInfoParams, OralReadbackParams,
-    ReadbackFormat,
+    ReadbackDigest, ReadbackFormat, format_readback, nato_spell,
 };
 
 use serde::{Deserialize, Serialize};
 
 use crate::transcript::{Format, ValidatorSpec, compile_pattern};
-use crate::types::ActionType;
+use crate::types::{ActionType, Vocabulary};
 
 /// A `with:` value an action cannot accept.
 ///
@@ -87,11 +87,11 @@ pub fn cross_field(action: ActionType, with: &serde_json::Value) -> Vec<ParamErr
         ActionType::SplitSecret => share_counts(with),
         ActionType::EnterValue | ActionType::EnterSecret => entry_shape(with),
         ActionType::IssueCertificate => pki::issue_certificate_rules(with),
+        ActionType::OralReadback => oral_readback_rules(with),
 
         ActionType::ClockCheck
         | ActionType::Confirm
         | ActionType::CheckValue
-        | ActionType::OralReadback
         | ActionType::Reveal
         | ActionType::MachineInfo
         | ActionType::GenerateKey
@@ -127,6 +127,51 @@ fn share_counts(with: &serde_json::Value) -> Vec<ParamError> {
         }],
         _ => Vec::new(),
     }
+}
+
+/// Cross-field rules for `oral_readback` over a literal `with.value`: it is
+/// not empty, `characters` fits in it, and NATO can spell it. The messages
+/// do not quote the value. A byte format on text is refused by the resolver,
+/// which also sees a `with.value` that is an expression.
+fn oral_readback_rules(with: &serde_json::Value) -> Vec<ParamError> {
+    let mut errors = Vec::new();
+    let format = with
+        .get("format")
+        .and_then(serde_json::Value::as_str)
+        .and_then(ReadbackFormat::from_name);
+    let characters = with
+        .get("characters")
+        .and_then(serde_json::Value::as_u64)
+        .and_then(|n| usize::try_from(n).ok());
+
+    if let Some(text) = with.get("value").and_then(serde_json::Value::as_str) {
+        let text_len = text.chars().count();
+        if text_len == 0 {
+            errors.push(ParamError {
+                message: "'value' must not be empty".to_string(),
+            });
+        }
+        if let Some(count) = characters
+            && count > text_len
+        {
+            errors.push(ParamError {
+                message: "'characters' exceeds the length of 'value'".to_string(),
+            });
+        }
+        if matches!(format, None | Some(ReadbackFormat::NatoPhonetic)) {
+            let checked: String = match characters {
+                Some(count) => text.chars().take(count).collect(),
+                None => text.to_string(),
+            };
+            if nato_spell(&checked).is_err() {
+                errors.push(ParamError {
+                    message: "'value' contains a character with no NATO phonetic spelling"
+                        .to_string(),
+                });
+            }
+        }
+    }
+    errors
 }
 
 /// The shape an `enter_value` or `enter_secret` step gives the value it asks

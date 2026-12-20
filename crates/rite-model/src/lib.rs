@@ -73,6 +73,7 @@ pub use ir::{
 };
 
 pub use display::{Layout, RevealFormat, TypedRow, TypedValue, UnknownRevealFormat};
+pub use params::{ReadbackDigest, ReadbackFormat};
 pub use transcript::{
     AttestationAnchor, AttestedClaimsRecord, CERT_SERIAL_PURPOSE, ErrorClass, ErrorRecord,
     FACT_TYPES, FACT_VOCABULARY, Format, Level, PLACEHOLDER_LIMIT, Prompt, RequirementRecord,

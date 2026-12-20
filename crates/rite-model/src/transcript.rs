@@ -1659,6 +1659,86 @@ pub enum StepFact {
         #[cfg_attr(test, schemars(description = "The statement, word for word."))]
         statement: String,
     },
+    /// A value was read aloud for a second person to check (`oral_readback`).
+    ///
+    /// Restricted: `shown` may carry a run parameter or a serial number.
+    #[cfg_attr(
+        test,
+        schemars(
+            description = "A value was read aloud for a second person to verify against an \
+            external reference."
+        )
+    )]
+    ValueReadBack {
+        /// Step that performed the readback.
+        #[cfg_attr(test, schemars(description = "The step that performed the readback."))]
+        step: StepId,
+        /// The artifact read back, by its name in the ceremony (such as
+        /// `backup_key` or `kek.kcv`). Absent when the value came from
+        /// `with.value`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(
+            test,
+            schemars(
+                description = "The artifact read back, by its name in the ceremony. Absent \
+                when the value came from with.value."
+            )
+        )]
+        source: Option<String>,
+        /// SHA-256 digest of the full input (bytes, or UTF-8 text), before any
+        /// `digest` transform or truncation.
+        #[cfg_attr(
+            test,
+            schemars(
+                description = "SHA-256 digest of the full input before any hash transform or \
+                truncation."
+            )
+        )]
+        input_digest: Sha256Digest,
+        /// Hash transform applied to the read bytes before encoding, if any.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(
+            test,
+            schemars(
+                description = "Hash transform applied to the read bytes before encoding, if any."
+            )
+        )]
+        hashed: Option<crate::params::ReadbackDigest>,
+        /// Format the value was read aloud in.
+        #[cfg_attr(
+            test,
+            schemars(description = "The format the value was read aloud in.")
+        )]
+        format: crate::params::ReadbackFormat,
+        /// Number of symbols read aloud, excluding grouping whitespace. Equals
+        /// `shown.chars().count()`.
+        #[cfg_attr(
+            test,
+            schemars(
+                description = "Number of symbols read aloud, excluding grouping whitespace; \
+                equals the character length of `shown`."
+            )
+        )]
+        characters: u32,
+        /// Exact symbols read aloud, without grouping whitespace.
+        #[cfg_attr(
+            test,
+            schemars(description = "The exact symbols read aloud, without grouping whitespace.")
+        )]
+        shown: String,
+        /// How many times the value was read aloud.
+        #[cfg_attr(
+            test,
+            schemars(description = "How many times the value was read aloud.")
+        )]
+        readings: u32,
+        /// Whether the confirmer verified that the readback matched.
+        #[cfg_attr(
+            test,
+            schemars(description = "Whether the confirmer verified the readback.")
+        )]
+        confirmed: bool,
+    },
     /// An artifact was written to the run's `artifacts/` directory.
     #[cfg_attr(
         test,
@@ -1928,6 +2008,7 @@ pub const FACT_TYPES: &[&str] = &[
     "wrap_recipient_recorded",
     "key_attested",
     "attestation_recorded",
+    "value_read_back",
     "artifact_written",
     "deviation_recorded",
     "step_attempt_failed",
@@ -2002,6 +2083,7 @@ impl StepFact {
             | StepFact::MaterialLoaded { .. }
             | StepFact::BackendBound { .. }
             | StepFact::PromptAnswered { .. }
+            | StepFact::ValueReadBack { .. }
             | StepFact::WrapRecipientRecorded { .. }
             | StepFact::StepAttemptFailed { .. }
             | StepFact::DeviationRecorded { .. }
@@ -2048,6 +2130,8 @@ impl StepFact {
             | StepFact::ActStarted { .. }
             | StepFact::StepStarted { .. }
             | StepFact::PromptAnswered { .. }
+            // Records what was read aloud and confirmed, not a side effect on the world.
+            | StepFact::ValueReadBack { .. }
             // Records an input the step read, not work it performed.
             | StepFact::WrapRecipientRecorded { .. }
             // A check over evidence already held; repeating it changes nothing.
@@ -2864,6 +2948,36 @@ mod schema_snapshot_tests {
                 "step": "s1",
                 "role": "crypto_officer",
                 "statement": "I confirm.",
+            }),
+        );
+    }
+
+    #[test]
+    fn value_read_back() {
+        let input_digest = Sha256Digest::of(b"backup spki");
+        assert_json(
+            &StepFact::ValueReadBack {
+                step: StepId::new("s1"),
+                source: Some("backup_key".to_string()),
+                input_digest: input_digest.clone(),
+                hashed: Some(crate::params::ReadbackDigest::Sha256),
+                format: crate::params::ReadbackFormat::Hex,
+                characters: 32,
+                shown: "0123456789ABCDEF0123456789ABCDEF".to_string(),
+                readings: 2,
+                confirmed: true,
+            },
+            &json!({
+                "type": "value_read_back",
+                "step": "s1",
+                "source": "backup_key",
+                "input_digest": input_digest.as_str(),
+                "hashed": "sha256",
+                "format": "hex",
+                "characters": 32,
+                "shown": "0123456789ABCDEF0123456789ABCDEF",
+                "readings": 2,
+                "confirmed": true,
             }),
         );
     }

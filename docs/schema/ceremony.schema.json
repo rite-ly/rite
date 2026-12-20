@@ -233,7 +233,7 @@
           "const": "check_value"
         },
         {
-          "description": "Have one person read a value aloud for another to check.\n\nUse it to check a value against something outside the machine, such as a label or a printed document. The value is shown in the NATO phonetic alphabet or in hexadecimal.",
+          "description": "Have one person read a value aloud for another to check.\n\nUse it to check an artifact, digest, or text value against something outside the machine, such as a label, device display, or printed sheet.",
           "type": "string",
           "const": "oral_readback"
         },
@@ -2304,20 +2304,24 @@
           "type": "object",
           "properties": {
             "characters": {
-              "description": "The number of characters to read aloud from the start of the value.",
+              "description": "The number of symbols to read aloud from the start of the encoded value, excluding grouping spaces. Must be at least 1 and no longer than the encoded value.",
               "anyOf": [
                 {
                   "type": "integer",
                   "maximum": 4294967295,
-                  "minimum": 0
+                  "minimum": 1
                 },
                 {
                   "$ref": "#/$defs/Expression"
                 }
               ]
             },
+            "digest": {
+              "description": "Hash the read bytes with this algorithm before encoding. Applies only to binary artifacts read through `reads.value`.",
+              "$ref": "#/$defs/ReadbackDigest"
+            },
             "format": {
-              "description": "The format used to display the value. Defaults to `nato_phonetic`.",
+              "description": "The format used to display the value. Defaults to `hex` for bytes and `nato_phonetic` for text.",
               "$ref": "#/$defs/ReadbackFormat"
             },
             "message": {
@@ -2332,7 +2336,7 @@
               ]
             },
             "value": {
-              "description": "The value to read aloud, such as a fingerprint from an artifact.",
+              "description": "A text value (literal or run parameter) to read aloud. Mutually exclusive with `reads.value`; artifacts must be passed through `reads.value`.",
               "anyOf": [
                 {
                   "type": "string"
@@ -2343,10 +2347,7 @@
               ]
             }
           },
-          "additionalProperties": false,
-          "required": [
-            "value"
-          ]
+          "additionalProperties": false
         },
         {
           "$ref": "#/$defs/Expression"
@@ -2537,6 +2538,19 @@
         "type"
       ]
     },
+    "ReadbackDigest": {
+      "anyOf": [
+        {
+          "type": "string",
+          "enum": [
+            "sha256"
+          ]
+        },
+        {
+          "$ref": "#/$defs/Expression"
+        }
+      ]
+    },
     "ReadbackFormat": {
       "anyOf": [
         {
@@ -2544,7 +2558,7 @@
           "enum": [
             "nato_phonetic",
             "hex",
-            "raw",
+            "base32",
             "nato"
           ]
         },
@@ -3097,6 +3111,124 @@
           },
           "then": {
             "allOf": [
+              {
+                "properties": {
+                  "reads": {
+                    "type": "object",
+                    "properties": {
+                      "value": {
+                        "description": "Takes public_key, certificate, csr, attestation, signature, wrapped_key, encrypted_data, bytes or text.",
+                        "type": "string"
+                      }
+                    },
+                    "additionalProperties": false,
+                    "required": []
+                  }
+                }
+              },
+              {
+                "if": {
+                  "properties": {
+                    "with": {
+                      "type": "object",
+                      "required": [
+                        "digest"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "with"
+                  ]
+                },
+                "then": {
+                  "properties": {
+                    "reads": {
+                      "errorMessage": "'with.digest' applies only when 'oral_readback' reads 'value', which this step does not",
+                      "required": [
+                        "value"
+                      ],
+                      "x-message": "'with.digest' applies only when 'oral_readback' reads 'value', which this step does not"
+                    }
+                  },
+                  "errorMessage": "'with.digest' applies only when 'oral_readback' reads 'value', which this step does not",
+                  "required": [
+                    "reads"
+                  ],
+                  "x-message": "'with.digest' applies only when 'oral_readback' reads 'value', which this step does not"
+                }
+              },
+              {
+                "errorMessage": "'oral_readback' requires either 'reads.value' or 'with.value'",
+                "not": {
+                  "allOf": [
+                    {
+                      "not": {
+                        "properties": {
+                          "reads": {
+                            "type": "object",
+                            "required": [
+                              "value"
+                            ]
+                          }
+                        },
+                        "required": [
+                          "reads"
+                        ]
+                      }
+                    },
+                    {
+                      "not": {
+                        "properties": {
+                          "with": {
+                            "type": "object",
+                            "required": [
+                              "value"
+                            ]
+                          }
+                        },
+                        "required": [
+                          "with"
+                        ]
+                      }
+                    }
+                  ]
+                },
+                "x-message": "'oral_readback' requires either 'reads.value' or 'with.value'"
+              },
+              {
+                "errorMessage": "'oral_readback' cannot take both 'reads.value' and 'with.value'",
+                "not": {
+                  "allOf": [
+                    {
+                      "properties": {
+                        "reads": {
+                          "type": "object",
+                          "required": [
+                            "value"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "reads"
+                      ]
+                    },
+                    {
+                      "properties": {
+                        "with": {
+                          "type": "object",
+                          "required": [
+                            "value"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "with"
+                      ]
+                    }
+                  ]
+                },
+                "x-message": "'oral_readback' cannot take both 'reads.value' and 'with.value'"
+              },
               {
                 "properties": {
                   "with": {

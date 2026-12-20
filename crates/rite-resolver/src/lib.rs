@@ -800,7 +800,7 @@ sections:
                 ),
                 (
                     "nato_phonetik".to_string(),
-                    "Step 'bad_item': 'with.format' must be one of: nato_phonetic, hex, raw, \
+                    "Step 'bad_item': 'with.format' must be one of: nato_phonetic, hex, base32, \
                      nato, found 'nato_phonetik'"
                         .to_string()
                 ),
@@ -3142,6 +3142,277 @@ sections:
                 !messages(&after).iter().any(|e| e.contains("user login")),
                 "{:?}",
                 messages(&after)
+            );
+        }
+    }
+
+    mod oral_readback {
+        use super::*;
+
+        fn ceremony(steps: &str) -> String {
+            format!(
+                r#"version: "0.3"
+name: "Readback Test"
+backends:
+  soft: {{ provider: openssl }}
+roles:
+  op: {{ name: "Operator" }}
+parameters:
+  serial: {{ type: string }}
+sections:
+  main:
+    role: "${{role.op}}"
+    steps:
+{steps}
+"#
+            )
+        }
+
+        fn error_diags(yaml: &str) -> Vec<(Option<String>, String)> {
+            let (_, _, diags) = analyze_str(yaml);
+            diags
+                .into_iter()
+                .filter(|d| d.severity == Severity::Error)
+                .map(|d| (d.span.map(|s| span_text(yaml, s).to_string()), d.message))
+                .collect()
+        }
+
+        #[test]
+        fn accepts_bytes_with_digest_kcv_and_literal_or_param_text() {
+            let yaml = ceremony(
+                r#"      gen_key:
+        action: generate_key
+        backend: soft
+        with:
+          algorithm: ECDSA-P256
+        creates: kp
+      gen_kek:
+        action: generate_key
+        backend: soft
+        with:
+          algorithm: AES-256
+        creates: kek
+      read_pub:
+        action: oral_readback
+        reads:
+          value: "${artifact.kp.public}"
+        with:
+          digest: sha256
+          format: hex
+          characters: 32
+      read_kcv:
+        action: oral_readback
+        reads:
+          value: "${artifact.kek.kcv}"
+        with:
+          format: hex
+      read_serial:
+        action: oral_readback
+        with:
+          value: "RITE-USB-0007"
+          format: nato
+      read_param:
+        action: oral_readback
+        with:
+          value: "${param.serial}"
+          format: nato"#,
+            );
+            assert_eq!(error_diags(&yaml), Vec::<(Option<String>, String)>::new());
+        }
+
+        fn single_error(yaml: &str) -> (Option<String>, String) {
+            let errs = error_diags(yaml);
+            let mut iter = errs.into_iter();
+            let first = iter.next().expect("expected one error diagnostic");
+            assert!(iter.next().is_none(), "expected only one error diagnostic");
+            first
+        }
+
+        #[test]
+        fn requires_either_reads_value_or_with_value_with_distinct_messages() {
+            let neither = ceremony(
+                r"      empty:
+        action: oral_readback
+        with:
+          format: hex",
+            );
+            let (span, msg) = single_error(&neither);
+            assert_eq!(span.as_deref(), Some("empty"));
+            assert!(
+                msg.contains("requires either 'reads.value' or 'with.value'"),
+                "{msg}"
+            );
+
+            let both = ceremony(
+                r#"      gen_key:
+        action: generate_key
+        backend: soft
+        with:
+          algorithm: ECDSA-P256
+        creates: kp
+      both:
+        action: oral_readback
+        reads:
+          value: "${artifact.kp.public}"
+        with:
+          value: "ABC""#,
+            );
+            let (span, msg) = single_error(&both);
+            assert_eq!(span.as_deref(), Some("both"));
+            assert!(
+                msg.contains("cannot take both 'reads.value' and 'with.value'"),
+                "{msg}"
+            );
+        }
+
+        #[test]
+        fn digest_with_with_value_reports_a_single_error() {
+            let yaml = ceremony(
+                r#"      bad_digest:
+        action: oral_readback
+        with:
+          value: "ABC"
+          digest: sha256"#,
+            );
+            let (span, msg) = single_error(&yaml);
+            assert_eq!(span.as_deref(), Some("bad_digest"));
+            assert!(
+                msg.contains("'with.digest' applies only when 'oral_readback' reads 'value'"),
+                "{msg}"
+            );
+        }
+
+        #[test]
+        fn refuses_artifact_references_in_with_value() {
+            let yaml = ceremony(
+                r#"      gen_key:
+        action: generate_key
+        backend: soft
+        with:
+          algorithm: ECDSA-P256
+        creates: kp
+      bad:
+        action: oral_readback
+        with:
+          value: "${artifact.kp.public | sha256 | hex}""#,
+            );
+            let (span, msg) = single_error(&yaml);
+            assert_eq!(span.as_deref(), Some("bad"));
+            assert!(msg.contains("reads.value"), "{msg}");
+        }
+
+        #[test]
+        fn refuses_secrets_and_bare_backend_keys_in_reads_value() {
+            let secret = ceremony(
+                r#"      enter:
+        action: enter_secret
+        with:
+          message: "PIN"
+        creates: pin
+      bad_secret:
+        action: oral_readback
+        reads:
+          value: "${artifact.pin}"
+        with:
+          digest: sha256"#,
+            );
+            let (span, msg) = single_error(&secret);
+            assert_eq!(span.as_deref(), Some("bad_secret"));
+            assert!(msg.contains("pin") && msg.contains("secret"), "{msg}");
+
+            let bare_key = ceremony(
+                r#"      gen_key:
+        action: generate_key
+        backend: soft
+        with:
+          algorithm: ECDSA-P256
+        creates: kp
+      bad_key:
+        action: oral_readback
+        reads:
+          value: "${artifact.kp}""#,
+            );
+            let (span, msg) = single_error(&bare_key);
+            assert_eq!(span.as_deref(), Some("bad_key"));
+            assert!(msg.contains("kp") && msg.contains("backend_key"), "{msg}");
+        }
+
+        #[test]
+        fn refuses_byte_formats_digest_and_bad_characters_on_text() {
+            let yaml = ceremony(
+                r#"      enter_txt:
+        action: enter_value
+        with:
+          message: "Label"
+        creates: label
+      hex_on_literal:
+        action: oral_readback
+        with:
+          value: "ABC"
+          format: hex
+      hex_on_param:
+        action: oral_readback
+        with:
+          value: "${param.serial}"
+          format: hex
+      digest_on_text_artifact:
+        action: oral_readback
+        reads:
+          value: "${artifact.label}"
+        with:
+          digest: sha256
+          format: base32
+      too_long:
+        action: oral_readback
+        with:
+          value: "AB"
+          characters: 5
+      bad_char:
+        action: oral_readback
+        with:
+          value: "AB@C"
+          format: nato"#,
+            );
+            let errs = error_diags(&yaml);
+            assert!(
+                errs.iter().any(|(span, m)| {
+                    span.as_deref() == Some("hex_on_literal") && m.contains("applies to bytes")
+                }),
+                "{errs:?}"
+            );
+            assert!(
+                errs.iter().any(|(span, m)| {
+                    span.as_deref() == Some("hex_on_param") && m.contains("applies to bytes")
+                }),
+                "{errs:?}"
+            );
+            assert!(
+                errs.iter().any(|(span, m)| {
+                    span.as_deref() == Some("digest_on_text_artifact")
+                        && m.contains("binary artifacts")
+                }),
+                "{errs:?}"
+            );
+            assert!(
+                errs.iter().any(|(span, m)| {
+                    span.as_deref() == Some("digest_on_text_artifact")
+                        && m.contains("applies to bytes")
+                }),
+                "{errs:?}"
+            );
+            assert!(
+                errs.iter().any(|(span, m)| {
+                    span.as_deref() == Some("too_long") && m.contains("exceeds")
+                }),
+                "{errs:?}"
+            );
+            assert!(
+                errs.iter().any(|(span, m)| {
+                    span.as_deref() == Some("bad_char")
+                        && m.contains("NATO phonetic")
+                        && !m.contains('@')
+                }),
+                "{errs:?}"
             );
         }
     }

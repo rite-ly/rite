@@ -102,7 +102,7 @@ fact type has a default level:
 | Level | Facts |
 |---|---|
 | `public` | `ceremony_started`, `role_declared`, `act_started`, `step_started`, `key_bound`, `key_attested`, `backend_operation`, `attestation_recorded`, `step_completed`, `ceremony_completed`, `ceremony_failed`, and the entropy facts needed by `rite verify` to re-derive the entropy |
-| `restricted` | `parameter_bound`, `material_loaded`, `backend_bound`, `prompt_answered`, `wrap_recipient_recorded`, `step_attempt_failed`, `deviation_recorded`, `platform_recorded`, `network_state_recorded` |
+| `restricted` | `parameter_bound`, `material_loaded`, `backend_bound`, `prompt_answered`, `value_read_back`, `wrap_recipient_recorded`, `step_attempt_failed`, `deviation_recorded`, `platform_recorded`, `network_state_recorded` |
 | `confidential` | `role_assigned`, `material_digest`, `machine_info_recorded` |
 
 `artifact_written` takes its level from the artifact's kind. Certificates, attestations, public
@@ -149,6 +149,9 @@ material's name and the digest of its content, are separate facts. Fact types in
   `rehearsal` means it reached the mock root used in a dry run. The serial is not recorded.
 - `act_started`, `step_started`, `step_attempt_failed`, and `step_completed` record step progress.
 - `prompt_answered` records the prompt and the answer unless it is a secret.
+- `value_read_back` records an `oral_readback`: the artifact read from, if any, the digest of the
+  whole input, the hash applied, if any, the format, the number of symbols, the symbols read
+  aloud, the number of readings, and whether the confirmer verified them.
 - `backend_operation` records the operation kind, the backend used by the step, and what went in
   and came out. For `issue_certificate`, what came out is read back from the signed certificate:
   its fingerprint, subject, issuer, serial, validity, public key fingerprint, and every extension

@@ -552,7 +552,7 @@ fn enter_secret_with_an_encoding_holds_the_decoded_bytes() {
 }
 
 #[test]
-fn oral_readback_completes_on_confirmation() {
+fn oral_readback_completes_on_confirmation_and_records_fact() {
     let mut harness = ReporterHarness::new();
     harness.enqueue_response(Response::Bool(true));
     let state = make_state();
@@ -561,11 +561,449 @@ fn oral_readback_completes_on_confirmation() {
     let result = {
         let ctx = state.handler_context();
         let mut reporter = harness.reporter(step.id.clone());
-        let params = serde_json::json!({ "value": "ABC123" });
+        let params = serde_json::json!({ "value": "RITE-USB-0007" });
         OralReadbackAction.execute(&step, &ctx, &params, &mut reporter, None)
     };
 
     result.expect("a confirmed readback completes the step");
+    let logged = harness.logged();
+    assert!(
+        logged.iter().any(|l| l.contains("Dash (-)")),
+        "hyphens must be spelled, not dropped: {logged:?}"
+    );
+    let fact = harness
+        .facts()
+        .iter()
+        .find(|f| matches!(f, StepFact::ValueReadBack { .. }))
+        .expect("oral_readback must record a ValueReadBack fact");
+    match fact {
+        StepFact::ValueReadBack {
+            source,
+            input_digest,
+            hashed,
+            format,
+            characters,
+            shown,
+            readings,
+            confirmed,
+            ..
+        } => {
+            assert_eq!(*source, None);
+            assert_eq!(
+                *input_digest,
+                rite_model::Sha256Digest::of(b"RITE-USB-0007")
+            );
+            assert_eq!(*hashed, None);
+            assert_eq!(*format, rite_model::ReadbackFormat::NatoPhonetic);
+            assert_eq!(*characters, 13);
+            assert_eq!(shown, "RITE-USB-0007");
+            assert_eq!(*readings, 1);
+            assert!(*confirmed);
+        }
+        other => panic!("unexpected fact: {other:?}"),
+    }
+}
+
+#[test]
+fn oral_readback_reads_bytes_and_hashes_with_digest() {
+    let mut harness = ReporterHarness::new();
+    harness.enqueue_response(Response::Bool(true));
+    let raw = vec![0x30, 0x59, 0x30, 0x13, 0xAB, 0xCD];
+    let mut state = make_state();
+    state.artifacts.insert(
+        ArtifactId::new("backup_key"),
+        ArtifactValue::Bytes(raw.clone()),
+    );
+    let step = StepInfo::new(
+        StepId::new("readback_fp"),
+        None,
+        None,
+        None,
+        Some(StepInputs::Named(HashMap::from([(
+            "value".to_string(),
+            NamedInput::One(ArtifactRef::Produced {
+                id: ArtifactId::new("backup_key"),
+                property: None,
+            }),
+        )]))),
+    );
+
+    let result = {
+        let ctx = state.handler_context();
+        let mut reporter = harness.reporter(step.id.clone());
+        let params = serde_json::json!({
+            "digest": "sha256",
+            "format": "hex",
+            "characters": 16
+        });
+        OralReadbackAction.execute(&step, &ctx, &params, &mut reporter, None)
+    };
+    result.expect("bytes readback with digest succeeds");
+
+    let expected_digest = rite_model::Sha256Digest::of(&raw);
+    let expected_hex = expected_digest
+        .as_str()
+        .strip_prefix("sha256:")
+        .unwrap()
+        .to_uppercase();
+    let fact = harness
+        .facts()
+        .iter()
+        .find(|f| matches!(f, StepFact::ValueReadBack { .. }))
+        .expect("ValueReadBack recorded");
+    match fact {
+        StepFact::ValueReadBack {
+            source,
+            input_digest,
+            hashed,
+            format,
+            characters,
+            shown,
+            readings,
+            confirmed,
+            ..
+        } => {
+            assert_eq!(source.as_deref(), Some("backup_key"));
+            assert_eq!(*input_digest, expected_digest);
+            assert_eq!(*hashed, Some(rite_model::ReadbackDigest::Sha256));
+            assert_eq!(*format, rite_model::ReadbackFormat::Hex);
+            assert_eq!(*characters, 16);
+            assert_eq!(shown, &expected_hex[..16]);
+            assert_eq!(*readings, 1);
+            assert!(*confirmed);
+        }
+        other => panic!("unexpected fact: {other:?}"),
+    }
+}
+
+#[test]
+fn oral_readback_rereads_on_no_and_fails_procedurally_when_declined() {
+    // First attempt: no -> read again: yes -> second attempt: yes
+    let mut harness = ReporterHarness::new();
+    harness.enqueue_response(Response::Bool(false));
+    harness.enqueue_response(Response::Bool(true));
+    harness.enqueue_response(Response::Bool(true));
+    let state = make_state();
+    let step = bare_step("readback_retry");
+    let params = serde_json::json!({ "value": "AB12" });
+    {
+        let ctx = state.handler_context();
+        let mut reporter = harness.reporter(step.id.clone());
+        OralReadbackAction
+            .execute(&step, &ctx, &params, &mut reporter, None)
+            .expect("second reading succeeds");
+    }
+    let confirmed_fact = harness
+        .facts()
+        .iter()
+        .find(|f| matches!(f, StepFact::ValueReadBack { .. }))
+        .expect("ValueReadBack recorded");
+    assert!(matches!(
+        confirmed_fact,
+        StepFact::ValueReadBack {
+            readings: 2,
+            confirmed: true,
+            ..
+        }
+    ));
+    // Verify the "Read again?" prompt defaults to false so headless never loops.
+    assert!(
+        harness.facts().iter().any(|f| matches!(
+            f,
+            StepFact::PromptAnswered {
+                prompt: Prompt::Confirm {
+                    question,
+                    default: Some(false),
+                },
+                ..
+            } if question.contains("again")
+        )),
+        "re-read prompt must carry default: Some(false)"
+    );
+
+    // First attempt: no -> read again: no -> Procedural failure (not Aborted)
+    let mut harness = ReporterHarness::new();
+    harness.enqueue_response(Response::Bool(false));
+    harness.enqueue_response(Response::Bool(false));
+    let err = {
+        let ctx = state.handler_context();
+        let mut reporter = harness.reporter(step.id.clone());
+        OralReadbackAction
+            .execute(&step, &ctx, &params, &mut reporter, None)
+            .expect_err("declining re-read fails the step")
+    };
+    assert!(
+        matches!(err, rite_runtime::ActionError::Failed(_)),
+        "expected procedural ActionError::Failed, got {err:?}"
+    );
+    let declined_fact = harness
+        .facts()
+        .iter()
+        .find(|f| matches!(f, StepFact::ValueReadBack { .. }))
+        .expect("ValueReadBack recorded on decline");
+    assert!(matches!(
+        declined_fact,
+        StepFact::ValueReadBack {
+            readings: 1,
+            confirmed: false,
+            ..
+        }
+    ));
+}
+
+#[test]
+fn oral_readback_reads_kcv_and_text_artifact() {
+    // 1. Symmetric BackendKey read through `.kcv`
+    let mut mock = MockBackend::new("soft".to_string(), "kcv-seed".to_string());
+    let kek = mock
+        .generate_key(KeySpec {
+            algorithm: KeyAlgorithm::Aes256,
+            label: "kek".to_string(),
+            policy: KeyPolicy::default_for(KeyAlgorithm::Aes256),
+            location_hint: None,
+        })
+        .unwrap();
+    let kcv = kek.check_value.clone().expect("AES-256 key carries a KCV");
+    let expected_kcv_hex = rite_model::display::hex_upper(kcv.as_bytes());
+
+    let mut state = make_state();
+    state.artifacts.insert(
+        ArtifactId::new("kek"),
+        ArtifactValue::BackendKey {
+            backend_name: "soft".to_string(),
+            key_id: kek.key_id,
+            algorithm: KeyAlgorithm::Aes256,
+            public_key: None,
+            check_value: Some(kcv),
+        },
+    );
+    let step_kcv = StepInfo::new(
+        StepId::new("read_kcv"),
+        None,
+        None,
+        None,
+        Some(StepInputs::Named(HashMap::from([(
+            "value".to_string(),
+            NamedInput::One(ArtifactRef::Produced {
+                id: ArtifactId::new("kek"),
+                property: Some("kcv".to_string()),
+            }),
+        )]))),
+    );
+    let mut harness = ReporterHarness::new();
+    harness.enqueue_response(Response::Bool(true));
+    {
+        let ctx = state.handler_context();
+        let mut reporter = harness.reporter(step_kcv.id.clone());
+        OralReadbackAction
+            .execute(&step_kcv, &ctx, &serde_json::json!({}), &mut reporter, None)
+            .expect("KCV readback succeeds");
+    }
+    let fact = harness
+        .facts()
+        .iter()
+        .find(|f| matches!(f, StepFact::ValueReadBack { .. }))
+        .expect("ValueReadBack recorded");
+    assert!(matches!(
+        fact,
+        StepFact::ValueReadBack {
+            source: Some(src),
+            format: rite_model::ReadbackFormat::Hex,
+            characters: 6,
+            shown,
+            ..
+        } if src == "kek.kcv" && shown == &expected_kcv_hex
+    ));
+
+    // 2. Text artifact read through reads.value
+    state.artifacts.insert(
+        ArtifactId::new("label"),
+        ArtifactValue::Text("BAG-42".to_string()),
+    );
+    let step_text = StepInfo::new(
+        StepId::new("read_text"),
+        None,
+        None,
+        None,
+        Some(StepInputs::Named(HashMap::from([(
+            "value".to_string(),
+            NamedInput::One(ArtifactRef::Produced {
+                id: ArtifactId::new("label"),
+                property: None,
+            }),
+        )]))),
+    );
+    let mut harness = ReporterHarness::new();
+    harness.enqueue_response(Response::Bool(true));
+    {
+        let ctx = state.handler_context();
+        let mut reporter = harness.reporter(step_text.id.clone());
+        OralReadbackAction
+            .execute(
+                &step_text,
+                &ctx,
+                &serde_json::json!({}),
+                &mut reporter,
+                None,
+            )
+            .expect("text artifact readback succeeds");
+    }
+    assert!(harness.facts().iter().any(|f| matches!(
+        f,
+        StepFact::ValueReadBack {
+            source: Some(src),
+            format: rite_model::ReadbackFormat::NatoPhonetic,
+            shown,
+            ..
+        } if src == "label" && shown == "BAG-42"
+    )));
+}
+
+#[test]
+fn oral_readback_encodes_bytes_as_base32() {
+    // Vector from RFC 4648 section 10: BASE32("foobar") = "MZXW6YTBOI======"
+    let mut state = make_state();
+    state.artifacts.insert(
+        ArtifactId::new("blob"),
+        ArtifactValue::Bytes(b"foobar".to_vec()),
+    );
+    let step_b32 = StepInfo::new(
+        StepId::new("read_b32"),
+        None,
+        None,
+        None,
+        Some(StepInputs::Named(HashMap::from([(
+            "value".to_string(),
+            NamedInput::One(ArtifactRef::Produced {
+                id: ArtifactId::new("blob"),
+                property: None,
+            }),
+        )]))),
+    );
+    let mut harness = ReporterHarness::new();
+    harness.enqueue_response(Response::Bool(true));
+    {
+        let ctx = state.handler_context();
+        let mut reporter = harness.reporter(step_b32.id.clone());
+        OralReadbackAction
+            .execute(
+                &step_b32,
+                &ctx,
+                &serde_json::json!({ "format": "base32", "characters": 8 }),
+                &mut reporter,
+                None,
+            )
+            .expect("base32 readback succeeds");
+    }
+    assert!(harness.facts().iter().any(|f| matches!(
+        f,
+        StepFact::ValueReadBack {
+            format: rite_model::ReadbackFormat::Base32,
+            characters: 8,
+            shown,
+            ..
+        } if shown == "MZXW6YTB"
+    )));
+}
+
+#[test]
+fn oral_readback_refuses_bad_character_bounds() {
+    let state = make_state();
+    let step = bare_step("bounds");
+    for (params, expected) in [
+        (
+            serde_json::json!({ "value": "AB", "characters": 0 }),
+            "at least 1",
+        ),
+        (
+            serde_json::json!({ "value": "AB", "characters": 5 }),
+            "exceeds",
+        ),
+    ] {
+        let mut harness = ReporterHarness::new();
+        let ctx = state.handler_context();
+        let mut reporter = harness.reporter(step.id.clone());
+        let err = OralReadbackAction
+            .execute(&step, &ctx, &params, &mut reporter, None)
+            .expect_err("invalid character bound must fail");
+        assert!(err.to_string().contains(expected), "{err}");
+    }
+}
+
+#[test]
+fn oral_readback_refuses_disallowed_artifacts() {
+    let share = Share::new(2, 1, vec![0xAA; 16]);
+    let share_set = ShareSet::new(
+        SharingScheme::RiteSssV1,
+        2,
+        vec![
+            Share::new(2, 1, vec![0xAA; 16]),
+            Share::new(2, 2, vec![0xBB; 16]),
+        ],
+    );
+    let disallowed: [(&str, ArtifactValue, &str); 5] = [
+        (
+            "secret_art",
+            ArtifactValue::Secret(SecretBox::new(Box::new(b"123456".to_vec()))),
+            "reveal",
+        ),
+        (
+            "priv_art",
+            ArtifactValue::PrivateKey(SecretBox::new(Box::new(b"priv".to_vec()))),
+            "private key",
+        ),
+        (
+            "share_art",
+            ArtifactValue::Share {
+                scheme: SharingScheme::RiteSssV1,
+                share,
+            },
+            "share",
+        ),
+        ("shares_art", ArtifactValue::Shares(share_set), "share"),
+        (
+            "bare_key",
+            ArtifactValue::BackendKey {
+                backend_name: "soft".to_string(),
+                key_id: rite_sdk::KeyId::new("k1"),
+                algorithm: KeyAlgorithm::EcdsaP256,
+                public_key: None,
+                check_value: None,
+            },
+            ".public",
+        ),
+    ];
+
+    for (name, value, expected) in disallowed {
+        let mut harness = ReporterHarness::new();
+        let mut state = make_state();
+        state.artifacts.insert(ArtifactId::new(name), value);
+        let step = StepInfo::new(
+            StepId::new("readback_bad"),
+            None,
+            None,
+            None,
+            Some(StepInputs::Named(HashMap::from([(
+                "value".to_string(),
+                NamedInput::One(ArtifactRef::Produced {
+                    id: ArtifactId::new(name),
+                    property: None,
+                }),
+            )]))),
+        );
+        let err = {
+            let ctx = state.handler_context();
+            let mut reporter = harness.reporter(step.id.clone());
+            OralReadbackAction
+                .execute(&step, &ctx, &serde_json::json!({}), &mut reporter, None)
+                .expect_err("disallowed artifact must be refused")
+        };
+        assert!(err.to_string().contains(expected), "{name}: {err}");
+        assert!(
+            harness.facts().is_empty(),
+            "{name}: refused artifact must emit no fact"
+        );
+    }
 }
 
 #[test]

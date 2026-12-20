@@ -896,6 +896,21 @@
         "hard_blocked"
       ]
     },
+    "ReadbackDigest": {
+      "type": "string",
+      "enum": [
+        "sha256"
+      ]
+    },
+    "ReadbackFormat": {
+      "type": "string",
+      "enum": [
+        "nato_phonetic",
+        "hex",
+        "base32",
+        "nato"
+      ]
+    },
     "RecipientName": {
       "description": "The name a container gives its recipient, and where it came from.",
       "oneOf": [
@@ -1676,6 +1691,76 @@
             "step",
             "role",
             "statement"
+          ]
+        },
+        {
+          "description": "A value was read aloud for a second person to verify against an external reference.",
+          "type": "object",
+          "properties": {
+            "characters": {
+              "description": "Number of symbols read aloud, excluding grouping whitespace; equals the character length of `shown`.",
+              "type": "integer",
+              "maximum": 4294967295,
+              "minimum": 0
+            },
+            "confirmed": {
+              "description": "Whether the confirmer verified the readback.",
+              "type": "boolean"
+            },
+            "format": {
+              "description": "The format the value was read aloud in.",
+              "$ref": "#/$defs/ReadbackFormat"
+            },
+            "hashed": {
+              "description": "Hash transform applied to the read bytes before encoding, if any.",
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/ReadbackDigest"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "input_digest": {
+              "description": "SHA-256 digest of the full input before any hash transform or truncation.",
+              "$ref": "#/$defs/Sha256Digest"
+            },
+            "readings": {
+              "description": "How many times the value was read aloud.",
+              "type": "integer",
+              "maximum": 4294967295,
+              "minimum": 0
+            },
+            "shown": {
+              "description": "The exact symbols read aloud, without grouping whitespace.",
+              "type": "string"
+            },
+            "source": {
+              "description": "The artifact read back, by its name in the ceremony. Absent when the value came from with.value.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "step": {
+              "description": "The step that performed the readback.",
+              "$ref": "#/$defs/StepId"
+            },
+            "type": {
+              "type": "string",
+              "const": "value_read_back"
+            }
+          },
+          "required": [
+            "type",
+            "step",
+            "input_digest",
+            "format",
+            "characters",
+            "shown",
+            "readings",
+            "confirmed"
           ]
         },
         {

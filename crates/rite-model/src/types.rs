@@ -93,9 +93,8 @@ pub enum ActionType {
     CheckValue,
     /// Have one person read a value aloud for another to check.
     ///
-    /// Use it to check a value against something outside the machine, such
-    /// as a label or a printed document. The value is shown in the NATO
-    /// phonetic alphabet or in hexadecimal.
+    /// Use it to check an artifact, digest, or text value against something
+    /// outside the machine, such as a label, device display, or printed sheet.
     OralReadback,
     /// Show a value for someone to copy, then remove it from the screen.
     ///
@@ -653,6 +652,9 @@ pub struct ReadsContract {
     /// never read, so the step would run without whatever the parameter asked
     /// for. This says which parameter needs which input.
     pub with_field_requires: &'static [(&'static str, &'static str)],
+    /// Pairs `(input, with_field)` where the step must supply either
+    /// `reads.<input>` or `with.<with_field>`, never both and never neither.
+    pub or_with_field: &'static [(&'static str, &'static str)],
     /// Inputs that hold a list of references rather than one, each with the
     /// fewest entries a step may give.
     ///
@@ -875,6 +877,22 @@ const SHARE_OR_BYTES: Accepts = Accepts {
     view: Some(View::Bytes),
     key_use: KeyUse::Private,
 };
+/// Any non-secret artifact that `oral_readback` can read aloud.
+///
+/// Excludes `Secret`, `PrivateKey`, `Shares`, `Share` and bare `BackendKey`
+/// (pass `.public` or `.kcv` instead) so secrets belong to `reveal` and are
+/// never logged or hashed into the transcript.
+const READABLE_VALUE: Accepts = Accepts::kinds(&[
+    ArtifactKind::File(FileKind::PublicKey),
+    ArtifactKind::File(FileKind::Certificate),
+    ArtifactKind::File(FileKind::Csr),
+    ArtifactKind::File(FileKind::Attestation),
+    ArtifactKind::File(FileKind::Signature),
+    ArtifactKind::File(FileKind::WrappedKey),
+    ArtifactKind::File(FileKind::EncryptedData),
+    ArtifactKind::File(FileKind::Bytes),
+    ArtifactKind::File(FileKind::Text),
+]);
 
 /// A backend that generates, imports and exports keys.
 const KEY_STORE: &[BackendNeed] = &[BackendNeed::always(&[Capability::KeyStore])];
@@ -925,6 +943,7 @@ impl ReadsContract {
             exactly_one_of: &[],
             optional: &[],
             with_field_requires: &[],
+            or_with_field: &[],
             lists: &[],
             single: None,
         }
@@ -965,13 +984,20 @@ impl ReadsContract {
 
     /// Whether this contract constrains the `reads:` map at all.
     ///
-    /// `with_field_requires` is a rule over `with:`, and `single` over a lone
-    /// reference rather than a map, so neither is counted here.
+    /// `with_field_requires`, `or_with_field`, and `single` are checked by
+    /// their own rules rather than by the `reads:` object schema alone.
     pub fn is_empty(&self) -> bool {
         self.required.is_empty()
             && self.exactly_one_of.is_empty()
             && self.optional.is_empty()
             && self.lists.is_empty()
+    }
+
+    /// Whether the step must carry a `reads:` map at all (as opposed to an
+    /// action whose `reads:` inputs are all optional).
+    #[must_use]
+    pub fn requires_reads(&self) -> bool {
+        !self.required.is_empty() || !self.exactly_one_of.is_empty() || !self.lists.is_empty()
     }
 }
 
@@ -1029,12 +1055,25 @@ impl ActionType {
             ActionType::ClockCheck
             | ActionType::Confirm
             | ActionType::CheckValue
-            | ActionType::OralReadback
             | ActionType::MachineInfo
             | ActionType::Attest
             | ActionType::GatherEntropy => ActionSpec {
                 backend: BackendUsage::Unused,
                 reads: ReadsContract::NONE,
+                creates: &[],
+                needs: &[],
+            },
+            ActionType::OralReadback => ActionSpec {
+                backend: BackendUsage::Unused,
+                reads: ReadsContract {
+                    optional: &[ReadInput {
+                        name: "value",
+                        accepts: READABLE_VALUE,
+                    }],
+                    with_field_requires: &[("digest", "value")],
+                    or_with_field: &[("value", "value")],
+                    ..ReadsContract::NONE
+                },
                 creates: &[],
                 needs: &[],
             },
@@ -1090,6 +1129,7 @@ impl ActionType {
                     // `expect_recipient` is compared against the recipient a
                     // wrap is given, and only the external path has one.
                     with_field_requires: &[("expect_recipient", "recipient")],
+                    or_with_field: &[],
                     lists: &[],
                     single: None,
                 },
@@ -1144,6 +1184,7 @@ impl ActionType {
                         },
                     }],
                     with_field_requires: &[],
+                    or_with_field: &[],
                     lists: &[],
                     single: None,
                 },
@@ -1171,6 +1212,7 @@ impl ActionType {
                     // As at `wrap_key`: only the public-key path has a
                     // recipient to compare.
                     with_field_requires: &[("expect_recipient", "recipient")],
+                    or_with_field: &[],
                     lists: &[],
                     single: None,
                 },
@@ -1217,6 +1259,7 @@ impl ActionType {
                     ]],
                     optional: &[],
                     with_field_requires: &[],
+                    or_with_field: &[],
                     lists: &[],
                     single: None,
                 },
@@ -1230,6 +1273,7 @@ impl ActionType {
                     exactly_one_of: &[],
                     optional: &[],
                     with_field_requires: &[],
+                    or_with_field: &[],
                     // Two is the smallest threshold; the shares themselves say
                     // whether two is enough, at run time. A secret or bytes
                     // are a share in its layout, as `decrypt_data` returns
@@ -1357,6 +1401,7 @@ impl ActionType {
                         accepts: CERTIFICATES,
                     }],
                     with_field_requires: &[],
+                    or_with_field: &[],
                     lists: &[],
                     single: None,
                 },
@@ -1402,6 +1447,7 @@ impl ActionType {
                         },
                     }],
                     with_field_requires: &[],
+                    or_with_field: &[],
                     lists: &[],
                     single: None,
                 },
@@ -1967,7 +2013,7 @@ mod tests {
     /// included, for every vocabulary whose schema is its names.
     #[test]
     fn a_vocabulary_schema_accepts_what_serde_reads() {
-        use crate::params::ReadbackFormat;
+        use crate::params::{ReadbackDigest, ReadbackFormat};
 
         fn check<T>()
         where
@@ -1997,6 +2043,7 @@ mod tests {
         check::<CertProfile>();
         check::<SharingScheme>();
         check::<ReadbackFormat>();
+        check::<ReadbackDigest>();
         assert_eq!("intermediate_ca".parse(), Ok(CertProfile::SubCa));
         assert_eq!(
             serde_json::from_value::<ReadbackFormat>(serde_json::json!("nato")).unwrap(),

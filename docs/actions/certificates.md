@@ -14,8 +14,8 @@ certificate, and `piv_read_certificate` reads a certificate from a PIV slot.
 - **Reads:** `signing_key`, a key held by the backend.
 - **Parameters:**
   - `subject`, an RFC 4514 name, such as `CN=Example Root CA,O=Example Org`.
-  - `san` (optional), a list of subject alternative names with `DNS:`, `IP:`, or `email:`
-    prefixes.
+  - `san` (optional), a list of subject alternative names with `DNS:`, `IP:`, `email:`, or
+    `URI:` prefixes.
 - **Creates:** a CSR (optional).
 - **Backends:** the backend holding `signing_key` signs the CSR and must export the key's public
   half.
@@ -35,11 +35,11 @@ create_root_csr:
 
 The CSR contains the key's public half. RSA keys sign with PKCS#1 v1.5 and SHA-256. ECDSA P-256
 uses SHA-256, and ECDSA P-384 uses SHA-384. Ed25519 and ML-DSA keys sign with their own
-algorithms. A key that cannot sign, such as an ML-KEM or AES key, fails the step.
+algorithms. A key that cannot sign, such as an ML-KEM or AES key, fails the step. `rite check`
+refuses it when the file gives the key's algorithm.
 
 Rite writes `san` names into the CSR as a non-critical subjectAltName extension using PKCS#9
-extensionRequest. `generate_csr` accepts only `DNS:`, `IP:`, and `email:` prefixes and refuses
-others, including `URI:`.
+extensionRequest. `rite check` refuses any other prefix.
 
 The transcript does not record the SANs or the CSR's digest. Without `creates`, the transcript
 still records the step's fact, and Rite keeps no CSR artifact.
@@ -258,6 +258,4 @@ An empty slot or an unreadable certificate fails the step. `rite check` refuses 
 value. Without `creates`, the transcript still records the step's fact, and Rite keeps no
 artifact.
 
-An OpenSSL backend passes `rite check`, but fails at run time because OpenSSL cannot read a PIV
-slot certificate. In a dry run, the mock backend returns a fixed self-signed certificate, so the
-step succeeds even when it names an OpenSSL backend.
+`rite check` refuses a backend that cannot store certificates, such as OpenSSL.

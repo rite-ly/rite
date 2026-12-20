@@ -78,12 +78,14 @@ impl CeremonyInputs {
 /// Resolve `path:` values in digital materials against the ceremony file's directory,
 /// confining them to that directory's subtree.
 ///
-/// Called after `lower_ceremony` succeeds. Paths embedded in the ceremony file are
-/// untrusted (the file may have been authored elsewhere), so a `path:` that is absolute
-/// or climbs out of the ceremony directory via `..` is rejected rather than read.
-/// Out-of-tree files are still reachable by passing `--material name=@/path`, which is
-/// operator-supplied and resolved relative to CWD in `parse_material_value` — those never
-/// reach this function.
+/// Called after `lower_ceremony` succeeds. Paths embedded in a ceremony file are
+/// untrusted. This function rejects absolute paths and paths that climb above the
+/// ceremony directory. It also rejects links that resolve outside that directory
+/// and paths that resolve to something other than a regular file.
+///
+/// Operators can pass out-of-tree files with `--material name=@/path`. The CLI
+/// resolves those paths relative to the current working directory, outside this
+/// function.
 ///
 /// Returns one [`ResolveError::UnsafeMaterialPath`] per rejected path; the caller surfaces
 /// them alongside resolution errors.
@@ -99,7 +101,9 @@ fn resolve_material_paths(
             ..
         } = *material
         {
-            match rite_model::confine(dir, p) {
+            let checked = rite_model::confine(dir, p)
+                .and_then(|confined| rite_model::check_links(dir, &confined).map(|()| confined));
+            match checked {
                 Ok(confined) => *p = confined,
                 Err(e) => errors.push(ResolveError::UnsafeMaterialPath {
                     material: rite_model::MaterialId::new(name.as_str()),
@@ -441,6 +445,42 @@ materials:
 
         let result = resolve_files(&ceremony_path, None);
         assert!(result.is_ok(), "Errors: {:?}", result.errors);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn rejects_a_material_link_outside_the_ceremony_directory() {
+        let outside = tempfile::tempdir().expect("tempdir");
+        let secret = outside.path().join("id_ed25519");
+        std::fs::write(&secret, "secret").expect("write secret");
+        let dir = tempfile::tempdir().expect("tempdir");
+        std::os::unix::fs::symlink(&secret, dir.path().join("notes.txt")).expect("symlink");
+        let ceremony_path = dir.path().join("c.rite.yaml");
+        std::fs::write(
+            &ceremony_path,
+            r#"
+version: "0.3"
+name: "Test"
+roles: {}
+sections: {}
+materials:
+  notes:
+    type: bytes
+    path: "notes.txt"
+"#,
+        )
+        .expect("write ceremony");
+
+        let result = resolve_files(&ceremony_path, None);
+        assert!(
+            result.errors.iter().any(|e| matches!(
+                e,
+                ResolveError::UnsafeMaterialPath { reason, .. }
+                    if reason.contains("symbolic link")
+            )),
+            "Errors: {:?}",
+            result.errors
+        );
     }
 
     #[test]

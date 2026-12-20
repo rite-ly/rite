@@ -81,7 +81,7 @@ pub fn run(args: &Args) {
     write_document(&html, args.output.as_deref(), &default);
 
     if let Some((sheets, path)) = sheets {
-        write_document(&sheets, Some(path), path);
+        write_document(&sheets, args.worksheets.as_deref(), path);
     }
 }
 

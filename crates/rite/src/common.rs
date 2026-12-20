@@ -118,8 +118,13 @@ pub fn default_output_path(source: &Path, extension: &str) -> PathBuf {
 /// `output` carries the `--output` flag: `None` writes to `default`, `Some("-")`
 /// writes to stdout, and any other path is written verbatim. File writes print a
 /// confirmation to stderr; stdout output is left clean so it can be piped.
+///
+/// The default path is replaced with a new file (see [`replace_file`]). It
+/// sits beside a ceremony or transcript, in a directory another person may
+/// control. An explicit output path is written in place. The operator may
+/// choose a device, pipe or symbolic link.
 pub fn write_document(content: &str, output: Option<&Path>, default: &Path) {
-    let target = match output {
+    let (target, written) = match output {
         // Write the document unchanged because `-o -` feeds a pipe, not a reader.
         Some(p) if p.as_os_str() == "-" => {
             if let Err(e) = std::io::Write::write_all(&mut std::io::stdout(), content.as_bytes()) {
@@ -128,15 +133,38 @@ pub fn write_document(content: &str, output: Option<&Path>, default: &Path) {
             }
             return;
         }
-        Some(p) => p,
-        None => default,
+        Some(p) => (p, std::fs::write(p, content)),
+        None => (default, replace_file(default, content.as_bytes())),
     };
 
-    if let Err(e) = std::fs::write(target, content) {
+    if let Err(e) = written {
         eoutln!("Failed to write output to {}: {e}", target.display());
         std::process::exit(1);
     }
     eoutln!("Wrote {}", target.display());
+}
+
+/// Write `content` to a new file beside `target`, then rename it over `target`.
+///
+/// The rename replaces a symbolic link at `target` instead of following it.
+/// Writing directly to `target` could overwrite a file through a planted link.
+/// The rename also prevents readers from seeing a partially written document.
+fn replace_file(target: &Path, content: &[u8]) -> std::io::Result<()> {
+    use std::io::Write as _;
+    let dir = match target.parent() {
+        Some(dir) if !dir.as_os_str().is_empty() => dir,
+        _ => Path::new("."),
+    };
+    let mut builder = tempfile::Builder::new();
+    builder.prefix(".rite-");
+    // Match `fs::write` permissions before the umask; `tempfile` defaults to `0o600`.
+    #[cfg(unix)]
+    builder.permissions(std::os::unix::fs::PermissionsExt::from_mode(0o666));
+    let mut file = builder.tempfile_in(dir)?;
+    file.write_all(content)?;
+    file.as_file().sync_all()?;
+    // Closed before the rename, which some file systems refuse on an open file.
+    file.into_temp_path().persist(target).map_err(|e| e.error)
 }
 
 /// Split a KEY=VALUE string on the first `=`.
@@ -416,6 +444,59 @@ pub fn prompt_missing_params(inputs: &mut CeremonyInputs, ceremony: &rite_model:
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn replace_file_replaces_a_link_without_changing_its_target() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let victim = dir.path().join("authorized_keys");
+        std::fs::write(&victim, "ssh-ed25519 AAAA owner").expect("write victim");
+        let report = dir.path().join("report.html");
+        std::os::unix::fs::symlink(&victim, &report).expect("symlink");
+
+        replace_file(&report, b"<html>").expect("write report");
+
+        assert_eq!(
+            std::fs::read_to_string(&victim).expect("victim"),
+            "ssh-ed25519 AAAA owner"
+        );
+        assert!(!report.symlink_metadata().expect("report").is_symlink());
+        assert_eq!(std::fs::read(&report).expect("report"), b"<html>");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn replace_file_replaces_a_dangling_link_without_creating_its_target() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let missing = dir.path().join("missing");
+        let report = dir.path().join("report.html");
+        std::os::unix::fs::symlink(&missing, &report).expect("symlink");
+
+        replace_file(&report, b"<html>").expect("write report");
+
+        assert!(!missing.exists());
+        assert_eq!(std::fs::read(&report).expect("report"), b"<html>");
+    }
+
+    #[test]
+    fn replace_file_fails_on_a_directory_and_leaves_no_temporary_file() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        std::fs::create_dir(dir.path().join("report.html")).expect("mkdir");
+
+        assert!(replace_file(&dir.path().join("report.html"), b"<html>").is_err());
+        assert_eq!(std::fs::read_dir(dir.path()).expect("dir").count(), 1);
+    }
+
+    #[test]
+    fn replace_file_overwrites_an_existing_document() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let script = dir.path().join("root.html");
+        replace_file(&script, b"first").expect("first write");
+        replace_file(&script, b"second").expect("second write");
+
+        assert_eq!(std::fs::read(&script).expect("script"), b"second");
+        assert_eq!(std::fs::read_dir(dir.path()).expect("dir").count(), 1);
+    }
 
     #[test]
     fn parse_key_value_splits_on_first_equals() {

@@ -52,13 +52,13 @@ crossbeam-channel = { workspace = true }
 secrecy = { workspace = true }
 zeroize = { workspace = true }
 rpassword = { workspace = true }
+tempfile = { workspace = true }
 
 [build-dependencies]
 jiff = { workspace = true }
 
 [dev-dependencies]
 insta = { workspace = true }
-tempfile = { workspace = true }
 jiff = { workspace = true }
 assert_cmd = { workspace = true }
 # Only for `ML_KEM_AVAILABLE` in the example smoke tests:

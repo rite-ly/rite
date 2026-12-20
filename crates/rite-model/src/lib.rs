@@ -54,7 +54,9 @@ pub use event_time::{EventTime, EventTimeFormatError, EventTimeRangeError};
 pub use material::MaterialSource;
 pub use rite_sdk::{DigestFormatError, Sha256Digest};
 
-pub use safe_path::{PathSafetyError, confine, is_safe_component, safe_join, validate_component};
+pub use safe_path::{
+    PathSafetyError, check_links, confine, is_safe_component, safe_join, validate_component,
+};
 
 pub use types::{
     Accepts, ActionSpec, ActionType, ArtifactKind, BackendNeed, BackendUsage, CertProfile,

@@ -107,7 +107,7 @@ RUN rite --version
 FROM scratch AS binary-glibc
 COPY --from=glibc-floor /usr/local/bin/rite /rite
 
-FROM debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0 AS runtime-base
+FROM debian:trixie-slim@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979 AS runtime-base
 
 # libpcsclite1 is the shared library the glibc binary links besides glibc. The
 # pcscd daemon and CCID driver are not installed: they are only needed to open a

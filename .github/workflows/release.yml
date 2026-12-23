@@ -8,6 +8,10 @@ on:
 permissions:
   contents: read
 
+# Every release artefact is built without the Actions cache, which jobs on main
+# can write to.
+cache-mode: none
+
 env:
   CARGO_TERM_COLOR: always
 
@@ -45,7 +49,6 @@ jobs:
     runs-on: ${{ matrix.os }}
     permissions:
       contents: read
-      id-token: write
     env:
       RITE_BUILD_COMMIT: ${{ needs.validate.outputs.commit_sha }}
       RITE_BUILD_COMMIT_DATE: ${{ needs.validate.outputs.commit_date }}
@@ -65,18 +68,15 @@ jobs:
       - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         with:
           targets: ${{ matrix.rust_target }}
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with:
-          key: release-${{ matrix.rust_target }}
 
       - name: Build rite
         # PC/SC is a system framework on macOS (PCSC.framework) and Windows
         # (WinSCard), so the native release binaries carry the piv/yubikey
         # backends. Only the static musl Linux tarballs stay software-only.
-        run: cargo build --release -p rite --target ${{ matrix.rust_target }} --features openssl-vendored,piv,yubikey
+        run: cargo build --locked --release -p rite --target ${{ matrix.rust_target }} --features openssl-vendored,piv,yubikey
 
       - name: Build rite-ls
-        run: cargo build --release -p rite-ls --target ${{ matrix.rust_target }}
+        run: cargo build --locked --release -p rite-ls --target ${{ matrix.rust_target }}
 
       - name: Upload rite artifact
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -116,9 +116,6 @@ jobs:
         with:
           files: ./docker-bake.hcl
           targets: binaries
-          set: |
-            *.cache-from=type=gha,scope=release-musl
-            *.cache-to=type=gha,mode=max,scope=release-musl
 
       - name: Stage Linux binaries for upload
         run: |
@@ -155,6 +152,25 @@ jobs:
           name: rite-ls-linux-arm64
           path: target/aarch64-unknown-linux-musl/release/rite-ls
           if-no-files-found: error
+
+  # Builds every crate from its package, as `cargo publish` does by default.
+  # Build scripts and proc macros of the dependencies run here, in a job that
+  # holds no publishing identity. publish-crates uploads the same commit without
+  # building it.
+  verify-crates:
+    name: Verify crates
+    needs: [validate]
+    runs-on: ubuntu-26.04
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Install system dependencies
+        # rite-openssl links OpenSSL and rite-piv links PC/SC.
+        run: sudo apt-get update && sudo apt-get install -y libssl-dev libpcsclite-dev
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+      - name: Package and verify
+        run: cargo package --workspace --locked
 
   # The Docker images, built one arch per runner so each compiles natively:
   # amd64 on ubuntu-24.04, arm64 on ubuntu-24.04-arm (no QEMU). Each build is
@@ -194,14 +210,12 @@ jobs:
               RITE_BUILD_COMMIT_DATE=${{ needs.validate.outputs.commit_date }}
             description: DSL and runtime for cryptographic key ceremonies
             digests: image-digest
-            cache: release-image
           - image: rite-img
             context: img
             target: ''
             build-args: ''
             description: Builds Rite Live, a bootable read-only system that runs Rite ceremonies
             digests: img-tooling-digest
-            cache: release-img-tooling
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -250,8 +264,6 @@ jobs:
           outputs: |
             type=image,name=ghcr.io/rite-ly/${{ matrix.image }},push-by-digest=true,name-canonical=true,push=true
             ${{ matrix.image == 'rite' && 'type=local,dest=rite-rootfs' || '' }}
-          cache-from: type=gha,scope=${{ matrix.cache }}-${{ matrix.arch }}
-          cache-to: type=gha,mode=max,scope=${{ matrix.cache }}-${{ matrix.arch }}
 
       - name: Upload the glibc binary
         if: matrix.image == 'rite'
@@ -461,7 +473,7 @@ jobs:
 
   release:
     name: Create Release
-    needs: [validate, build-native, build-linux-musl, build-image, build-system]
+    needs: [validate, verify-crates, build-native, build-linux-musl, build-image, build-system]
     runs-on: ubuntu-26.04
     permissions:
       contents: write
@@ -547,7 +559,8 @@ jobs:
   # Every crate, at the release version, once the binaries and the draft
   # release exist. The `crates.io` environment holds the approval, and each
   # crate trusts this workflow and environment on crates.io, so the job gets a
-  # token that lasts for this run only, with no stored secret.
+  # token that lasts for this run only, with no stored secret. No step here may
+  # compile a crate: verify-crates has already built the packages.
   publish-crates:
     name: Publish crates
     needs: [release]
@@ -558,17 +571,7 @@ jobs:
       id-token: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Install system dependencies
-        # Each crate is built from its package: rite-openssl links OpenSSL and
-        # rite-piv links PC/SC.
-        run: sudo apt-get update && sudo apt-get install -y libssl-dev libpcsclite-dev
       - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
-
-      # Build every crate from its package before the token is requested. The
-      # dependencies are then cached, so the build `cargo publish` repeats
-      # takes little of the token's lifetime.
-      - name: Package and verify
-        run: cargo package --workspace
 
       - name: Authenticate to crates.io
         id: auth
@@ -578,6 +581,6 @@ jobs:
       # is not resumed: the crates it uploaded are yanked and the next patch
       # release publishes the whole set.
       - name: Publish
-        run: cargo publish --workspace
+        run: cargo publish --workspace --no-verify --locked
         env:
           CARGO_REGISTRY_TOKEN: ${{ steps.auth.outputs.token }}

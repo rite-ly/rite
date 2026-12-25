@@ -454,16 +454,16 @@ CI cannot touch a physical device, so:
   session.
 - **Hardware suite** (`crates/rite/tests/hardware_yubikey.rs`), run by hand
   on a YubiKey kept for testing, since it resets the PIV application,
-  provisions its own keys in 9A, 9C, 9D and 82 to 84 (83 is RSA-4096, so
-  it needs firmware 5.7 or later), and generates keys in 85 to 88:
+  provisions its own keys in 9A, 9C, 9D, 9E and 82 to 84 (83 is RSA-4096, so
+  it needs firmware 5.7 or later), and generates keys in 85 to 89:
 
   ```sh
   RITE_HW_YUBIKEY_SERIAL=<serial> cargo test -p rite --features piv,yubikey \
       --test hardware_yubikey -- --ignored --test-threads=1
   ```
 
-  It needs `ykman`, and does nothing unless the inserted YubiKey is the one
-  named. It covers `authenticate`, signing with keys the card held (RSA-2048,
+  It needs `ykman`, and fails before the reset unless the inserted YubiKey is
+  the one named. It covers `authenticate`, signing with keys the card held (RSA-2048,
   RSA-4096 and P-384, each checked by OpenSSL against the key `ykman`
   exported, and RSA-PSS under both RSA sizes), opening what was sealed to 9D (P-384, by agreement), 82
   (RSA-2048, by decryption) and 83 (RSA-4096, by decryption), slot 9C

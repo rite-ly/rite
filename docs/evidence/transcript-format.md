@@ -45,8 +45,9 @@ A withheld line in a disclosure contains only `at`, `level`, `leaf`, and `chain`
 are enough to compute the chain. A transcript with withheld lines therefore has the same
 fingerprint as the complete transcript.
 
-Members may appear in any order. A reader finds each member by name. A line has either both
-`salt` and `fact` or neither.
+A line's own members may appear in any order. A reader finds each member by name. The contents of
+`header` and `fact` have [one accepted form](#the-commitment-chain). A line has either both `salt`
+and `fact` or neither.
 
 ## The commitment chain
 
@@ -58,8 +59,11 @@ fingerprint = node_n
 ```
 
 - `JCS` is the RFC 8785 canonical form of the JSON value: members sorted by their UTF-16 code
-  units, with no whitespace. A reader that parses a fact computes the same bytes regardless of
-  member order on the line.
+  units, with no whitespace. No object repeats a member name.
+- `header` and `fact` are written on the line in this form. A reader refuses a line that writes
+  them any other way, even when the parsed value matches its commitment. Many JSON parsers keep
+  only one of two members with the same name, so without this rule a line could show text that the
+  chain does not cover.
 - The only numbers in facts are integers within `±(2^53 - 1)`. No other numbers are allowed.
   `rite check` refuses any other number in a ceremony before it runs.
 - `salt_i` is the 16 decoded bytes, not the hex text.
@@ -192,6 +196,8 @@ the fact instead of reading it. `rite verify` reports the count with its result.
 `rite verify` accepts a run directory, a transcript file, or an evidence bundle. It checks:
 
 - The header and that every line's `leaf` and `chain` recompute, up to the fingerprint it prints.
+- The header and every disclosed fact are written in canonical form, so the text on the line is
+  what the chain commits to.
 - Every drawn entropy value re-derives from the recorded seed and contributions, and each issued
   certificate carries the serial drawn for it (see [Randomness](randomness.md)).
 - Each artifact present against its recorded digest, and each wrapped key against what the

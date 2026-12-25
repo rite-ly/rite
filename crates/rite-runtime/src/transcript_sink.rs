@@ -45,6 +45,11 @@
 //! is independent of the storage backend). It is committed in the chain as
 //! the exact string on the line.
 //!
+//! The header and each fact are on the line in the canonical form the chain
+//! commits to, and a reader refuses any other spelling. Otherwise a line could
+//! show a reader something its commitment does not cover, such as a second
+//! member with the same name.
+//!
 //! # Implementations
 //!
 //! - [`JsonlFileSink`], writes to disk, flushes after every line.
@@ -56,6 +61,7 @@ use std::io::{self, BufRead, BufReader, BufWriter, Write};
 use std::path::{Path, PathBuf};
 
 use serde::Deserialize;
+use serde_json::value::RawValue;
 use thiserror::Error;
 
 use rite_model::bundle::TRANSCRIPT_FILE;
@@ -381,7 +387,7 @@ struct HeaderLine {
     /// Read so a line that carries it parses; nothing depends on it.
     #[serde(rename = "$schema", default)]
     _schema: Option<String>,
-    header: serde_json::Value,
+    header: Box<RawValue>,
     chain: Sha256Digest,
 }
 
@@ -394,7 +400,7 @@ struct FactLine {
     #[serde(default, deserialize_with = "present")]
     salt: Option<String>,
     #[serde(default, deserialize_with = "present")]
-    fact: Option<serde_json::Value>,
+    fact: Option<Box<RawValue>>,
     leaf: Sha256Digest,
     chain: Sha256Digest,
 }
@@ -487,6 +493,15 @@ pub enum VerifyError {
         computed: String,
         /// Leaf recorded on the line.
         recorded: String,
+    },
+    /// The header or a fact is not written in its canonical form, so the text
+    /// on the line can say something the commitment does not cover.
+    #[error(
+        "line {line}: the content is not in canonical form (a repeated name, or members reordered or reformatted)"
+    )]
+    NotCanonical {
+        /// 1-indexed line number.
+        line: usize,
     },
     /// A line's chain value is not the one its time, level, leaf and the
     /// line before it produce.
@@ -720,15 +735,16 @@ fn read_header(line: &str) -> Result<(TranscriptHeader, [u8; 32]), VerifyError> 
         serde_json::from_str(line).map_err(|e| VerifyError::MissingHeader(e.to_string()))?;
     // The format decides how everything else is read, so it is checked
     // before the header's own commitment.
-    let format = parsed
-        .header
+    let header: serde_json::Value = serde_json::from_str(parsed.header.get())
+        .map_err(|e| VerifyError::MissingHeader(e.to_string()))?;
+    let format = header
         .get("rite_transcript")
         .and_then(serde_json::Value::as_u64)
         .ok_or_else(|| VerifyError::MissingHeader("no rite_transcript version".to_string()))?;
     if format != u64::from(TRANSCRIPT_FORMAT) {
         return Err(VerifyError::UnknownFormat(format));
     }
-    let canonical = canonical_json(&parsed.header).map_err(|e| invalid(1, &e))?;
+    let canonical = canonical_json(&header).map_err(|e| invalid(1, &e))?;
     let node = header_node(&canonical);
     check_checkpoint(&parsed.chain, &node, |computed, recorded| {
         VerifyError::ChainMismatch {
@@ -737,8 +753,9 @@ fn read_header(line: &str) -> Result<(TranscriptHeader, [u8; 32]), VerifyError> 
             recorded,
         }
     })?;
-    let header: TranscriptHeader = serde_json::from_value(parsed.header)
-        .map_err(|e| VerifyError::MissingHeader(e.to_string()))?;
+    check_canonical(&parsed.header, &canonical, 1)?;
+    let header: TranscriptHeader =
+        serde_json::from_value(header).map_err(|e| VerifyError::MissingHeader(e.to_string()))?;
     check_levels(&header)?;
     Ok((header, node))
 }
@@ -794,7 +811,9 @@ fn read_fact_line(
                     &format!("salt is not {SALT_LEN} bytes of lowercase hex"),
                 )
             })?;
-            let canonical = canonical_json(&fact).map_err(|e| invalid(line_no, &e))?;
+            let value: serde_json::Value =
+                serde_json::from_str(fact.get()).map_err(|e| invalid(line_no, &e))?;
+            let canonical = canonical_json(&value).map_err(|e| invalid(line_no, &e))?;
             let leaf = fact_leaf(&salt, &canonical);
             check_checkpoint(&parsed.leaf, &leaf, |computed, recorded| {
                 VerifyError::LeafMismatch {
@@ -803,7 +822,8 @@ fn read_fact_line(
                     recorded,
                 }
             })?;
-            loaded.terminated = add_fact(fact, at, parsed.level, line_no, loaded)?;
+            check_canonical(&fact, &canonical, line_no)?;
+            loaded.terminated = add_fact(value, at, parsed.level, line_no, loaded)?;
             leaf
         }
         (None, None) => {
@@ -888,6 +908,20 @@ fn check_checkpoint(
             Sha256Digest::from_bytes(computed).to_string(),
             recorded.to_string(),
         ))
+    }
+}
+
+/// Check that a line writes its header or fact as the canonical form of the
+/// value read from it.
+///
+/// Parsing alone loses what the text said: of two members with the same name,
+/// only the last is kept. The canonical form never repeats a name, so any text
+/// that says more than the committed value differs from it.
+fn check_canonical(text: &RawValue, canonical: &str, line: usize) -> Result<(), VerifyError> {
+    if text.get() == canonical {
+        Ok(())
+    } else {
+        Err(VerifyError::NotCanonical { line })
     }
 }
 
@@ -1229,6 +1263,96 @@ mod tests {
         assert!(matches!(err, VerifyError::LeafMismatch { line: 3, .. }));
     }
 
+    /// Replace `from` with `to` in one line's text, which `edit_line` cannot
+    /// do for text that a parsed value does not keep.
+    fn edit_text(lines: &mut [String], index: usize, from: &str, to: &str) {
+        let line = lines.get_mut(index).expect("line");
+        assert!(line.contains(from), "{from} is not in {line}");
+        *line = line.replacen(from, to, 1);
+    }
+
+    fn assert_not_canonical(lines: &[String], expected_line: usize) {
+        let err = verify_jsonl(&lines.join("\n")).expect_err("not canonical");
+        assert!(
+            matches!(err, VerifyError::NotCanonical { line } if line == expected_line),
+            "{err}"
+        );
+    }
+
+    #[test]
+    fn a_repeated_name_in_a_fact_is_refused() {
+        // The forged member comes first, so parsing keeps the committed value.
+        for forged in [
+            r#""fact":{"type":"forged","#,
+            // The same name, spelled with an escape.
+            r#""fact":{"\u0074ype":"forged","#,
+        ] {
+            let tmp = tempfile::tempdir().expect("tempdir");
+            let (_, mut lines) = three_fact_transcript(tmp.path());
+            edit_text(&mut lines, 2, r#""fact":{"#, forged);
+            assert_not_canonical(&lines, 3);
+        }
+    }
+
+    #[test]
+    fn a_repeated_name_in_the_header_is_refused() {
+        for (from, to) in [
+            (r#""header":{"#, r#""header":{"dry_run":true,"#),
+            (r#""levels":{"#, r#""levels":{"public":99,"#),
+        ] {
+            let tmp = tempfile::tempdir().expect("tempdir");
+            let (_, mut lines) = three_fact_transcript(tmp.path());
+            edit_text(&mut lines, 0, from, to);
+            assert_not_canonical(&lines, 1);
+        }
+    }
+
+    #[test]
+    fn a_fact_wrapped_in_a_string_is_refused() {
+        // Read into a `Value`, an object with this one name becomes the JSON
+        // inside its string, so the value would match the leaf. serde_json
+        // refuses it while capturing the text, before the canonical check.
+        for name in [
+            "$serde_json::private::RawValue",
+            r"\u0024serde_json::private::RawValue",
+        ] {
+            let tmp = tempfile::tempdir().expect("tempdir");
+            let (_, mut lines) = three_fact_transcript(tmp.path());
+            let line = lines.get_mut(2).expect("line");
+            let (envelope, fact) = line.split_once(r#""fact":"#).expect("fact");
+            let fact = fact.strip_suffix('}').expect("end of line");
+            let text = serde_json::to_string(fact).expect("string");
+            *line = format!(r#"{envelope}"fact":{{"{name}":{text}}}}}"#);
+            let err = verify_jsonl(&lines.join("\n")).expect_err("wrapped fact");
+            assert!(
+                matches!(err, VerifyError::InvalidLine { line: 3, .. }),
+                "{err}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_reformatted_fact_is_refused() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let (_, mut lines) = three_fact_transcript(tmp.path());
+        edit_text(&mut lines, 2, r#""fact":{"#, r#""fact":{ "#);
+        assert_not_canonical(&lines, 3);
+    }
+
+    #[test]
+    fn a_line_may_order_its_own_members_freely() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let (path, mut lines) = three_fact_transcript(tmp.path());
+        let complete = verify_transcript(&path).expect("complete").fingerprint;
+        let line = lines.get_mut(2).expect("line");
+        let (envelope, fact) = line.split_once(r#","fact":"#).expect("fact");
+        let envelope = envelope.strip_prefix('{').expect("start of line");
+        let fact = fact.strip_suffix('}').expect("end of line");
+        *line = format!(r#"{{"fact":{fact},{envelope}}}"#);
+        let loaded = verify_jsonl(&lines.join("\n")).expect("reordered line");
+        assert_eq!(loaded.fingerprint, complete);
+    }
+
     #[test]
     fn an_edited_level_is_caught_at_its_chain_value() {
         let tmp = tempfile::tempdir().expect("tempdir");
@@ -1361,7 +1485,7 @@ mod tests {
         )
         .expect("digest")
         .to_bytes();
-        let fact = serde_json::json!({ "type": "future_fact", "detail": 1 });
+        let fact = serde_json::json!({ "type": "future_fact", "detail": { "a": 1 } });
         let salt = [7u8; SALT_LEN];
         let leaf = fact_leaf(&salt, &canonical_json(&fact).expect("canonical"));
         let at = "2026-09-22T10:00:00.000000Z";
@@ -1378,6 +1502,17 @@ mod tests {
             .to_string(),
         );
         rewrite(&path, &lines);
+
+        // Its content is not read, but a repeated name is still refused, in a
+        // nested object too.
+        for (from, to) in [
+            (r#""detail":{"#, r#""detail":{"a":0,"#),
+            (r#""fact":{"#, r#""fact":{"detail":0,"#),
+        ] {
+            let mut forged = lines.clone();
+            edit_text(&mut forged, 2, from, to);
+            assert_not_canonical(&forged, 3);
+        }
 
         let loaded = read_verified_transcript(&path).expect("read");
         assert_eq!(

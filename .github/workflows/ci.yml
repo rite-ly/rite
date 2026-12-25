@@ -150,6 +150,51 @@ jobs:
           RITE_TOKEN_SO_PIN: admin-passphrase
         run: cargo test -p rite --features pkcs11 --test pkcs11_nethsm -- --ignored --nocapture --test-threads=1
 
+  bouncyhsm:
+    name: PKCS#11 (BouncyHsm)
+    runs-on: ubuntu-26.04
+    env:
+      # An HSM simulator with a PIN pad. The image also holds its PKCS#11
+      # module.
+      BOUNCYHSM_IMAGE: ghcr.io/harrison314/bouncyhsm@sha256:fe7d74a4b7442cd9f450598cdb2f8ff351a4ee342fe066fbae613505f653aa1d
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Install OpenSSL headers
+        run: sudo apt-get update && sudo apt-get install -y libssl-dev
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          env-vars: ImageOS
+      - name: Start a BouncyHsm
+        run: |
+          docker run -d --name bouncyhsm -p 127.0.0.1:8080:8080 -p 127.0.0.1:8765:8765 "$BOUNCYHSM_IMAGE"
+          docker cp bouncyhsm:/App/native/Linux-x64/BouncyHsm.Pkcs11Lib.so "$RUNNER_TEMP/"
+      - name: Create a token with a PIN pad
+        run: |
+          curl -sf --retry 30 --retry-delay 1 --retry-all-errors http://127.0.0.1:8080/health
+          curl -sSf -X POST http://127.0.0.1:8080/Slot -H 'Content-Type: application/json' -d '{
+            "IsHwDevice": true,
+            "Description": "Rite tests",
+            "Token": {
+              "Label": "rite-test",
+              "SimulateHwMechanism": true,
+              "SimulateProtectedAuthPath": true,
+              "SpeedMode": "WithoutRestriction",
+              "UserPin": "1234",
+              "SoPin": "12345678"
+            }
+          }'
+      # The backend tests type the PIN into Rite; the ceremonies enter it on
+      # the pad.
+      - name: Run the backend and ceremonies on the token
+        env:
+          RITE_TOKEN_MODULE: ${{ runner.temp }}/BouncyHsm.Pkcs11Lib.so
+          BOUNCY_HSM_CFG_STRING: Server=127.0.0.1; Port=8765;
+          RITE_PIN_PAD: 127.0.0.1:8080
+        run: |
+          cargo test -p rite-pkcs11 --test backend -- --ignored --nocapture --test-threads=1
+          cargo test -p rite --features pkcs11 --test pkcs11_bouncyhsm -- --ignored --nocapture --test-threads=1
+
   msrv:
     # Verifies the MSRV floor declared on the library crates that are
     # published to crates.io. Binary-supporting crates (rite-stdlib,

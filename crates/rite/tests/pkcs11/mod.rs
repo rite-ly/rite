@@ -10,6 +10,8 @@
 //! answer the PIN prompt itself. No transcript is written, so `rite verify`
 //! is not run here.
 #![allow(
+    // Each test file compiles this module and uses its own part of it.
+    dead_code,
     clippy::unwrap_used,
     clippy::expect_used,
     clippy::panic,
@@ -30,6 +32,23 @@ use secrecy::SecretString;
 
 /// The label of the test token.
 pub const TOKEN: &str = "rite-test";
+
+/// A section for the user who generated the root CA example's keys to delete
+/// them.
+pub const USER_CLEANUP: &str = r"
+  cleanup:
+    name: Cleanup
+    role: ${role.crypto_officer}
+    steps:
+      delete_root_key:
+        action: delete_key
+        backend: hsm
+        reads: ${artifact.root_ca_key}
+      delete_sub_key:
+        action: delete_key
+        backend: hsm
+        reads: ${artifact.sub_ca_key}
+";
 
 /// The environment variable `name`, which the test cannot run without.
 pub fn setting(name: &str) -> String {

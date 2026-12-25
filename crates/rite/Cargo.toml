@@ -25,6 +25,10 @@ required-features = ["pkcs11", "openssl"]
 name = "pkcs11_nethsm"
 required-features = ["pkcs11", "openssl"]
 
+[[test]]
+name = "pkcs11_bouncyhsm"
+required-features = ["pkcs11", "openssl"]
+
 [features]
 default = ["render", "openssl", "verification", "attestation", "crypto", "pki", "tui"]
 render = ["dep:rite-render"]
@@ -71,6 +75,7 @@ jiff = { workspace = true }
 insta = { workspace = true }
 jiff = { workspace = true }
 assert_cmd = { workspace = true }
+tungstenite = { workspace = true }
 # Only for `ML_KEM_AVAILABLE` in the example smoke tests:
 # whether the binary under test can run the post-quantum ceremony is decided by
 # the OpenSSL this workspace links, and no Cargo feature records that.

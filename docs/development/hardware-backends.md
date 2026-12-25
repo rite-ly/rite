@@ -416,6 +416,11 @@ RITE_TOKEN_MODULE=/opt/homebrew/lib/softhsm/libsofthsm2.so cargo test -p rite \
 `crates/rite/tests/pkcs11_nethsm.rs` runs the NetHSM example, where the Administrator
 generates the keys and the Operator signs. CI runs it against a NetHSM container.
 
+`crates/rite/tests/pkcs11_bouncyhsm.rs` logs in with `source: on_device`, on a token that
+asks for the PIN on its own PIN pad. [BouncyHsm](https://github.com/harrison314/BouncyHsm)
+simulates the pad, and the test answers it. CI runs these ceremonies and the `rite-pkcs11`
+backend tests against a BouncyHsm container.
+
 ## Operations left unimplemented
 
 These return a clear `UnsupportedOperation` error rather than a silent no-op:

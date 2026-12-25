@@ -21,8 +21,8 @@ use openssl::pkey::PKey;
 use rite_runtime::Response;
 
 use pkcs11::{
-    TOKEN, assert_root_ca, assert_token_key, fresh, root_ca_example, run, secret, token,
-    verify_off_token,
+    TOKEN, USER_CLEANUP, assert_root_ca, assert_token_key, fresh, root_ca_example, run, secret,
+    token, verify_off_token,
 };
 
 fn pin() -> Response {
@@ -41,24 +41,9 @@ fn the_root_ca_example_runs_on_the_token() {
         "/opt/homebrew/lib/softhsm/libsofthsm2.so",
         &module,
     );
-    let yaml = example
-        + r"
-  cleanup:
-    name: Cleanup
-    role: ${role.crypto_officer}
-    steps:
-      delete_root_key:
-        action: delete_key
-        backend: hsm
-        reads: ${artifact.root_ca_key}
-      delete_sub_key:
-        action: delete_key
-        backend: hsm
-        reads: ${artifact.sub_ca_key}
-";
 
     let run = run(
-        &yaml,
+        &(example + USER_CLEANUP),
         &manifest,
         vec![pin(), Response::Text("attest".to_string())],
     );

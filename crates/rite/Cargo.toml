@@ -15,6 +15,16 @@ publish = true
 name = "rite"
 path = "src/main.rs"
 
+# Named with their features, so that asking for one without them is an error
+# and not an empty test run.
+[[test]]
+name = "pkcs11_softhsm"
+required-features = ["pkcs11", "openssl"]
+
+[[test]]
+name = "pkcs11_nethsm"
+required-features = ["pkcs11", "openssl"]
+
 [features]
 default = ["render", "openssl", "verification", "attestation", "crypto", "pki", "tui"]
 render = ["dep:rite-render"]

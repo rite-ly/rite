@@ -31,20 +31,25 @@ static PIN: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
     std::env::var("RITE_TOKEN_PIN").unwrap_or_else(|_| "1234".to_string())
 });
 
-fn backend() -> Option<Pkcs11TokenBackend> {
-    let module = std::env::var("RITE_TOKEN_MODULE").ok()?;
-    Some(
-        Pkcs11TokenBackend::try_new(
-            "softhsm",
-            &Pkcs11Config {
-                module,
-                module_digest: None,
-                token_label: None,
-                token_serial: None,
-            },
-        )
-        .expect("open a session against the fixture token"),
-    )
+/// The module under test. These tests run only when asked for, so a missing
+/// setting fails them.
+fn module() -> String {
+    std::env::var("RITE_TOKEN_MODULE").expect("RITE_TOKEN_MODULE names the token's PKCS#11 module")
+}
+
+/// A configuration for `module` with nothing else set.
+fn config_for(module: &str) -> Pkcs11Config {
+    Pkcs11Config {
+        module: module.to_string(),
+        module_digest: None,
+        token_label: None,
+        token_serial: None,
+    }
+}
+
+fn backend() -> Pkcs11TokenBackend {
+    Pkcs11TokenBackend::try_new("softhsm", &config_for(&module()))
+        .expect("open a session against the fixture token")
 }
 
 /// Log in, tolerating a session that the application already logged in.
@@ -71,8 +76,7 @@ fn login(backend: &mut Pkcs11TokenBackend) {
 /// module and finalizes it when dropped, so this context only borrows that
 /// initialization.
 fn fixture_session(_open: &Pkcs11TokenBackend) -> Session {
-    let module = std::env::var("RITE_TOKEN_MODULE").expect("checked by the caller");
-    let context = cryptoki::context::Pkcs11::new(module).expect("load module");
+    let context = cryptoki::context::Pkcs11::new(module()).expect("load module");
     let initialized = context.initialize(cryptoki::context::CInitializeArgs::new(
         cryptoki::context::CInitializeFlags::OS_LOCKING_OK,
     ));
@@ -112,13 +116,12 @@ fn fixture_session(_open: &Pkcs11TokenBackend) -> Session {
     session
 }
 
-/// A logged-in backend and a fixture session on its token, or `None` when
-/// this machine has no token.
-fn logged_in() -> Option<(Pkcs11TokenBackend, Session)> {
-    let mut backend = backend()?;
+/// A logged-in backend and a fixture session on its token.
+fn logged_in() -> (Pkcs11TokenBackend, Session) {
+    let mut backend = backend();
     login(&mut backend);
     let fixture = fixture_session(&backend);
-    Some((backend, fixture))
+    (backend, fixture)
 }
 
 /// Put an AES key labelled `label` on the token, sensitive, never
@@ -188,9 +191,7 @@ fn put_key_pair_with_id(session: &Session, label: &str, id: &[u8]) -> ObjectHand
 #[test]
 #[ignore = "needs RITE_TOKEN_MODULE"]
 fn identifies_itself_and_the_token_it_opened() {
-    let Some(backend) = backend() else {
-        return;
-    };
+    let backend = backend();
     assert_eq!(backend.name(), "softhsm");
     assert_eq!(backend.provider(), "pkcs11");
 
@@ -211,9 +212,7 @@ fn identifies_itself_and_the_token_it_opened() {
 #[test]
 #[ignore = "needs RITE_TOKEN_MODULE"]
 fn lists_the_mechanisms_the_token_offers() {
-    let Some(backend) = backend() else {
-        return;
-    };
+    let backend = backend();
     let mechanisms = backend.supported_mechanisms().expect("list mechanisms");
     assert!(!mechanisms.is_empty(), "the token advertised no mechanisms");
     assert!(
@@ -231,9 +230,7 @@ fn lists_the_mechanisms_the_token_offers() {
 #[test]
 #[ignore = "needs RITE_TOKEN_MODULE"]
 fn reads_the_attributes_a_key_was_created_with() {
-    let Some((backend, fixture)) = logged_in() else {
-        return;
-    };
+    let (backend, fixture) = logged_in();
     put_secret_key(&fixture, "rite-backend-test-key");
 
     let attributes = backend
@@ -264,9 +261,7 @@ fn reads_the_attributes_a_key_was_created_with() {
 #[test]
 #[ignore = "needs RITE_TOKEN_MODULE"]
 fn reads_a_key_pairs_usages_from_both_objects() {
-    let Some((backend, fixture)) = logged_in() else {
-        return;
-    };
+    let (backend, fixture) = logged_in();
     put_key_pair(&fixture, "rite-backend-test-pair");
 
     let attributes = backend
@@ -293,9 +288,7 @@ fn reads_a_key_pairs_usages_from_both_objects() {
 #[test]
 #[ignore = "needs RITE_TOKEN_MODULE"]
 fn a_key_pair_without_its_public_object_leaves_public_usages_unreported() {
-    let Some((backend, fixture)) = logged_in() else {
-        return;
-    };
+    let (backend, fixture) = logged_in();
     let public = put_key_pair(&fixture, "rite-backend-test-lone");
     fixture
         .destroy_object(public)
@@ -317,9 +310,7 @@ fn a_key_pair_without_its_public_object_leaves_public_usages_unreported() {
 #[test]
 #[ignore = "needs RITE_TOKEN_MODULE"]
 fn two_keys_under_one_label_are_ambiguous() {
-    let Some((backend, fixture)) = logged_in() else {
-        return;
-    };
+    let (backend, fixture) = logged_in();
     put_secret_key(&fixture, "rite-backend-test-twice");
     put_secret_key(&fixture, "rite-backend-test-twice");
 
@@ -337,9 +328,7 @@ fn two_keys_under_one_label_are_ambiguous() {
 #[test]
 #[ignore = "needs RITE_TOKEN_MODULE"]
 fn a_label_on_a_private_and_a_secret_key_is_ambiguous() {
-    let Some((backend, fixture)) = logged_in() else {
-        return;
-    };
+    let (backend, fixture) = logged_in();
     put_key_pair(&fixture, "rite-backend-test-both");
     put_secret_key(&fixture, "rite-backend-test-both");
 
@@ -354,9 +343,7 @@ fn a_label_on_a_private_and_a_secret_key_is_ambiguous() {
 #[test]
 #[ignore = "needs RITE_TOKEN_MODULE"]
 fn a_duplicate_public_object_leaves_public_usages_unreported() {
-    let Some((backend, fixture)) = logged_in() else {
-        return;
-    };
+    let (backend, fixture) = logged_in();
     put_key_pair(&fixture, "rite-backend-test-pubs");
     let second = put_key_pair(&fixture, "rite-backend-test-other");
     fixture
@@ -382,9 +369,7 @@ fn a_duplicate_public_object_leaves_public_usages_unreported() {
 #[test]
 #[ignore = "needs RITE_TOKEN_MODULE"]
 fn a_public_key_under_the_label_with_another_id_is_not_the_pair() {
-    let Some((backend, fixture)) = logged_in() else {
-        return;
-    };
+    let (backend, fixture) = logged_in();
     put_key_pair_with_id(&fixture, "rite-backend-test-ids", &[0x01]);
     let stray = put_key_pair_with_id(&fixture, "rite-backend-test-stray", &[0x02]);
     fixture
@@ -412,9 +397,7 @@ fn a_public_key_under_the_label_with_another_id_is_not_the_pair() {
 #[test]
 #[ignore = "needs RITE_TOKEN_MODULE"]
 fn logging_out_without_a_login_succeeds() {
-    let Some(mut backend) = backend() else {
-        return;
-    };
+    let mut backend = backend();
     backend.logout().expect("nothing to log out of");
 }
 
@@ -423,9 +406,7 @@ fn logging_out_without_a_login_succeeds() {
 #[test]
 #[ignore = "needs RITE_TOKEN_MODULE"]
 fn reports_the_pin_lengths_the_token_accepts() {
-    let Some(backend) = backend() else {
-        return;
-    };
+    let backend = backend();
     let info = backend.token_info().expect("read token info");
     let bounds = info.pin_length.expect("SoftHSM reports its PIN lengths");
     assert!(bounds.contains(PIN.len()), "{bounds:?}");
@@ -435,9 +416,7 @@ fn reports_the_pin_lengths_the_token_accepts() {
 #[test]
 #[ignore = "needs RITE_TOKEN_MODULE"]
 fn a_wrong_pin_is_refused_without_a_count() {
-    let Some(mut backend) = backend() else {
-        return;
-    };
+    let mut backend = backend();
     let error = backend
         .login(LoginType::User, Presented::Secret(b"0000"))
         .expect_err("the fixture PIN is not 0000");
@@ -457,9 +436,7 @@ fn a_wrong_pin_is_refused_without_a_count() {
 #[test]
 #[ignore = "needs RITE_TOKEN_MODULE"]
 fn reports_the_state_of_its_user_pin() {
-    let Some(mut backend) = backend() else {
-        return;
-    };
+    let mut backend = backend();
     let state = backend
         .login_state(LoginType::User)
         .expect("an initialized PIN");
@@ -477,9 +454,7 @@ fn reports_the_state_of_its_user_pin() {
 #[test]
 #[ignore = "needs RITE_TOKEN_MODULE"]
 fn a_second_login_is_refused_whatever_the_pin() {
-    let Some(mut backend) = backend() else {
-        return;
-    };
+    let mut backend = backend();
     login(&mut backend);
     let error = backend
         .login(LoginType::User, Presented::Secret(b"not the PIN"))
@@ -492,9 +467,7 @@ fn a_second_login_is_refused_whatever_the_pin() {
 #[test]
 #[ignore = "needs RITE_TOKEN_MODULE"]
 fn a_key_the_token_does_not_hold_is_reported_as_missing() {
-    let Some(mut backend) = backend() else {
-        return;
-    };
+    let mut backend = backend();
     login(&mut backend);
 
     let error = backend
@@ -509,16 +482,14 @@ fn a_key_the_token_does_not_hold_is_reported_as_missing() {
 #[test]
 #[ignore = "needs RITE_TOKEN_MODULE"]
 fn backends_on_one_module_share_its_initialization() {
-    let Some(first) = backend() else {
-        return;
-    };
-    let second = backend().expect("checked above");
+    let first = backend();
+    let second = backend();
     drop(first);
     second
         .supported_mechanisms()
         .expect("the second backend outlives the first");
     drop(second);
-    let again = backend().expect("checked above");
+    let again = backend();
     again
         .supported_mechanisms()
         .expect("the module opens again after both are dropped");
@@ -529,19 +500,10 @@ fn backends_on_one_module_share_its_initialization() {
 #[test]
 #[ignore = "needs RITE_TOKEN_MODULE"]
 fn a_named_token_that_is_not_there_is_not_present() {
-    let Ok(module) = std::env::var("RITE_TOKEN_MODULE") else {
-        return;
-    };
-    let error = Pkcs11TokenBackend::try_new(
-        "absent",
-        &Pkcs11Config {
-            module,
-            module_digest: None,
-            token_label: Some("rite-no-such-token".to_string()),
-            token_serial: None,
-        },
-    )
-    .expect_err("no token carries that label");
+    let mut config = config_for(&module());
+    config.token_label = Some("rite-no-such-token".to_string());
+    let error =
+        Pkcs11TokenBackend::try_new("absent", &config).expect_err("no token carries that label");
     assert!(matches!(error, BackendError::TokenNotPresent), "{error:?}");
 }
 
@@ -549,27 +511,9 @@ fn a_named_token_that_is_not_there_is_not_present() {
 /// not as a PKCS#11 error.
 #[test]
 fn a_module_that_is_not_there_is_a_configuration_error() {
-    let error = Pkcs11TokenBackend::try_new(
-        "missing",
-        &Pkcs11Config {
-            module: "/nonexistent/libsofthsm2.so".to_string(),
-            module_digest: None,
-            token_label: None,
-            token_serial: None,
-        },
-    )
-    .expect_err("no module at that path");
+    let error = Pkcs11TokenBackend::try_new("missing", &config_for("/nonexistent/libsofthsm2.so"))
+        .expect_err("no module at that path");
     assert!(matches!(error, BackendError::Configuration(_)), "{error:?}");
-}
-
-/// A configuration for `module` with nothing else set.
-fn config_for(module: &str) -> Pkcs11Config {
-    Pkcs11Config {
-        module: module.to_string(),
-        module_digest: None,
-        token_label: None,
-        token_serial: None,
-    }
 }
 
 /// A library name would be found by the loader's own search, which need not
@@ -605,9 +549,7 @@ fn a_module_with_another_digest_is_refused_before_it_is_loaded() {
 #[test]
 #[ignore = "needs RITE_TOKEN_MODULE"]
 fn the_fingerprint_names_the_module_by_its_digest() {
-    let Ok(module) = std::env::var("RITE_TOKEN_MODULE") else {
-        return;
-    };
+    let module = module();
     let digest = Sha256Digest::of(&std::fs::read(&module).expect("read the module"));
     let mut config = config_for(&module);
     config.module_digest = Some(digest.clone());
@@ -626,11 +568,9 @@ fn the_fingerprint_names_the_module_by_its_digest() {
 #[test]
 #[ignore = "needs RITE_TOKEN_MODULE"]
 fn a_token_is_found_by_its_serial() {
-    let Some(backend) = backend() else {
-        return;
-    };
+    let backend = backend();
     let serial = backend.token_info().expect("read token info").serial;
-    let module = std::env::var("RITE_TOKEN_MODULE").expect("checked by backend()");
+    let module = module();
     drop(backend);
 
     let mut config = config_for(&module);
@@ -673,9 +613,7 @@ fn fresh_label(prefix: &str) -> String {
 #[test]
 #[ignore = "needs RITE_TOKEN_MODULE"]
 fn generates_an_ec_pair_and_signs_with_it() {
-    let Some(mut backend) = backend() else {
-        return;
-    };
+    let mut backend = backend();
     login(&mut backend);
     let label = fresh_label("gen-p256");
     let metadata = backend
@@ -723,9 +661,7 @@ fn generates_an_ec_pair_and_signs_with_it() {
 #[test]
 #[ignore = "needs RITE_TOKEN_MODULE"]
 fn generates_an_rsa_pair_and_signs_with_it() {
-    let Some(mut backend) = backend() else {
-        return;
-    };
+    let mut backend = backend();
     login(&mut backend);
     let label = fresh_label("gen-rsa");
     let metadata = backend
@@ -747,9 +683,7 @@ fn generates_an_rsa_pair_and_signs_with_it() {
 #[test]
 #[ignore = "needs RITE_TOKEN_MODULE"]
 fn deletes_both_halves_of_a_pair() {
-    let Some(mut backend) = backend() else {
-        return;
-    };
+    let mut backend = backend();
     login(&mut backend);
     let label = fresh_label("gen-delete");
     let metadata = backend
@@ -790,9 +724,7 @@ fn deletes_both_halves_of_a_pair() {
 fn the_public_half_of_a_token_key_is_read_before_a_login() {
     let label = fresh_label("held-before-login");
     let public = {
-        let Some(mut backend) = backend() else {
-            return;
-        };
+        let mut backend = backend();
         login(&mut backend);
         let spec = KeySpec {
             policy: KeyPolicy::default_for(KeyAlgorithm::EcdsaP256),
@@ -802,9 +734,7 @@ fn the_public_half_of_a_token_key_is_read_before_a_login() {
         // Dropping the only backend finalizes the module, which ends the
         // login.
     };
-    let Some(mut backend) = backend() else {
-        return;
-    };
+    let mut backend = backend();
     let key_id = KeyId::new(&label);
     assert_eq!(backend.export_public_key(&key_id).ok(), public);
     // Not logged in: the private key is out of reach.
@@ -823,9 +753,7 @@ fn the_public_half_of_a_token_key_is_read_before_a_login() {
 #[test]
 #[ignore = "needs RITE_TOKEN_MODULE"]
 fn a_login_on_the_device_needs_a_path_of_its_own() {
-    let Some(mut backend) = backend() else {
-        return;
-    };
+    let mut backend = backend();
     if backend
         .token_info()
         .expect("token info")

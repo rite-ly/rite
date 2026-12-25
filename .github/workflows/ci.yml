@@ -98,7 +98,7 @@ jobs:
         env:
           SOFTHSM2_CONF: ${{ runner.temp }}/softhsm/softhsm2.conf
           RITE_TOKEN_MODULE: /usr/lib/softhsm/libsofthsm2.so
-        run: cargo test -p rite --features pkcs11 --test hardware_pkcs11 -- --ignored --nocapture --test-threads=1
+        run: cargo test -p rite --features pkcs11 --test pkcs11_softhsm -- --ignored --nocapture --test-threads=1
 
   nethsm:
     name: PKCS#11 (NetHSM)
@@ -142,15 +142,13 @@ jobs:
           printf '%s\n' 'slots:' '  - label: rite-test' '    operator:' '      username: operator' \
             '    administrator:' '      username: admin' '    instances:' \
             "      - url: $url" '        danger_insecure_cert: true' > "$RUNNER_TEMP/p11nethsm.conf"
-      # The ceremonies whose user generates keys skip themselves: on a NetHSM,
-      # the Administrator generates.
       - name: Run ceremonies on the NetHSM
         env:
           RITE_TOKEN_MODULE: ${{ runner.temp }}/${{ env.NETHSM_MODULE }}
           P11NETHSM_CONFIG_FILE: ${{ runner.temp }}/p11nethsm.conf
           RITE_TOKEN_PIN: operator-passphrase
           RITE_TOKEN_SO_PIN: admin-passphrase
-        run: cargo test -p rite --features pkcs11 --test hardware_pkcs11 -- --ignored --nocapture --test-threads=1
+        run: cargo test -p rite --features pkcs11 --test pkcs11_nethsm -- --ignored --nocapture --test-threads=1
 
   msrv:
     # Verifies the MSRV floor declared on the library crates that are

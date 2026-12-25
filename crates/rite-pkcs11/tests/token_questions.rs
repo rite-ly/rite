@@ -41,9 +41,10 @@ use der::asn1::SequenceRef;
 const CKM_AES_KEY_WRAP_KWP: u64 = 0x210B;
 const CKM_RSA_AES_KEY_WRAP: u64 = 0x0011;
 
-/// The module under test, or `None` when this machine has no token.
-fn module() -> Option<String> {
-    std::env::var("RITE_TOKEN_MODULE").ok()
+/// The module under test. These tests run only when asked for, so a missing
+/// setting fails them.
+fn module() -> String {
+    std::env::var("RITE_TOKEN_MODULE").expect("RITE_TOKEN_MODULE names the token's PKCS#11 module")
 }
 
 /// The initialized module, finalized when the test ends, so that the next test
@@ -65,9 +66,8 @@ impl Drop for Context {
 }
 
 /// Load the module and find the first token present.
-fn token() -> Option<(Context, Slot)> {
-    let module = module()?;
-    let context = Context(Pkcs11::new(module).expect("load module"));
+fn token() -> (Context, Slot) {
+    let context = Context(Pkcs11::new(module()).expect("load module"));
     context
         .initialize(CInitializeArgs::new(CInitializeFlags::OS_LOCKING_OK))
         .expect("initialize");
@@ -76,17 +76,17 @@ fn token() -> Option<(Context, Slot)> {
         .expect("list slots")
         .first()
         .expect("a token is present");
-    Some((context, slot))
+    (context, slot)
 }
 
 /// Open a logged-in session against that token.
-fn session() -> Option<(Context, Session)> {
-    let (context, slot) = token()?;
+fn session() -> (Context, Session) {
+    let (context, slot) = token();
     let session = context.open_rw_session(slot).expect("open session");
     session
         .login(UserType::User, Some(&AuthPin::from("1234".to_string())))
         .expect("log in with the fixture PIN");
-    Some((context, session))
+    (context, session)
 }
 
 /// Generate an RSA keypair, with the private half's extractability chosen.
@@ -151,9 +151,7 @@ fn aes_kek(session: &Session, label: &str) -> cryptoki::object::ObjectHandle {
 #[test]
 #[ignore = "needs RITE_TOKEN_MODULE"]
 fn q1_wrapping_a_non_extractable_key_is_refused() {
-    let Some((_context, session)) = session() else {
-        return;
-    };
+    let (_context, session) = session();
     let (kek_public, _kek_private) = rsa_keypair(&session, "q1-kek", true);
     let (_target_public, target_private) = rsa_keypair(&session, "q1-target", false);
 
@@ -177,9 +175,7 @@ fn q1_wrapping_a_non_extractable_key_is_refused() {
 #[test]
 #[ignore = "needs RITE_TOKEN_MODULE"]
 fn q2_which_wrapping_mechanisms_are_advertised() {
-    let Some((context, slot)) = token() else {
-        return;
-    };
+    let (context, slot) = token();
 
     let mechanisms = context.get_mechanism_list(slot).expect("list mechanisms");
     let has = |wanted: MechanismType| mechanisms.contains(&wanted);
@@ -222,9 +218,7 @@ fn q2_which_wrapping_mechanisms_are_advertised() {
 #[test]
 #[ignore = "needs RITE_TOKEN_MODULE"]
 fn q3_wrap_output_is_raw_mechanism_bytes() {
-    let Some((_context, session)) = session() else {
-        return;
-    };
+    let (_context, session) = session();
     let (kek_public, _kek_private) = rsa_keypair(&session, "q3-kek", true);
     let (_target_public, target_private) = rsa_keypair(&session, "q3-target", true);
 
@@ -280,9 +274,7 @@ fn is_der_sequence(bytes: &[u8]) -> bool {
 #[test]
 #[ignore = "needs RITE_TOKEN_MODULE"]
 fn q4_cka_wrap_gates_wrapping() {
-    let Some((_context, session)) = session() else {
-        return;
-    };
+    let (_context, session) = session();
     // A public key explicitly not allowed to wrap.
     let public_template = vec![
         Attribute::Token(true),
@@ -320,9 +312,7 @@ fn q4_cka_wrap_gates_wrapping() {
 #[test]
 #[ignore = "needs RITE_TOKEN_MODULE"]
 fn q5_an_aes_key_can_be_generated_and_wrap() {
-    let Some((_context, session)) = session() else {
-        return;
-    };
+    let (_context, session) = session();
     let aes_kek = aes_kek(&session, "q5-aes-kek");
 
     let (_target_public, target_private) = rsa_keypair(&session, "q5-target", true);
@@ -341,9 +331,7 @@ fn q5_an_aes_key_can_be_generated_and_wrap() {
 #[test]
 #[ignore = "needs RITE_TOKEN_MODULE"]
 fn q6_unwrap_expects_pkcs8() {
-    let Some((_context, session)) = session() else {
-        return;
-    };
+    let (_context, session) = session();
     let aes_kek = aes_kek(&session, "q6-aes-kek");
     let (_target_public, target_private) = rsa_keypair(&session, "q6-target", true);
 

@@ -41,7 +41,7 @@ also fails the step. See [Errors and retries](../writing/error-handling.md).
 With `source: on_device`, Rite starts the login without prompting for the credential. The device
 asks for it directly, for example through a PIN pad or protected authentication path. Rite sends no
 credential value. On a PKCS#11 token, the step fails when the token reports no PIN pad or other path
-of its own.
+of its own. A login cancelled on the device fails the step, which can be retried.
 
 With `source: out_of_band`, Rite does not start the login. The role holder logs in outside Rite, for
 example on the HSM's terminal or with a vendor tool. The step shows guidance and asks the role

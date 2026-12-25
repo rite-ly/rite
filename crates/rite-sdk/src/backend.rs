@@ -897,6 +897,11 @@ pub enum BackendError {
     #[error("No touch: the device waited for one and gave up")]
     PresenceNotConfirmed,
 
+    /// The person at the device cancelled the login it asked for, on its PIN
+    /// pad or other path of its own.
+    #[error("The login was cancelled on the device")]
+    LoginCancelled,
+
     /// User PIN not initialized (PKCS#11: `C_InitPIN` not yet called).
     #[error("User PIN not initialized")]
     UserPinNotInitialized,
@@ -992,6 +997,7 @@ impl BackendError {
             | BackendError::PinRequired
             | BackendError::PinFailed(_)
             | BackendError::PresenceNotConfirmed
+            | BackendError::LoginCancelled
             | BackendError::ManagementKeyRequired
             | BackendError::UserPinNotInitialized
             | BackendError::KeyNotFound(_)
@@ -1068,6 +1074,7 @@ mod tests {
             BackendError::PinFailed(Some(2)),
             BackendError::PinFailed(None),
             BackendError::PresenceNotConfirmed,
+            BackendError::LoginCancelled,
             BackendError::ManagementKeyRequired,
             BackendError::UserPinNotInitialized,
             BackendError::KeyNotFound("k".into()),

@@ -246,24 +246,59 @@ pub fn file_material(kind: FileKind, bytes: Vec<u8>) -> Result<ArtifactValue, St
 /// Refuse a PEM file whose first block names something other than a private
 /// key.
 ///
-/// Only the label is read, so nothing of the key is decoded or copied. The
-/// block may follow text, as the attributes `openssl pkcs12` writes before
-/// each. A file with no PEM block is taken as DER, which says nothing about
-/// itself: the step that installs the key reads it.
+/// Only the block's first line is read, so nothing of the key is decoded or
+/// copied. The block may follow text, as the attributes `openssl pkcs12`
+/// writes before each. A file with no PEM block is taken as DER, which says
+/// nothing about itself: the step that installs the key reads it.
+///
+/// The refusal reaches the screen and the public part of the transcript, and
+/// a damaged first line can run into the key. It therefore never quotes the
+/// file: a label it names comes from [`known_label`].
 fn check_private_key_label(bytes: &[u8]) -> Result<(), String> {
     const BEGIN: &[u8] = b"-----BEGIN ";
     let Some(rest) = (0..bytes.len()).find_map(|at| bytes.get(at..)?.strip_prefix(BEGIN)) else {
         return Ok(());
     };
-    let label = rest.split(|&b| b == b'-').next().unwrap_or_default();
+    let line = rest
+        .split(|b| matches!(b, b'\r' | b'\n'))
+        .next()
+        .unwrap_or_default();
+    let Some(label) = line
+        .trim_ascii_end()
+        .strip_suffix(b"-----")
+        .filter(|label| !label.contains(&b'-'))
+    else {
+        return Err(
+            "the first line of its PEM block is damaged: it must be '-----BEGIN', a label and \
+             '-----', with nothing after them"
+                .to_string(),
+        );
+    };
     if label.ends_with(b"PRIVATE KEY") {
-        Ok(())
-    } else {
-        Err(format!(
-            "its PEM block is labelled '{}', not a private key",
-            String::from_utf8_lossy(label)
-        ))
+        return Ok(());
     }
+    Err(match known_label(label) {
+        Some(known) => format!("its PEM block is labelled '{known}', not a private key"),
+        None => "its PEM block is not labelled as a private key".to_string(),
+    })
+}
+
+/// The PEM label equal to `label`, among those of files likely to be given in
+/// place of a private key.
+fn known_label(label: &[u8]) -> Option<&'static str> {
+    [
+        "CERTIFICATE",
+        "CERTIFICATE REQUEST",
+        "NEW CERTIFICATE REQUEST",
+        "PUBLIC KEY",
+        "RSA PUBLIC KEY",
+        "EC PARAMETERS",
+        "CMS",
+        "PKCS7",
+        "X509 CRL",
+    ]
+    .into_iter()
+    .find(|known| known.as_bytes() == label)
 }
 
 /// Write `bytes` to a freshly created file at `path`, failing if anything already exists there.
@@ -428,5 +463,26 @@ mod tests {
         assert!(check_private_key_label(exported).is_err());
         let exported = b"Bag Attributes\n-----BEGIN PRIVATE KEY-----\n";
         assert!(check_private_key_label(exported).is_ok());
+        assert!(check_private_key_label(b"-----BEGIN PRIVATE KEY----- \r\nAAAA\r\n").is_ok());
+    }
+
+    #[test]
+    fn a_refused_private_key_is_never_quoted() {
+        for damaged in [
+            "-----BEGIN PRIVATE KEY\nc2VjcmV0\n-----END PRIVATE KEY-----\n",
+            "-----BEGIN PRIVATE KEY----\nc2VjcmV0\n-----END PRIVATE KEY-----\n",
+            "-----BEGIN PRIVATE KEY\u{2013}\u{2013}\nc2VjcmV0\n-----END PRIVATE KEY-----\n",
+            "-----BEGIN PRIVATE KEYc2VjcmV0-----END PRIVATE KEY-----\n",
+            "-----BEGIN PRIVATE KEY-----c2VjcmV0-----END PRIVATE KEY-----\n",
+            "-----BEGIN PRIVATE KEY",
+        ] {
+            let reason = check_private_key_label(damaged.as_bytes()).expect_err(damaged);
+            assert!(reason.contains("is damaged"), "{damaged}: {reason}");
+            assert!(!reason.contains("c2Vj"), "{reason}");
+        }
+
+        // A well-formed line with a label Rite does not know.
+        let reason = check_private_key_label(b"-----BEGIN c2VjcmV0-----\n").expect_err("refused");
+        assert_eq!(reason, "its PEM block is not labelled as a private key");
     }
 }

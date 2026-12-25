@@ -843,8 +843,8 @@ fn read_target(raw: &str) -> Option<ReferenceTarget> {
 }
 
 /// The ID `raw` names, if it is one.
-fn id<T: for<'a> TryFrom<&'a str>>(raw: &str) -> Option<T> {
-    T::try_from(raw).ok()
+fn id<T: std::str::FromStr>(raw: &str) -> Option<T> {
+    raw.parse().ok()
 }
 
 /// Extract a plain artifact name from either `"${artifact.name}"` syntax or a bare name.

@@ -53,9 +53,10 @@ impl std::error::Error for InvalidId {}
 
 macro_rules! define_id {
     ($(#[$meta:meta])* $name:ident) => {
-        /// Always of the form of [`IDENTIFIER_PATTERN`]: `try_from` is the
-        /// way in for a name read from outside, and reading one from a
-        /// definition or a transcript goes through it.
+        /// Always of the form of [`IDENTIFIER_PATTERN`]: `parse` and
+        /// `try_from` are the ways in for a name read from outside, and
+        /// reading one from a definition or a transcript goes through
+        /// `try_from`.
         #[derive(Clone, Eq, PartialEq, Hash, Debug, serde::Serialize, serde::Deserialize)]
         #[cfg_attr(test, derive(schemars::JsonSchema))]
         $(#[$meta])*
@@ -68,7 +69,7 @@ macro_rules! define_id {
             /// # Panics
             ///
             /// If `name` is not of the form of [`IDENTIFIER_PATTERN`]. A name
-            /// read from outside goes through `try_from` instead.
+            /// read from outside goes through `parse` or `try_from` instead.
             #[must_use]
             pub fn new(name: impl Into<String>) -> Self {
                 match Self::try_from(name.into()) {
@@ -103,10 +104,10 @@ macro_rules! define_id {
             }
         }
 
-        impl TryFrom<&str> for $name {
-            type Error = InvalidId;
+        impl std::str::FromStr for $name {
+            type Err = InvalidId;
 
-            fn try_from(name: &str) -> Result<Self, InvalidId> {
+            fn from_str(name: &str) -> Result<Self, InvalidId> {
                 Self::try_from(name.to_string())
             }
         }
@@ -262,8 +263,8 @@ mod tests {
     /// read from a definition or a transcript.
     #[test]
     fn an_id_is_always_an_identifier() {
-        assert_eq!(RoleId::try_from("officer").unwrap().as_str(), "officer");
-        let refused = StepId::try_from("gen key").unwrap_err();
+        assert_eq!("officer".parse::<RoleId>().unwrap().as_str(), "officer");
+        let refused = "gen key".parse::<StepId>().unwrap_err();
         assert_eq!(refused.kind, "StepId");
         assert!(
             refused

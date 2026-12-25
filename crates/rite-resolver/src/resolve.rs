@@ -203,7 +203,8 @@ impl ResolveContext {
 
     fn resolve_input_roles(&mut self, inputs: &CeremonyInputs) {
         for (name, person) in &inputs.roles {
-            let declared = RoleId::try_from(name.as_str())
+            let declared = name
+                .parse::<RoleId>()
                 .ok()
                 .and_then(|id| self.roles.get_mut(&id));
             if let Some(role) = declared {

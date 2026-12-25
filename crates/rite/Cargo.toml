@@ -18,6 +18,10 @@ path = "src/main.rs"
 # Named with their features, so that asking for one without them is an error
 # and not an empty test run.
 [[test]]
+name = "hardware_yubikey"
+required-features = ["piv", "yubikey", "openssl"]
+
+[[test]]
 name = "pkcs11_softhsm"
 required-features = ["pkcs11", "openssl"]
 

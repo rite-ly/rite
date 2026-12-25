@@ -2,7 +2,7 @@
 //! touches the PIV code. CI has no device, so every test is `#[ignore]`.
 //!
 //! The suite resets the YubiKey's PIV application and provisions its own
-//! keys, generating four and importing one into 9E, so it runs only on a
+//! keys, generating six and importing one into 9E, so it runs only on a
 //! YubiKey kept for testing, named by serial:
 //!
 //! ```sh
@@ -11,14 +11,13 @@
 //! ```
 //!
 //! It needs firmware 5.7 or later, for the RSA-4096 key in slot 83, and
-//! `ykman` on the `PATH`. Without the variable, or with another
-//! YubiKey inserted, each test returns without touching anything. The tests
-//! take turns on the one device; the PIV application is reset once, at the
-//! first test, and left provisioned (`ykman piv reset` clears it).
+//! `ykman` on the `PATH`. Without the variable, or with any other YubiKey
+//! inserted, each test fails before the card is reset. The tests take turns
+//! on the one device; the PIV application is reset once, at the first test,
+//! and left provisioned (`ykman piv reset` clears it).
 //!
 //! Steps run in-process through the runtime's step path, which the CLI uses
 //! too, so each test can answer the PIN prompt itself.
-#![cfg(all(feature = "piv", feature = "yubikey"))]
 #![allow(
     clippy::unwrap_used,
     clippy::expect_used,
@@ -54,27 +53,23 @@ struct Card {
 }
 
 /// One test at a time on the card, and the card provisioned once.
-fn card() -> Option<(MutexGuard<'static, ()>, &'static Card)> {
+fn card() -> (MutexGuard<'static, ()>, &'static Card) {
     static TURN: Mutex<()> = Mutex::new(());
-    static CARD: OnceLock<Option<Card>> = OnceLock::new();
+    static CARD: OnceLock<Card> = OnceLock::new();
     // A test that failed holding the turn poisons it; the card is still
     // usable by the next.
     let turn = TURN
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
-    CARD.get_or_init(provision)
-        .as_ref()
-        .map(|card| (turn, card))
+    (turn, CARD.get_or_init(provision))
 }
 
 /// Reset the PIV application of the named YubiKey and generate the keys the
-/// tests use, or `None` when no YubiKey is named. Panics unless exactly the
-/// named one is inserted.
-fn provision() -> Option<Card> {
-    let Ok(serial) = std::env::var("RITE_HW_YUBIKEY_SERIAL") else {
-        eprintln!("RITE_HW_YUBIKEY_SERIAL is not set: skipping the YubiKey tests");
-        return None;
-    };
+/// tests use. Panics before the reset unless exactly the named one is
+/// inserted.
+fn provision() -> Card {
+    let serial = std::env::var("RITE_HW_YUBIKEY_SERIAL")
+        .unwrap_or_else(|e| panic!("RITE_HW_YUBIKEY_SERIAL: {e}"));
     let inserted = ykman(&["list", "--serials"], None);
     let inserted: Vec<&str> = inserted.lines().map(str::trim).collect();
     assert_eq!(
@@ -131,7 +126,7 @@ fn provision() -> Option<Card> {
         ],
         Some(&serial),
     );
-    Some(Card { serial, keys })
+    Card { serial, keys }
 }
 
 /// Run `ykman` on `device`, and return its standard output.
@@ -445,7 +440,7 @@ fn verify_pss_off_card(card: &Card, slot: &str, signature: &[u8]) {
 #[test]
 #[ignore = "needs a YubiKey kept for testing; see the module documentation"]
 fn one_pin_step_signs_with_keys_the_card_held() {
-    let Some((_turn, card)) = card() else { return };
+    let (_turn, card) = card();
     let steps = [
         unlock("unlock"),
         sign("sign_rsa", "rsa_key", "RSA-PKCS1-SHA256", "rsa_signature"),
@@ -507,7 +502,7 @@ fn one_pin_step_signs_with_keys_the_card_held() {
 #[test]
 #[ignore = "needs a YubiKey kept for testing; see the module documentation"]
 fn the_card_opens_what_was_sealed_to_its_key() {
-    let Some((_turn, card)) = card() else { return };
+    let (_turn, card) = card();
     for key in ["decryption_key", "rsa_decryption_key", "rsa_4096_key"] {
         let steps = [
             format!(
@@ -546,7 +541,7 @@ fn the_card_opens_what_was_sealed_to_its_key() {
 #[test]
 #[ignore = "needs a YubiKey kept for testing; see the module documentation"]
 fn rsa_pss_signatures_from_the_card_verify_off_card() {
-    let Some((_turn, card)) = card() else { return };
+    let (_turn, card) = card();
     let steps = [
         unlock("unlock"),
         sign("sign_rsa", "rsa_key", "RSA-PSS-SHA256", "rsa_signature"),
@@ -577,7 +572,7 @@ fn rsa_pss_signatures_from_the_card_verify_off_card() {
 #[test]
 #[ignore = "needs a YubiKey kept for testing; see the module documentation"]
 fn an_rsa_key_with_pin_policy_always_signs_after_one_pin_step() {
-    let Some((_turn, card)) = card() else { return };
+    let (_turn, card) = card();
     let steps = [
         unlock("unlock"),
         sign(
@@ -600,7 +595,7 @@ fn an_rsa_key_with_pin_policy_always_signs_after_one_pin_step() {
 #[test]
 #[ignore = "needs a YubiKey kept for testing; see the module documentation"]
 fn slot_9c_takes_the_pin_before_each_signature() {
-    let Some((_turn, card)) = card() else { return };
+    let (_turn, card) = card();
     let once = [
         unlock("unlock"),
         sign("first", "signing_key", "ECDSA-SHA256", "first_signature"),
@@ -663,7 +658,7 @@ fn slot_9c_takes_the_pin_before_each_signature() {
 #[test]
 #[ignore = "needs a YubiKey kept for testing; see the module documentation"]
 fn a_wrong_pin_is_retried_and_the_count_restored() {
-    let Some((_turn, card)) = card() else { return };
+    let (_turn, card) = card();
     // Never spend a card's last tries on a test.
     assert_eq!(pin_tries(card), 3, "the card must start with every PIN try");
     let steps = [
@@ -690,7 +685,7 @@ fn a_wrong_pin_is_retried_and_the_count_restored() {
 #[test]
 #[ignore = "needs a YubiKey kept for testing; see the module documentation"]
 fn a_pinned_fingerprint_is_checked_against_the_card() {
-    let Some((_turn, card)) = card() else { return };
+    let (_turn, card) = card();
     let steps = [
         unlock("unlock"),
         sign("sign", "decryption_key", "ECDSA-SHA384", "signature"),
@@ -733,7 +728,7 @@ fn a_pinned_fingerprint_is_checked_against_the_card() {
 #[test]
 #[ignore = "needs a YubiKey kept for testing; see the module documentation"]
 fn a_refused_management_key_is_not_a_pin_failure() {
-    let Some((_turn, card)) = card() else { return };
+    let (_turn, card) = card();
     let mut backends = BackendRegistry::with_factory(rite_stdlib::stdlib_backend_factory());
     let config: rite_sdk::BackendConfig = serde_json::from_value(serde_json::json!({
         "provider": "yubikey",
@@ -818,7 +813,7 @@ fn generated_in(card: &Card, run: &Run, slot: &str) {
 #[test]
 #[ignore = "needs a YubiKey kept for testing; see the module documentation"]
 fn the_factory_management_key_generates_a_key_on_the_card() {
-    let Some((_turn, card)) = card() else { return };
+    let (_turn, card) = card();
     let yaml = admin_ceremony(
         card,
         "source: factory_default",
@@ -838,7 +833,7 @@ fn the_factory_management_key_generates_a_key_on_the_card() {
 #[test]
 #[ignore = "needs a YubiKey kept for testing; see the module documentation"]
 fn a_held_management_key_generates_a_key_on_the_card() {
-    let Some((_turn, card)) = card() else { return };
+    let (_turn, card) = card();
     let typed = r#"      type_key:
         action: enter_secret
         with:
@@ -905,7 +900,7 @@ impl Drop for Unprotect<'_> {
 #[test]
 #[ignore = "needs a YubiKey kept for testing; see the module documentation"]
 fn a_protected_management_key_is_released_by_the_pin() {
-    let Some((_turn, card)) = card() else { return };
+    let (_turn, card) = card();
     ykman(
         &[
             "piv",
@@ -944,7 +939,7 @@ fn a_protected_management_key_is_released_by_the_pin() {
 #[test]
 #[ignore = "needs a YubiKey kept for testing; see the module documentation"]
 fn a_declared_access_policy_is_set_and_read_back() {
-    let Some((_turn, card)) = card() else { return };
+    let (_turn, card) = card();
     let steps = [
         unlock("unlock"),
         admin_then_generate("88", "").replace(
@@ -992,7 +987,7 @@ fn a_declared_access_policy_is_set_and_read_back() {
 #[test]
 #[ignore = "needs a YubiKey kept for testing; see the module documentation"]
 fn an_untouched_key_fails_as_a_missed_touch() {
-    let Some((_turn, card)) = card() else { return };
+    let (_turn, card) = card();
     let steps = [
         unlock("unlock"),
         admin_then_generate("89", "").replace(
@@ -1025,7 +1020,7 @@ fn an_untouched_key_fails_as_a_missed_touch() {
 #[test]
 #[ignore = "needs a YubiKey kept for testing; see the module documentation"]
 fn the_card_attests_a_key_it_generated() {
-    let Some((_turn, card)) = card() else { return };
+    let (_turn, card) = card();
     let run = run(
         &ceremony(card, "", &attest("attest", "signing_key")),
         vec![],
@@ -1072,7 +1067,7 @@ fn the_card_attests_a_key_it_generated() {
 #[test]
 #[ignore = "needs a YubiKey kept for testing; see the module documentation"]
 fn attesting_between_the_pin_and_a_9c_signature_keeps_the_pin() {
-    let Some((_turn, card)) = card() else { return };
+    let (_turn, card) = card();
     let steps = [
         unlock("unlock"),
         attest("attest", "signing_key"),
@@ -1088,7 +1083,7 @@ fn attesting_between_the_pin_and_a_9c_signature_keeps_the_pin() {
 #[test]
 #[ignore = "needs a YubiKey kept for testing; see the module documentation"]
 fn the_card_refuses_to_attest_an_imported_key() {
-    let Some((_turn, card)) = card() else { return };
+    let (_turn, card) = card();
     let run = run(
         &ceremony(card, "", &attest("attest", "imported_key")),
         vec![],
@@ -1106,7 +1101,7 @@ fn the_card_refuses_to_attest_an_imported_key() {
 #[test]
 #[ignore = "needs a YubiKey kept for testing; see the module documentation"]
 fn the_card_attestation_verifies_against_yubicos_roots() {
-    let Some((_turn, card)) = card() else { return };
+    let (_turn, card) = card();
     let serial = &card.serial;
     let steps = [
         attest("attest", "signing_key"),
@@ -1149,7 +1144,7 @@ fn the_card_attestation_verifies_against_yubicos_roots() {
 #[test]
 #[ignore = "needs a YubiKey kept for testing; see the module documentation"]
 fn a_policy_the_card_does_not_state_fails_the_check() {
-    let Some((_turn, card)) = card() else { return };
+    let (_turn, card) = card();
     let steps = [
         attest("attest", "signing_key"),
         check_attestation(

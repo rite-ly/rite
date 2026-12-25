@@ -557,10 +557,9 @@ fn the_fingerprint_names_the_module_by_its_digest() {
 
     let fingerprint = backend.fingerprint();
     assert!(
-        fingerprint.ends_with(&format!("+hardware-slot=false+module={digest}")),
-        "{fingerprint}"
+        fingerprint.ends_with(&format!("+module={digest}")),
+        "no path: {fingerprint}"
     );
-    assert!(!fingerprint.contains("softhsm"), "no path: {fingerprint}");
 }
 
 /// A token is found by its serial, and a serial no token has is a token

@@ -89,9 +89,13 @@ pub(crate) fn backend_error(operation: &str, error: &Error) -> BackendError {
 /// Rite sends only `CKU_SO` and `CKU_USER`, which every token has, so
 /// `CKR_USER_TYPE_INVALID` in answer is a refused credential: a module may
 /// report a wrong passphrase so. It is a failed login, entered again.
+///
+/// `CKR_FUNCTION_CANCELED` is a person cancelling the entry on the token's
+/// own path, a PIN pad or a PED.
 pub(crate) fn login_error(error: &Error) -> BackendError {
     match error {
         Error::Pkcs11(RvError::UserTypeInvalid, _) => BackendError::PinFailed(None),
+        Error::Pkcs11(RvError::FunctionCanceled, _) => BackendError::LoginCancelled,
         other => backend_error("login", other),
     }
 }
@@ -129,6 +133,15 @@ mod tests {
             from(RvError::UserTypeInvalid),
             BackendError::Other(_)
         ));
+    }
+
+    /// A login cancelled on the token's PIN pad is not a hardware failure,
+    /// and may be tried again.
+    #[test]
+    fn a_login_cancelled_on_the_device_is_retried() {
+        let error = login_error(&Error::Pkcs11(RvError::FunctionCanceled, Function::Login));
+        assert!(matches!(error, BackendError::LoginCancelled), "{error:?}");
+        assert_eq!(error.retriability(), Retriability::Transient);
     }
 
     /// A wrong PIN may be entered again, including one the token refused for

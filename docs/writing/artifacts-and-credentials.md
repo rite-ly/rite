@@ -37,8 +37,8 @@ For PIV key materials, see [PIV](../backends/piv.md#keys-placed-before-the-cerem
 
 Rite loads every file material before step 1. A missing file or a kind mismatch stops the run before
 that step. Rite checks file bytes when the kind can be identified from them: certificates, public
-keys, and CSRs must parse; text must be UTF-8; a PEM private key must be labeled as one; and wrapped
-keys and encrypted data must be CMS containers.
+keys, and CSRs must parse; text must be UTF-8; a PEM private key must be labeled as one, on an
+undamaged `-----BEGIN` line; and wrapped keys and encrypted data must be CMS containers.
 
 The `path` in the definition is relative to that definition. On the command line, provide a file
 material as `--material name=@path`, where `path` is relative to the current directory. For a file

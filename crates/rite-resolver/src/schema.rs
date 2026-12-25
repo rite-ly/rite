@@ -123,17 +123,32 @@ pub(crate) struct CredentialDeclaration {
     pub(crate) description: Option<String>,
     /// The backend the credential belongs to, by its name under `backends`.
     pub(crate) backend: String,
-    /// What the credential is used for: `user` for a PIN that unlocks the
-    /// device's keys, `admin` for a management key or security officer PIN,
-    /// `unblock` for a PUK. Rite supports `user` and `admin` today.
-    pub(crate) grants: CredentialGrant,
+    /// What a session opened with the credential allows, one or more of:
+    /// `manage_keys`, to generate, import and delete keys; `use_keys`, to
+    /// sign and decrypt with them; `manage_device`, to administer the device;
+    /// `unblock`, to unblock a credential. A YubiKey's PIN grants
+    /// `[use_keys]`, its management key `[manage_keys, manage_device]`. What a
+    /// PKCS#11 login allows is the token's rule: a `SoftHSM` user PIN grants
+    /// `[manage_keys, use_keys]`.
+    #[schemars(length(min = 1))]
+    pub(crate) grants: Vec<CredentialGrant>,
+    /// Which of the device's logins the credential opens, on a device with
+    /// more than one: `user` or `so` (security officer) on a PKCS#11 token.
+    /// `user` when omitted.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) login: Option<rite_sdk::LoginType>,
+    /// Who logs in with the credential: a device user's name, a key ID.
+    /// Recorded as the ceremony declares it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) principal: Option<String>,
     /// Where its value comes from: `entered`, typed by the person in the
     /// step's role; `factory_default`, the vendor's value; `held`, from an
     /// artifact the step reads as `value`; `on_device`, presented to the
-    /// device directly; `{ protected_by: ${credential.<id>} }`, stored on the
-    /// device and released by a user credential of the same backend. Rite
-    /// supports `entered` for a user credential, and `factory_default`,
-    /// `held` and `protected_by` for an admin credential.
+    /// device directly when Rite logs in, on a PIN pad or a PED;
+    /// `out_of_band`, a login people make outside Rite, on the device or in
+    /// a vendor tool, or one the device's configuration holds;
+    /// `{ protected_by: ${credential.<id>} }`, stored on the device and
+    /// released by a credential of the same backend that grants `use_keys`.
     pub(crate) source: CredentialSource<String>,
 }
 

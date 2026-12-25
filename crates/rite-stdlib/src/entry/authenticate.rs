@@ -1,34 +1,40 @@
-//! `authenticate` action: a credential opens a session on a backend for the
-//! steps that follow.
+//! `authenticate` and `end_session` actions: a credential opens a session on a
+//! backend for the steps that follow, until a step ends it.
 
-use rite_model::params::AuthenticateParams;
+use rite_model::params::{AuthenticateParams, EndSessionParams};
 use rite_model::{
-    ActionType, ArtifactRef, Credential, CredentialGrant, CredentialSource, Format, Prompt,
-    Provider, ValidatorSpec, supports_credential,
+    ActionType, ArtifactRef, Credential, CredentialSource, Format, Prompt, Provider, ValidatorSpec,
+    supports_credential,
 };
 use rite_runtime::{
     Action, ActionError, HandlerContext, Icon, Reporter, Response, StepInfo, StepResult,
     parse_params, resolve_artifact_bytes,
 };
 use rite_sdk::{
-    Backend, LoginState, ManagementKey, PinDefaults, PinLengthBounds, Presented, TriesLeft,
-    YubikeyBackend,
+    Backend, BackendError, LoginState, LoginType, ManagementKey, PinDefaults, PinLengthBounds,
+    Presented, TriesLeft, YubikeyBackend,
 };
 use secrecy::{ExposeSecret, SecretString};
 use serde_json::json;
 
 /// Open a session on a backend with one of its credentials.
 ///
-/// A user credential is a PIN its holder types: a PIV card's, or a PKCS#11
-/// token's user PIN. The device stays unlocked for later steps on the same
-/// backend until the run ends, the device is reset or removed, or a PIV key
-/// whose PIN policy is `always` is used once. An admin credential is a
-/// `YubiKey`'s management key: the factory default, a value held in an
-/// artifact, or one the card releases after the PIN, which then unlocks the
-/// device too. The transcript records the credential, what it grants, where
-/// its value came from, how many PIN tries the device had left where it
-/// says, and for a management key its algorithm and whether it is still the
-/// default; never a value or its length.
+/// A credential its holder types is a PIN: a PIV card's, or a PKCS#11
+/// token's user or security officer PIN. One presented on the device, on a
+/// PIN pad or a PED, is asked for there when Rite logs in. The device stays
+/// logged in for later steps on the same backend until an `end_session`, the
+/// end of the run, a reset or a removal, or a PIV key whose PIN policy is
+/// `always` is used once. A `YubiKey`'s management key is the factory
+/// default, a value held in an artifact, or one the card releases after the
+/// PIN, which then unlocks the device too. A login made out of band is made
+/// by people outside Rite: the step guides it, asks whether it succeeded, and
+/// records what they say was presented.
+///
+/// The transcript records the credential, what it grants, the login type
+/// and principal it declares, where its value came from, how many PIN tries
+/// the device had left where it says, and for a management key its
+/// algorithm and whether it is still the default; never a value or its
+/// length.
 pub struct AuthenticateAction;
 
 impl Action for AuthenticateAction {
@@ -45,7 +51,7 @@ impl Action for AuthenticateAction {
         backend: Option<&mut dyn Backend>,
     ) -> Result<StepResult, ActionError> {
         let typed: AuthenticateParams = parse_params(params)?;
-        let credential = credential_input(step, ctx)?;
+        let credential = credential_input(step, ctx, "authenticate")?;
         let shown = credential.display_name();
         let backend =
             backend.ok_or_else(|| ActionError::Failed("authenticate requires a backend".into()))?;
@@ -58,8 +64,16 @@ impl Action for AuthenticateAction {
         let admin = format!("Admin session open on '{backend_name}' with '{shown}'");
         let summary = match &credential.source {
             CredentialSource::Entered => {
-                unlock_with_pin(backend, credential, reporter)?;
-                format!("Backend '{backend_name}' unlocked with '{shown}'")
+                log_in(backend, credential, Presentation::Typed, reporter)?;
+                logged_in(&backend_name, credential)
+            }
+            CredentialSource::OnDevice => {
+                log_in(backend, credential, Presentation::OnDevice, reporter)?;
+                logged_in(&backend_name, credential)
+            }
+            CredentialSource::OutOfBand => {
+                confirm_out_of_band_login(&backend_name, credential, reporter)?;
+                format!("Login of '{shown}' on '{backend_name}' made out of band")
             }
             CredentialSource::FactoryDefault => {
                 open_admin_session(backend, credential, ManagementKey::FactoryDefault, reporter)?;
@@ -89,27 +103,91 @@ impl Action for AuthenticateAction {
                     ))
                 })?;
                 check_credential(releasing, &backend_name)?;
-                if releasing.grants != CredentialGrant::User
-                    || releasing.source != CredentialSource::Entered
-                {
+                if !releasing.releases_protected() {
                     return Err(ActionError::Failed(format!(
-                        "'{}' is protected by '{by}', which is not a user credential its holder \
-                         types",
+                        "'{}' is protected by '{by}', which is not a PIN its holder types",
                         credential.id
                     )));
                 }
-                unlock_with_pin(backend, releasing, reporter)?;
+                log_in(backend, releasing, Presentation::Typed, reporter)?;
                 open_admin_session(backend, credential, ManagementKey::Protected, reporter)?;
                 admin
             }
-            // `check_credential` refused it.
-            CredentialSource::OnDevice => {
-                return Err(ActionError::Failed(format!(
-                    "'{shown}' is presented on the device, which Rite does not support yet"
-                )));
-            }
         };
         Ok(StepResult::completed(summary))
+    }
+}
+
+/// End a session a credential opened on a backend.
+///
+/// Rite logs out of a session it opened, which on a PKCS#11 token ends every
+/// login of the run. People end a login they made out of band, on the device
+/// or in its vendor tool; the step asks until they say it has ended, and
+/// records what they say was done. Ending a session not open succeeds: the
+/// device is where the step leads.
+pub struct EndSessionAction;
+
+impl Action for EndSessionAction {
+    fn action_type(&self) -> ActionType {
+        ActionType::EndSession
+    }
+
+    fn execute(
+        &self,
+        step: &StepInfo,
+        ctx: &HandlerContext,
+        params: &serde_json::Value,
+        reporter: &mut Reporter<'_>,
+        backend: Option<&mut dyn Backend>,
+    ) -> Result<StepResult, ActionError> {
+        let typed: EndSessionParams = parse_params(params)?;
+        let credential = credential_input(step, ctx, "end_session")?;
+        let shown = credential.display_name();
+        let backend =
+            backend.ok_or_else(|| ActionError::Failed("end_session requires a backend".into()))?;
+        let backend_name = backend.name().to_string();
+        check_credential(credential, &backend_name)?;
+        if let Some(message) = typed.message {
+            reporter.log(Icon::Info, message)?;
+        }
+        let mut inputs = recorded(credential);
+        if credential.source == CredentialSource::OutOfBand {
+            reporter.log(
+                Icon::Info,
+                format!(
+                    "End the session of '{shown}' on '{backend_name}' outside Rite, on the \
+                     device or with its vendor tool"
+                ),
+            )?;
+            while !ask(reporter, format!("Has the session of '{shown}' ended?"))? {
+                reporter.log(
+                    Icon::Warning,
+                    "The session must end before the ceremony goes on. End it, or abort.",
+                )?;
+            }
+            inputs.insert("done".into(), json!(describe_presented(reporter, "ended")?));
+        } else {
+            let login = backend.as_login_mut().ok_or_else(|| {
+                ActionError::Failed(format!("backend '{backend_name}' has no login to end"))
+            })?;
+            login.logout()?;
+            reporter.log(Icon::Checkmark, format!("Logged out of '{backend_name}'"))?;
+        }
+        reporter.backend_operation("end_session", inputs.into(), json!({}), None)?;
+        Ok(StepResult::completed(format!(
+            "Session of '{shown}' on '{backend_name}' ended"
+        )))
+    }
+}
+
+/// The summary of a login Rite made.
+fn logged_in(backend: &str, credential: &Credential) -> String {
+    let shown = credential.display_name();
+    match credential.login_type() {
+        LoginType::User => format!("Backend '{backend}' unlocked with '{shown}'"),
+        LoginType::SecurityOfficer => {
+            format!("Security officer logged in to '{backend}' with '{shown}'")
+        }
     }
 }
 
@@ -117,15 +195,16 @@ impl Action for AuthenticateAction {
 fn credential_input<'a>(
     step: &StepInfo,
     ctx: &'a HandlerContext,
+    action: &'static str,
 ) -> Result<&'a Credential, ActionError> {
-    let reference = step.required_named_input("credential", "authenticate")?;
+    let reference = step.required_named_input("credential", action)?;
     let found = match reference {
         ArtifactRef::Credential { id } => ctx.credentials.get(id),
         ArtifactRef::Material { .. } | ArtifactRef::Produced { .. } => None,
     };
     found.ok_or_else(|| {
         ActionError::Failed(format!(
-            "authenticate input 'credential' ('{}') must be a credential, as \
+            "{action} input 'credential' ('{}') must be a credential, as \
              '${{credential.<id>}}'",
             reference.display_name()
         ))
@@ -145,10 +224,14 @@ fn check_credential(credential: &Credential, backend: &str) -> Result<(), Action
     }
     // The backend's own capabilities refuse the rest: a PIN on a device
     // with none, a management key on a device that is not a YubiKey.
-    if !Provider::ALL
-        .iter()
-        .any(|provider| supports_credential(*provider, credential.grants, &credential.source))
-    {
+    if !Provider::ALL.iter().any(|provider| {
+        supports_credential(
+            *provider,
+            &credential.grants,
+            credential.login,
+            &credential.source,
+        )
+    }) {
         return Err(ActionError::Failed(format!(
             "'{name}' declares 'grants: {}' with 'source: {}', which Rite does not support yet",
             credential.grants,
@@ -158,25 +241,43 @@ fn check_credential(credential: &Credential, backend: &str) -> Result<(), Action
     Ok(())
 }
 
-/// What an `authenticate` record says of the credential, before what the
-/// device reported.
+/// What an `authenticate` or `end_session` record says of the credential,
+/// before what the device reported.
 fn recorded(credential: &Credential) -> serde_json::Map<String, serde_json::Value> {
     let mut inputs = serde_json::Map::new();
     inputs.insert("credential".into(), json!(credential.id));
     inputs.insert("grants".into(), json!(credential.grants));
+    if let Some(login) = credential.login {
+        inputs.insert("login".into(), json!(login));
+    }
+    if let Some(principal) = &credential.principal {
+        inputs.insert("principal".into(), json!(principal));
+    }
     inputs.insert("source".into(), json!(credential.source));
     inputs
 }
 
-/// Have the holder of a user credential type it, log in with it, and record
-/// the authentication.
-fn unlock_with_pin(
+/// How a credential Rite logs in with reaches the device.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Presentation {
+    /// Its holder types it into Rite.
+    Typed,
+    /// Its holder presents it on the device, a PIN pad or a PED, once Rite
+    /// asks the device to log in.
+    OnDevice,
+}
+
+/// Log in with a credential, typed into Rite or presented on the device,
+/// and record the authentication.
+fn log_in(
     backend: &mut dyn Backend,
     credential: &Credential,
+    presentation: Presentation,
     reporter: &mut Reporter<'_>,
 ) -> Result<(), ActionError> {
     let backend_name = backend.name().to_string();
     let name = credential.display_name();
+    let login_type = credential.login_type();
     let login = backend.as_login_mut().ok_or_else(|| {
         ActionError::Failed(format!(
             "backend '{backend_name}' takes no PIN: it has no user to log in as"
@@ -184,11 +285,28 @@ fn unlock_with_pin(
     })?;
     // Read before the PIN is asked, so a warning at the last try comes
     // before that try is spent.
-    let state = login.login_state()?;
+    let state = login.login_state(login_type)?;
     warn_of_state(state, name, reporter)?;
-    let pin = enter_pin(state.pin_length, name, reporter)?;
-    let report = login.login(Presented::Secret(pin.expose_secret().as_bytes()))?;
-    reporter.log(Icon::Checkmark, "PIN verified")?;
+    let report = match presentation {
+        Presentation::Typed => {
+            let pin = enter_pin(state.pin_length, name, reporter)?;
+            let report = login.login(
+                login_type,
+                Presented::Secret(pin.expose_secret().as_bytes()),
+            )?;
+            reporter.log(Icon::Checkmark, "PIN verified")?;
+            report
+        }
+        Presentation::OnDevice => {
+            reporter.log(
+                Icon::Info,
+                format!("Present '{name}' on the device of '{backend_name}' when it asks"),
+            )?;
+            let report = login.login(login_type, Presented::OnDevice)?;
+            reporter.log(Icon::Checkmark, "The device accepted the credential")?;
+            report
+        }
+    };
 
     let mut inputs = recorded(credential);
     match state.tries {
@@ -229,6 +347,67 @@ fn unlock_with_pin(
     }
     reporter.backend_operation("authenticate", inputs.into(), outputs.into(), None)?;
     Ok(())
+}
+
+/// Guide a login people make outside Rite, ask whether it succeeded, and
+/// record what they say was presented.
+///
+/// A "no" fails the step as a login not yet made, which the operator may
+/// retry. Rite cannot see the login: the first step that needs the session
+/// confirms it.
+fn confirm_out_of_band_login(
+    backend: &str,
+    credential: &Credential,
+    reporter: &mut Reporter<'_>,
+) -> Result<(), ActionError> {
+    let shown = credential.display_name();
+    reporter.log(
+        Icon::Info,
+        format!(
+            "Log in to '{backend}' with '{shown}' outside Rite, on the device or with its \
+             vendor tool"
+        ),
+    )?;
+    if !ask(reporter, format!("Did the login of '{shown}' succeed?"))? {
+        return Err(BackendError::AuthRequired.into());
+    }
+    let mut inputs = recorded(credential);
+    inputs.insert(
+        "presented".into(),
+        json!(describe_presented(reporter, "logged in")?),
+    );
+    reporter.backend_operation("authenticate", inputs.into(), json!({}), None)?;
+    Ok(())
+}
+
+/// Ask a yes or no question.
+fn ask(reporter: &mut Reporter<'_>, question: String) -> Result<bool, ActionError> {
+    Ok(matches!(
+        reporter.prompt(&Prompt::Confirm {
+            question,
+            default: None,
+        })?,
+        Response::Bool(true)
+    ))
+}
+
+/// Ask what people did outside Rite: who `done` it, and the cards, keys or
+/// tokens they used.
+fn describe_presented(reporter: &mut Reporter<'_>, done: &str) -> Result<String, ActionError> {
+    let response = reporter.prompt(&Prompt::Text {
+        label: format!("Who {done}, and which cards, keys or tokens were used?"),
+        validator: ValidatorSpec::Format {
+            format: Format::Text,
+            min_length: Some(1),
+            max_length: None,
+        },
+    })?;
+    match response {
+        Response::Text(text) => Ok(text),
+        _ => Err(ActionError::Failed(
+            "expected a text response for what was presented".to_string(),
+        )),
+    }
 }
 
 /// Warn of what the device says of its PIN before it is entered: a last try,
@@ -371,7 +550,8 @@ fn enter_pin(
 mod tests {
     use super::*;
     use rite_model::{
-        CredentialGrant, CredentialId, CredentialSource, NamedInput, StepFact, StepId, StepInputs,
+        CredentialGrant, CredentialGrants, CredentialId, CredentialSource, NamedInput, StepFact,
+        StepId, StepInputs,
     };
     use rite_runtime::ArtifactValue;
     use rite_runtime::test_support::ReporterHarness;
@@ -427,12 +607,21 @@ mod tests {
     }
 
     impl LoginBackend for Card {
-        fn login_state(&mut self) -> Result<LoginState, BackendError> {
+        fn login_state(&mut self, login: LoginType) -> Result<LoginState, BackendError> {
+            login.only_user()?;
             Ok(LoginState::piv(self.pin_retries()?))
         }
-        fn login(&mut self, presented: Presented<'_>) -> Result<LoginReport, BackendError> {
+        fn login(
+            &mut self,
+            login: LoginType,
+            presented: Presented<'_>,
+        ) -> Result<LoginReport, BackendError> {
+            login.only_user()?;
             self.verify_pin(presented.secret()?)?;
             Ok(LoginReport::default())
+        }
+        fn logout(&mut self) -> Result<(), BackendError> {
+            Err(BackendError::UnsupportedOperation("a card".to_string()))
         }
     }
 
@@ -518,7 +707,9 @@ mod tests {
             title: Some("Signer's PIN".to_string()),
             description: None,
             backend: "token".to_string(),
-            grants: CredentialGrant::User,
+            grants: CredentialGrants::one(CredentialGrant::UseKeys),
+            login: None,
+            principal: None,
             source: CredentialSource::Entered,
         }
     }
@@ -605,7 +796,13 @@ mod tests {
             title: None,
             description: None,
             backend: "token".to_string(),
-            grants: CredentialGrant::Admin,
+            grants: CredentialGrants::new([
+                CredentialGrant::ManageKeys,
+                CredentialGrant::ManageDevice,
+            ])
+            .expect("two grants"),
+            login: None,
+            principal: None,
             source,
         }
     }
@@ -646,7 +843,11 @@ mod tests {
         assert_eq!(
             operations(&harness),
             [(
-                json!({"credential": "card_admin", "grants": "admin", "source": "factory_default"}),
+                json!({
+                    "credential": "card_admin",
+                    "grants": ["manage_keys", "manage_device"],
+                    "source": "factory_default",
+                }),
                 json!({"algorithm": "aes192", "is_default": true}),
             )]
         );
@@ -727,7 +928,7 @@ mod tests {
             operation,
             json!({
                 "credential": "card_pin",
-                "grants": "user",
+                "grants": ["use_keys"],
                 "source": "entered",
                 "retries_before": 3,
             })
@@ -808,7 +1009,8 @@ mod tests {
         let mut card = Card::new();
         let mut harness = ReporterHarness::new();
         let admin = Credential {
-            grants: CredentialGrant::Admin,
+            grants: CredentialGrants::one(CredentialGrant::Unblock),
+            source: CredentialSource::FactoryDefault,
             ..card_pin()
         };
         let error = run_with(&mut card, admin, "123456", &mut harness).unwrap_err();
@@ -817,20 +1019,23 @@ mod tests {
         assert_eq!(card.admin, None);
     }
 
-    /// A PKCS#11 token: a user PIN of 4 to 255 bytes, a count it does not
-    /// give, and a login it refuses once one is open.
+    /// A PKCS#11 token: a user PIN `1234` and a security officer PIN
+    /// `5678`, both of 4 to 255 bytes, a count it does not give, one login at
+    /// a time, and a PIN pad when `pad` is set.
     struct Token {
         tries: TriesLeft,
-        logged_in: bool,
+        logged_in: Option<LoginType>,
         principal: Option<String>,
+        pad: bool,
     }
 
     impl Token {
         fn new(tries: TriesLeft) -> Self {
             Self {
                 tries,
-                logged_in: false,
+                logged_in: None,
                 principal: None,
+                pad: false,
             }
         }
     }
@@ -849,24 +1054,41 @@ mod tests {
     }
 
     impl LoginBackend for Token {
-        fn login_state(&mut self) -> Result<LoginState, BackendError> {
+        fn login_state(&mut self, _login: LoginType) -> Result<LoginState, BackendError> {
             Ok(LoginState {
                 pin_length: PinLengthBounds::new(4, 255),
                 tries: self.tries,
                 must_change: false,
             })
         }
-        fn login(&mut self, presented: Presented<'_>) -> Result<LoginReport, BackendError> {
-            if self.logged_in {
+        fn login(
+            &mut self,
+            login: LoginType,
+            presented: Presented<'_>,
+        ) -> Result<LoginReport, BackendError> {
+            if self.logged_in.is_some() {
                 return Err(BackendError::AlreadyLoggedIn);
             }
-            if presented.secret()? != b"1234" {
+            let accepted = match presented {
+                Presented::OnDevice => self.pad,
+                Presented::Secret(pin) => {
+                    pin == match login {
+                        LoginType::User => b"1234",
+                        LoginType::SecurityOfficer => b"5678",
+                    }
+                }
+            };
+            if !accepted {
                 return Err(BackendError::PinFailed(None));
             }
-            self.logged_in = true;
+            self.logged_in = Some(login);
             Ok(LoginReport {
                 principal: self.principal.clone(),
             })
+        }
+        fn logout(&mut self) -> Result<(), BackendError> {
+            self.logged_in = None;
+            Ok(())
         }
     }
 
@@ -877,11 +1099,11 @@ mod tests {
         let mut token = Token::new(TriesLeft::Unknown);
         let mut harness = ReporterHarness::new();
         run(&mut token, "1234", &mut harness).expect("a 4-byte PIN logs in");
-        assert!(token.logged_in);
+        assert_eq!(token.logged_in, Some(LoginType::User));
         let [(inputs, outputs)] = operations(&harness).try_into().expect("one operation");
         assert_eq!(
             inputs,
-            json!({"credential": "card_pin", "grants": "user", "source": "entered"})
+            json!({"credential": "card_pin", "grants": ["use_keys"], "source": "entered"})
         );
         assert_eq!(outputs, json!({}));
     }
@@ -926,7 +1148,7 @@ mod tests {
     #[test]
     fn a_login_the_device_did_not_check_fails_the_step() {
         let mut token = Token::new(TriesLeft::Unknown);
-        token.logged_in = true;
+        token.logged_in = Some(LoginType::User);
         let mut harness = ReporterHarness::new();
         let error = run(&mut token, "0000", &mut harness).unwrap_err();
         assert!(
@@ -955,5 +1177,174 @@ mod tests {
         let mut harness = ReporterHarness::new();
         let error = run(&mut Software, "123456", &mut harness).unwrap_err();
         assert!(error.to_string().contains("takes no PIN"), "{error}");
+    }
+
+    /// The security officer of `token`, from `source`.
+    fn token_so(source: CredentialSource) -> Credential {
+        Credential {
+            id: CredentialId::new("token_so"),
+            title: None,
+            description: None,
+            backend: "token".to_string(),
+            grants: CredentialGrants::one(CredentialGrant::ManageKeys),
+            login: Some(LoginType::SecurityOfficer),
+            principal: Some("admin".to_string()),
+            source,
+        }
+    }
+
+    /// Run an `end_session` step on `backend` for `credential`.
+    fn end(
+        backend: &mut dyn Backend,
+        credential: Credential,
+        harness: &mut ReporterHarness,
+    ) -> Result<StepResult, ActionError> {
+        let id = credential.id.clone();
+        let credentials = HashMap::from([(id.clone(), credential)]);
+        let (params, artifacts, roles, materials) = (
+            HashMap::new(),
+            HashMap::new(),
+            HashMap::new(),
+            HashMap::new(),
+        );
+        let ctx = HandlerContext {
+            params: &params,
+            artifacts: &artifacts,
+            roles: &roles,
+            materials: &materials,
+            credentials: &credentials,
+            rehearsal_anchors: &[],
+        };
+        let inputs = HashMap::from([(
+            "credential".to_string(),
+            NamedInput::One(ArtifactRef::Credential { id }),
+        )]);
+        let step = StepInfo::new(
+            StepId::new("lock"),
+            None,
+            Some("token".to_string()),
+            None,
+            Some(StepInputs::Named(inputs)),
+        );
+        let mut reporter = harness.reporter(StepId::new("lock"));
+        EndSessionAction.execute(&step, &ctx, &json!({}), &mut reporter, Some(backend))
+    }
+
+    /// The security officer logs in with its own PIN, and the record says
+    /// which login and principal the ceremony declared.
+    #[test]
+    fn the_security_officer_logs_in_with_its_own_pin() {
+        let mut token = Token::new(TriesLeft::Unknown);
+        let mut harness = ReporterHarness::new();
+        let so = token_so(CredentialSource::Entered);
+        let result = run_with(&mut token, so, "5678", &mut harness).expect("the SO PIN");
+        assert_eq!(token.logged_in, Some(LoginType::SecurityOfficer));
+        assert!(format!("{:?}", result.outcome).contains("Security officer"));
+        let [(inputs, _)] = operations(&harness).try_into().expect("one operation");
+        assert_eq!(
+            inputs,
+            json!({
+                "credential": "token_so",
+                "grants": ["manage_keys"],
+                "login": "so",
+                "principal": "admin",
+                "source": "entered",
+            })
+        );
+    }
+
+    /// A credential presented on the device asks for nothing, and Rite sends
+    /// the device no PIN.
+    #[test]
+    fn a_credential_on_the_device_is_asked_for_there() {
+        let mut token = Token::new(TriesLeft::Unknown);
+        token.pad = true;
+        let mut harness = ReporterHarness::new();
+        let so = token_so(CredentialSource::OnDevice);
+        let id = so.id.clone();
+        run_step(&mut token, vec![so], &id, None, &mut harness).expect("the pad accepts");
+        assert_eq!(token.logged_in, Some(LoginType::SecurityOfficer));
+        assert!(harness.logged().join("\n").contains("on the device"));
+    }
+
+    /// A login made out of band is confirmed and described by people, and
+    /// Rite sends the device nothing. A "no" fails the step as a login not
+    /// made yet, which may be retried.
+    #[test]
+    fn a_login_out_of_band_is_confirmed_and_described() {
+        let mut token = Token::new(TriesLeft::Unknown);
+        let so = token_so(CredentialSource::OutOfBand);
+        let id = so.id.clone();
+
+        let mut harness = ReporterHarness::new();
+        harness.enqueue_response(Response::Bool(true));
+        harness.enqueue_response(Response::Text("cards 2, 5 and 7".to_string()));
+        run_step(&mut token, vec![so.clone()], &id, None, &mut harness).expect("people say yes");
+        assert_eq!(token.logged_in, None, "Rite logged in to nothing");
+        let [(inputs, _)] = operations(&harness).try_into().expect("one operation");
+        assert_eq!(inputs.get("presented"), Some(&json!("cards 2, 5 and 7")));
+        assert_eq!(inputs.get("source"), Some(&json!("out_of_band")));
+
+        let mut harness = ReporterHarness::new();
+        harness.enqueue_response(Response::Bool(false));
+        let error = run_step(&mut token, vec![so], &id, None, &mut harness).unwrap_err();
+        assert!(error.retriability().is_retriable(), "{error:?}");
+        assert!(operations(&harness).is_empty());
+    }
+
+    /// `end_session` logs out of a session Rite opened, and asks people to
+    /// end one they made out of band until they say it has ended.
+    #[test]
+    fn a_session_ends_by_logout_or_by_people() {
+        let mut token = Token::new(TriesLeft::Unknown);
+        token.logged_in = Some(LoginType::SecurityOfficer);
+        let mut harness = ReporterHarness::new();
+        end(
+            &mut token,
+            token_so(CredentialSource::Entered),
+            &mut harness,
+        )
+        .expect("a logout");
+        assert_eq!(token.logged_in, None);
+
+        let mut harness = ReporterHarness::new();
+        harness.enqueue_response(Response::Bool(false));
+        harness.enqueue_response(Response::Bool(true));
+        harness.enqueue_response(Response::Text("set offline with cards 2 and 5".to_string()));
+        end(
+            &mut token,
+            token_so(CredentialSource::OutOfBand),
+            &mut harness,
+        )
+        .expect("people end it");
+        assert!(harness.logged().join("\n").contains("must end"));
+        let ended: Vec<_> = harness
+            .facts()
+            .iter()
+            .filter_map(|fact| match fact {
+                StepFact::BackendOperation { kind, inputs, .. } if kind == "end_session" => {
+                    Some(inputs.clone())
+                }
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            ended.first().and_then(|inputs| inputs.get("done")),
+            Some(&json!("set offline with cards 2 and 5"))
+        );
+    }
+
+    /// A PIV card keeps its PIN verified: ending its session fails the step.
+    #[test]
+    fn a_card_cannot_end_its_session() {
+        let mut harness = ReporterHarness::new();
+        let error = end(&mut Card::new(), card_pin(), &mut harness).unwrap_err();
+        assert!(
+            matches!(
+                error,
+                ActionError::Backend(BackendError::UnsupportedOperation(_))
+            ),
+            "{error:?}"
+        );
     }
 }

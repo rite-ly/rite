@@ -238,11 +238,44 @@ pub enum ResolveError {
     UnsupportedCredential {
         /// The credential.
         credential: CredentialId,
-        /// The grant written.
-        grants: rite_model::CredentialGrant,
+        /// The grants written.
+        grants: rite_model::CredentialGrants,
         /// The kind of source written. Not `source`, which `thiserror` reads
         /// as the error's cause.
         value_source: &'static str,
+        /// Its backend.
+        backend: String,
+        /// The backend's provider.
+        provider: rite_sdk::Provider,
+    },
+
+    /// A credential's `grants` is empty, or names a grant twice.
+    #[error(
+        "Credential '{credential}' declares 'grants' with no grant or with one twice: list \
+         what its session allows, such as 'grants: [use_keys]'"
+    )]
+    InvalidGrants {
+        /// The credential.
+        credential: CredentialId,
+    },
+
+    /// A credential's `principal` is empty.
+    #[error(
+        "Credential '{credential}' declares an empty 'principal': name who logs in, or remove it"
+    )]
+    EmptyPrincipal {
+        /// The credential.
+        credential: CredentialId,
+    },
+
+    /// `login` on a credential of a device with one login type.
+    #[error(
+        "Credential '{credential}' declares 'login', and backend '{backend}' (provider \
+         '{provider}') has one login type: remove 'login', which is for a PKCS#11 token"
+    )]
+    LoginTypeUnsupported {
+        /// The credential.
+        credential: CredentialId,
         /// Its backend.
         backend: String,
         /// The backend's provider.
@@ -343,55 +376,76 @@ pub enum ResolveError {
         field: &'static str,
     },
 
-    /// A key is generated on a card where Rite opens no admin session.
+    /// A step needs a session granting what no credential of its backend
+    /// can be authenticated with.
     #[error(
-        "Step '{step}' generates a key on backend '{backend}', which needs an admin session, \
-         and Rite opens none on a '{provider}' backend: generate the key with the card's \
-         vendor tool before the ceremony, or use 'provider: yubikey'"
+        "Step '{step}' needs a session granting {grant} on backend '{backend}', and Rite opens \
+         none on a '{provider}' backend: do it with the device's vendor tool before the \
+         ceremony{}",
+        if *provider == rite_sdk::Provider::Piv {
+            ", or use 'provider: yubikey'"
+        } else {
+            ""
+        }
     )]
-    AdminSessionUnavailable {
+    GrantUnavailable {
         /// The step.
         step: StepId,
         /// The backend.
         backend: String,
         /// The backend's provider.
         provider: rite_sdk::Provider,
+        /// What the step needs.
+        grant: rite_model::CredentialGrant,
     },
 
-    /// An operation that needs an admin session runs before any.
+    /// A step runs before any session on its backend grants what it needs.
     #[error(
-        "Step '{step}' generates a key on backend '{backend}', which needs an admin session: add \
-         an 'authenticate' step with {} before it",
-        admin.as_ref().map_or_else(
-            || format!("an admin credential of '{backend}'"),
-            |admin| format!("'{admin}'")
+        "Step '{step}' needs a session granting {grant} on backend '{backend}', and none is \
+         open: add an 'authenticate' step with {} before it",
+        credential.as_ref().map_or_else(
+            || format!("a credential of '{backend}' that grants {grant}"),
+            |credential| format!("'${{credential.{credential}}}'")
         )
     )]
-    AdminSessionRequired {
+    GrantRequired {
         /// The step.
         step: StepId,
         /// The backend.
         backend: String,
-        /// The backend's admin credential, when the ceremony declares one.
-        admin: Option<CredentialId>,
+        /// What the step needs.
+        grant: rite_model::CredentialGrant,
+        /// The backend's credential that grants it, when the ceremony
+        /// declares exactly one.
+        credential: Option<CredentialId>,
     },
 
-    /// A key is generated on a PKCS#11 token before any user login on it.
+    /// `end_session` for a credential with no session open on its backend.
     #[error(
-        "Step '{step}' generates a key on backend '{backend}' before a user login: add an \
-         'authenticate' step with {} before it",
-        user.as_ref().map_or_else(
-            || format!("a user credential for backend '{backend}'"),
-            |user| format!("'{user}'")
-        )
+        "Step '{step}' ends the session of '{credential}' on backend '{backend}', and none is \
+         open: no earlier 'authenticate' step opened one, or an 'end_session' ended it"
     )]
-    UserSessionRequired {
+    EndWithoutSession {
+        /// The step.
+        step: StepId,
+        /// The credential.
+        credential: CredentialId,
+        /// The backend.
+        backend: String,
+    },
+
+    /// `end_session` on a device where Rite cannot end a session it opened.
+    #[error(
+        "Step '{step}' ends a session on backend '{backend}', and a '{provider}' device keeps \
+         it until it is reset or removed: remove the step"
+    )]
+    EndSessionUnsupported {
         /// The step.
         step: StepId,
         /// The backend.
         backend: String,
-        /// The backend's user credential, when the ceremony declares one.
-        user: Option<CredentialId>,
+        /// The backend's provider.
+        provider: rite_sdk::Provider,
     },
 
     /// `slot` on a backend that has no slots.
@@ -463,11 +517,12 @@ pub enum ResolveError {
         second: String,
     },
 
-    /// A second user login on a PKCS#11 token, which answers it without
-    /// checking the PIN.
+    /// A second login on a PKCS#11 token before the first ends, which the
+    /// token refuses, or answers without checking the PIN.
     #[error(
-        "Step '{step}' logs in to backend '{backend}' again, after step '{first}': the PKCS#11 \
-         token stays logged in until the run ends, so remove one of the two"
+        "Step '{step}' logs in to backend '{backend}' while the login of step '{first}' is \
+         open: a PKCS#11 token holds one login at a time, so add an 'end_session' step \
+         between the two, or remove one"
     )]
     SecondLogin {
         /// The second login.
@@ -920,6 +975,29 @@ pub enum ResolveWarning {
         /// The backend holding it.
         backend: String,
     },
+    /// A key generated on a PKCS#11 token gets a label longer than every
+    /// token takes.
+    LongLabel {
+        /// The `generate_key` step.
+        step: StepId,
+        /// The token.
+        backend: String,
+        /// The label's length, in bytes.
+        length: usize,
+    },
+    /// A session that grants more than `use_keys` stays open after a later
+    /// step on its backend needed something else, on a device where
+    /// `end_session` ends it.
+    SessionLeftOpen {
+        /// The credential that opened it.
+        credential: CredentialId,
+        /// The backend.
+        backend: String,
+        /// The last step that needed it.
+        last_use: StepId,
+        /// The first later step that needed something else.
+        idle_since: StepId,
+    },
     /// A step uses a key in slot 9C again with no `authenticate` since its last
     /// use. Slot 9C's default PIN policy is `always`, which clears the PIN
     /// after each use; a warning, since the slot may have another policy.
@@ -973,6 +1051,27 @@ impl std::fmt::Display for ResolveWarning {
                 "step '{step}' uses key '{key}' on backend '{backend}', and no earlier \
                  'authenticate' step unlocks it; the device refuses the key until its PIN is \
                  entered, unless the key needs none"
+            ),
+            ResolveWarning::LongLabel {
+                step,
+                backend,
+                length,
+            } => write!(
+                f,
+                "step '{step}' labels its key on backend '{backend}' with {length} bytes; some \
+                 PKCS#11 tokens take 32 bytes at most, and refuse the key or fail to find it \
+                 later"
+            ),
+            ResolveWarning::SessionLeftOpen {
+                credential,
+                backend,
+                last_use,
+                idle_since,
+            } => write!(
+                f,
+                "the session '{credential}' opened on backend '{backend}' is still open at step \
+                 '{idle_since}', after its last use at step '{last_use}'; add an 'end_session' \
+                 step after '{last_use}'"
             ),
             ResolveWarning::PinSpentBySlot { step, key, backend } => write!(
                 f,

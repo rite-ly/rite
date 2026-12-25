@@ -240,8 +240,8 @@ the unlocked card:
 credentials:
   card_pin:
     backend: token
-    grants: user          # admin | user | unblock
-    source: entered       # factory_default | entered | held | on_device
+    grants: [use_keys]    # manage_keys | use_keys | manage_device | unblock
+    source: entered       # factory_default | entered | held | on_device | out_of_band
 
 steps:
   unlock:
@@ -260,10 +260,11 @@ steps:
     creates: signature
 ```
 
-Rite authenticates with a user credential its holder types (`grants: user`,
-`source: entered`), and with a YubiKey's management key (below). The other
-values are part of the model and `rite check` refuses them as not supported
-yet: the PUK is set with `ykman` before the ceremony (see
+Rite authenticates with a PIN its holder types (`grants: [use_keys]`,
+`source: entered`), and with a YubiKey's management key (below). A PKCS#11
+token takes any grants, from `entered`, `on_device` or `out_of_band`. The
+other combinations are part of the model and `rite check` refuses them as not
+supported yet: the PUK is set with `ykman` before the ceremony (see
 [Preparing a YubiKey](../backends/yubikey.md)). A credential of another backend than the
 step's is an error.
 
@@ -342,8 +343,8 @@ the `authenticate` step.
 
 ## Authenticating with the management key
 
-A card generates a key only in an admin session. An `authenticate` step opens
-one with a credential that has `grants: admin`, on a `yubikey` backend (`rite
+A card generates a key only in a session granting `manage_keys`. An
+`authenticate` step opens one with a credential that grants it, on a `yubikey` backend (`rite
 check` refuses one on a `piv` backend). Its `source` is `factory_default`, `held`
 (the step reads the key from an artifact as `value`), or
 `protected_by: ${credential.<id>}` naming a user credential of the same backend.
@@ -357,12 +358,13 @@ operation records the algorithm and whether the card reports the key as still
 the default (firmware 5.3 and later), never the key. A refused key fails with
 `ManagementKeyRequired`.
 
-`rite check` refuses a `generate_key` on a `yubikey` backend with no admin
-`authenticate` earlier on it, naming the backend's admin credential when the
-ceremony declares one; any `generate_key` on a `piv` backend; a held credential without `value`, or `value` for
-any other; and a protected credential whose `protected_by` does not name a
-user credential of its backend. An admin `authenticate` unlocks no key, unless
-it was protected by the PIN.
+`rite check` refuses a `generate_key` on a `yubikey` backend with no
+`authenticate` granting `manage_keys` earlier on it, naming the backend's
+credential that grants it when the ceremony declares one; any `generate_key`
+on a `piv` backend; a held credential without `value`, or `value` for any
+other; and a protected credential whose `protected_by` does not name an
+entered credential of its backend that grants `use_keys`. A management-key
+`authenticate` unlocks no key, unless it was protected by the PIN.
 
 ## PKCS#11 tokens
 
@@ -388,7 +390,7 @@ evidence:
   was initialized, not the backend's name in the ceremony. With neither, the module must
   present exactly one initialized token.
 
-The tests that need a token are `#[ignore]`d and read `SOFTHSM2_MODULE`. CI runs
+The tests that need a token are `#[ignore]`d and read `RITE_TOKEN_MODULE`. CI runs
 them against SoftHSM; locally:
 
 ```sh
@@ -396,7 +398,7 @@ mkdir -p /tmp/softhsm/tokens
 printf 'directories.tokendir = /tmp/softhsm/tokens\n' > /tmp/softhsm/softhsm2.conf
 export SOFTHSM2_CONF=/tmp/softhsm/softhsm2.conf
 softhsm2-util --init-token --slot 0 --label rite-test --so-pin 1234 --pin 1234
-SOFTHSM2_MODULE=/opt/homebrew/lib/softhsm/libsofthsm2.so \
+RITE_TOKEN_MODULE=/opt/homebrew/lib/softhsm/libsofthsm2.so \
     cargo test -p rite-pkcs11 -- --ignored --test-threads=1
 ```
 
@@ -407,7 +409,7 @@ OpenSSL checks the certificates and signatures. Each run deletes its keys. It wr
 transcript, so `rite verify` is not part of it:
 
 ```sh
-SOFTHSM2_MODULE=/opt/homebrew/lib/softhsm/libsofthsm2.so cargo test -p rite \
+RITE_TOKEN_MODULE=/opt/homebrew/lib/softhsm/libsofthsm2.so cargo test -p rite \
     --features pkcs11 --test hardware_pkcs11 -- --ignored --test-threads=1
 ```
 

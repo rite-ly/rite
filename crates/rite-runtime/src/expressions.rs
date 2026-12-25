@@ -551,7 +551,9 @@ mod tests {
                 title: Some("Card PIN".to_string()),
                 description: None,
                 backend: "token".to_string(),
-                grants: rite_model::CredentialGrant::User,
+                grants: rite_model::CredentialGrants::one(rite_model::CredentialGrant::UseKeys),
+                login: None,
+                principal: None,
                 source: rite_model::CredentialSource::Entered,
             },
         )])));

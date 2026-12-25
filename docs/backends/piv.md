@@ -19,7 +19,7 @@ backends:
 
 | Operation | Action |
 |---|---|
-| Enter the PIN | `authenticate` with a credential declared `grants: user` and `source: entered` |
+| Enter the PIN | `authenticate` with a credential declared `grants: [use_keys]` and `source: entered` |
 | Sign with a slot key | `sign_data`, with `ECDSA-SHA256`, `ECDSA-SHA384`, `RSA-PKCS1-SHA256`, or `RSA-PSS-SHA256` |
 | Decrypt a CMS container sealed to a slot key | `decrypt_data`, for an RSA, P-256, or P-384 recipient (see [Data encryption](../actions/data-encryption.md)) |
 | Read a slot's certificate | `piv_read_certificate` |
@@ -36,7 +36,7 @@ backends:
 credentials:
   card_pin:
     backend: card
-    grants: user
+    grants: [use_keys]
     source: entered
 
 materials:
@@ -66,7 +66,7 @@ steps:
 
 The card never releases a key's value. Run actions that need the value, such as `wrap_key` and
 `split_secret`, on OpenSSL. A `piv` backend cannot generate or import keys. `rite check` refuses
-`generate_key` because Rite does not open an admin session on a standard PIV card. Generate the
+`generate_key` because Rite cannot open a session granting `manage_keys` on a standard PIV card. Generate the
 key with the card vendor's tool before the ceremony, or use the `yubikey` provider. Signature
 verification runs in software, not on the card. `verify_signature` may omit `backend` or name an
 OpenSSL backend.

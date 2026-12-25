@@ -17,11 +17,11 @@ use serde_json::Value;
 
 use super::{
     AttestKeyParams, AttestParams, AuthenticateParams, CheckValueParams, ClockCheckParams,
-    ConfirmParams, EncryptDataParams, EnterShareParams, EntryParams, GatherEntropyParams,
-    GenerateCsrParams, GenerateKeyParams, ImportKeyParams, IssueCertificateParams,
-    MachineInfoParams, OralReadbackParams, PivReadCertificateParams, RevealParams, SignDataParams,
-    SplitSecretParams, UnwrapKeyParams, VerifyAttestationParams, VerifySignatureParams,
-    WrapKeyParams,
+    ConfirmParams, EncryptDataParams, EndSessionParams, EnterShareParams, EntryParams,
+    GatherEntropyParams, GenerateCsrParams, GenerateKeyParams, ImportKeyParams,
+    IssueCertificateParams, MachineInfoParams, OralReadbackParams, PivReadCertificateParams,
+    RevealParams, SignDataParams, SplitSecretParams, UnwrapKeyParams, VerifyAttestationParams,
+    VerifySignatureParams, WrapKeyParams,
 };
 use crate::{ActionType, Format};
 
@@ -112,6 +112,7 @@ impl ActionType {
             ActionType::GatherEntropy => generator.subschema_for::<GatherEntropyParams>(),
             ActionType::PivReadCertificate => generator.subschema_for::<PivReadCertificateParams>(),
             ActionType::Authenticate => generator.subschema_for::<AuthenticateParams>(),
+            ActionType::EndSession => generator.subschema_for::<EndSessionParams>(),
             ActionType::IssueCertificate => generator.subschema_for::<IssueCertificateParams>(),
             ActionType::GenerateCsr => generator.subschema_for::<GenerateCsrParams>(),
             // These take their inputs through `reads:` alone.

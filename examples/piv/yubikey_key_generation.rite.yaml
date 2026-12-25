@@ -13,14 +13,14 @@ backends:
 credentials:
   card_pin:
     backend: token
-    grants: user
+    grants: [use_keys]
     source: entered
     description: "PIV PIN of the YubiKey, known to the key officer."
   # Prepared with `ykman piv access change-management-key --generate --protect`:
   # the card stores the management key and releases it after the PIN.
   card_admin:
     backend: token
-    grants: admin
+    grants: [manage_keys, manage_device]
     source:
       protected_by: "${credential.card_pin}"
     description: "PIV management key, stored on the card behind the PIN."

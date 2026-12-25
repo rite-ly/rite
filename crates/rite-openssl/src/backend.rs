@@ -3125,7 +3125,7 @@ mod tests {
         let message = error.to_string();
         assert!(message.contains("may not wrap another key"), "{message}");
         assert!(
-            message.contains("sign, verify"),
+            message.contains("allows sign"),
             "the message should say what the policy does allow: {message}"
         );
     }

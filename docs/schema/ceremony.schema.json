@@ -348,9 +348,14 @@
           "const": "piv_read_certificate"
         },
         {
-          "description": "Open a session on a backend with one of its credentials.\n\nReads a credential, as `${credential.<id>}`. Later steps on the same backend use the open session. A key whose PIN policy is `always` needs this step right before each use. Rite authenticates with a user credential typed by its holder; other credentials are not supported yet. The value is never recorded.",
+          "description": "Open a session on a backend with one of its credentials.\n\nReads a credential, as `${credential.<id>}`. Later steps on the same backend use the open session. A key whose PIN policy is `always` needs this step right before each use. Which grants and sources a backend accepts is `supports_credential`'s. The value is never recorded.",
           "type": "string",
           "const": "authenticate"
+        },
+        {
+          "description": "End the session a credential opened on a backend.\n\nReads the credential, as `${credential.<id>}`. Rite logs out of a session it opened; people end a login they made out of band, and the step records it. Later steps on the backend need a new `authenticate`.",
+          "type": "string",
+          "const": "end_session"
         },
         {
           "description": "Issue an X.509 certificate for a certificate signing request.\n\nReads the request and a signing key.",
@@ -887,11 +892,27 @@
           ]
         },
         "grants": {
-          "description": "What the credential is used for: `user` for a PIN that unlocks the device's keys, `admin` for a management key or security officer PIN, `unblock` for a PUK. Rite supports `user` and `admin` today.",
-          "$ref": "#/$defs/CredentialGrant"
+          "description": "What a session opened with the credential allows, one or more of: `manage_keys`, to generate, import and delete keys; `use_keys`, to sign and decrypt with them; `manage_device`, to administer the device; `unblock`, to unblock a credential. A YubiKey's PIN grants `[use_keys]`, its management key `[manage_keys, manage_device]`. What a PKCS#11 login allows is the token's rule: a `SoftHSM` user PIN grants `[manage_keys, use_keys]`.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/CredentialGrant"
+          },
+          "minItems": 1
+        },
+        "login": {
+          "description": "Which of the device's logins the credential opens, on a device with more than one: `user` or `so` (security officer) on a PKCS#11 token. `user` when omitted.",
+          "$ref": "#/$defs/LoginType"
+        },
+        "principal": {
+          "description": "Who logs in with the credential: a device user's name, a key ID. Recorded as the ceremony declares it.",
+          "type": [
+            "string",
+            "number",
+            "boolean"
+          ]
         },
         "source": {
-          "description": "Where its value comes from: `entered`, typed by the person in the step's role; `factory_default`, the vendor's value; `held`, from an artifact the step reads as `value`; `on_device`, presented to the device directly; `{ protected_by: ${credential.<id>} }`, stored on the device and released by a user credential of the same backend. Rite supports `entered` for a user credential, and `factory_default`, `held` and `protected_by` for an admin credential.",
+          "description": "Where its value comes from: `entered`, typed by the person in the step's role; `factory_default`, the vendor's value; `held`, from an artifact the step reads as `value`; `on_device`, presented to the device directly when Rite logs in, on a PIN pad or a PED; `out_of_band`, a login people make outside Rite, on the device or in a vendor tool, or one the device's configuration holds; `{ protected_by: ${credential.<id>} }`, stored on the device and released by a credential of the same backend that grants `use_keys`.",
           "$ref": "#/$defs/CredentialSource"
         },
         "title": {
@@ -911,20 +932,25 @@
       ]
     },
     "CredentialGrant": {
-      "description": "What a credential is used for in the ceremony.\n\nEach provider maps it to its own roles. The field is `grants`, not `role`, which names a person everywhere else in the definition.",
+      "description": "One thing a session opened with a credential allows.\n\nA credential grants one or more, as a set: [`CredentialGrants`]. Each device maps them to its own logins. The field is `grants`, not `role`, which names a person everywhere else in the definition.",
       "oneOf": [
         {
-          "description": "Administers the device: a PIV management key, a PKCS#11 security officer PIN.",
+          "description": "Generate, import and delete keys, and store certificates.",
           "type": "string",
-          "const": "admin"
+          "const": "manage_keys"
         },
         {
-          "description": "Uses the keys on the device: a PIV PIN, a PKCS#11 user PIN.",
+          "description": "Use keys: sign, decrypt, issue certificates and requests.",
           "type": "string",
-          "const": "user"
+          "const": "use_keys"
         },
         {
-          "description": "Unblocks the user credential: a PIV PUK.",
+          "description": "Administer the device: initialize it, set others' PINs, retry counts and transport modes.",
+          "type": "string",
+          "const": "manage_device"
+        },
+        {
+          "description": "Unblock a credential: a PIV PUK.",
           "type": "string",
           "const": "unblock"
         }
@@ -949,12 +975,17 @@
           "const": "held"
         },
         {
-          "description": "Presented to the device directly, on a PIN pad or a PED. Rite never sees it.",
+          "description": "Presented to the device directly, on a PIN pad or a PED, when Rite logs in. Rite never sees it.",
           "type": "string",
           "const": "on_device"
         },
         {
-          "description": "Stored on the device and released by another credential of the same backend, a user credential: a `YubiKey`'s PIN-protected management key.",
+          "description": "Presented by people outside Rite, on the device or in a vendor tool, or held in the device's configuration: Rite does not log in. The step guides the login and records what people say of it, and the first operation that needs the session confirms it.",
+          "type": "string",
+          "const": "out_of_band"
+        },
+        {
+          "description": "Stored on the device and released by another credential of the same backend, one its holder types that grants `use_keys`: a `YubiKey`'s PIN-protected management key.",
           "type": "object",
           "properties": {
             "protected_by": {
@@ -1047,6 +1078,31 @@
                   "enum": [
                     "CMS-AES-256-GCM"
                   ]
+                },
+                {
+                  "$ref": "#/$defs/Expression"
+                }
+              ]
+            }
+          },
+          "additionalProperties": false
+        },
+        {
+          "$ref": "#/$defs/Expression"
+        }
+      ]
+    },
+    "EndSessionParams": {
+      "description": "The `with` block of `end_session`.",
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "message": {
+              "description": "Shown to the operator when the step starts, such as how to end a login made out of band on the device.",
+              "anyOf": [
+                {
+                  "type": "string"
                 },
                 {
                   "$ref": "#/$defs/Expression"
@@ -1923,6 +1979,13 @@
         {
           "$ref": "#/$defs/Expression"
         }
+      ]
+    },
+    "LoginType": {
+      "type": "string",
+      "enum": [
+        "user",
+        "so"
       ]
     },
     "MachineInfoParams": {
@@ -4356,6 +4419,56 @@
                 "properties": {
                   "with": {
                     "$ref": "#/$defs/AuthenticateParams"
+                  }
+                }
+              }
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "action": {
+                "const": "end_session"
+              }
+            },
+            "required": [
+              "action"
+            ]
+          },
+          "then": {
+            "allOf": [
+              {
+                "errorMessage": "action 'end_session' requires a backend; add a 'backend:' field",
+                "required": [
+                  "backend"
+                ],
+                "x-message": "action 'end_session' requires a backend; add a 'backend:' field"
+              },
+              {
+                "properties": {
+                  "reads": {
+                    "type": "object",
+                    "properties": {
+                      "credential": {
+                        "description": "Takes credential.",
+                        "type": "string"
+                      }
+                    },
+                    "additionalProperties": false,
+                    "required": [
+                      "credential"
+                    ]
+                  }
+                },
+                "required": [
+                  "reads"
+                ]
+              },
+              {
+                "properties": {
+                  "with": {
+                    "$ref": "#/$defs/EndSessionParams"
                   }
                 }
               }

@@ -232,11 +232,18 @@ pub enum ActionType {
     ///
     /// Reads a credential, as `${credential.<id>}`. Later steps on the same backend
     /// use the open session. A key whose PIN policy is `always` needs this
-    /// step right before each use. Rite authenticates with a user credential
-    /// typed by its holder; other credentials are not supported yet. The
-    /// value is never recorded.
-    // Reaches the device through `PivBackend`.
+    /// step right before each use. Which grants and sources a backend
+    /// accepts is `supports_credential`'s. The value is never recorded.
+    // Reaches the device through `LoginBackend`, or a YubiKey's management
+    // key.
     Authenticate,
+    /// End the session a credential opened on a backend.
+    ///
+    /// Reads the credential, as `${credential.<id>}`. Rite logs out of a
+    /// session it opened; people end a login they made out of band, and the
+    /// step records it. Later steps on the backend need a new
+    /// `authenticate`.
+    EndSession,
 
     /// Issue an X.509 certificate for a certificate signing request.
     ///
@@ -585,6 +592,10 @@ pub struct ActionSpec {
     /// What the backend the step names must be able to do, empty when the
     /// action uses none. Every need applies; see [`BackendNeed`].
     pub needs: &'static [BackendNeed],
+    /// Whether the action adds a key to its backend, removes one, or moves
+    /// one out of it, which a device allows only in a session granting
+    /// `manage_keys`. Using a key is read from the inputs instead.
+    pub manages_keys: bool,
 }
 
 /// One capability an action needs of its step's backend.
@@ -714,8 +725,9 @@ pub enum KeyUse {
     /// Signs with its private half, so its algorithm must have a signature
     /// scheme.
     Sign,
-    /// Names it to the device that holds it, which acts with keys of its own:
-    /// `attest_key` signs with the device's attestation key.
+    /// Names it to the device that holds it without using it: `attest_key`
+    /// signs with the device's attestation key, `delete_key` destroys it,
+    /// `export_public` reads its public half.
     Named,
 }
 
@@ -1036,6 +1048,7 @@ impl ActionType {
         ActionType::GatherEntropy,
         ActionType::PivReadCertificate,
         ActionType::Authenticate,
+        ActionType::EndSession,
         ActionType::IssueCertificate,
         ActionType::GenerateCsr,
     ];
@@ -1062,6 +1075,7 @@ impl ActionType {
                 reads: ReadsContract::NONE,
                 creates: &[],
                 needs: &[],
+                manages_keys: false,
             },
             ActionType::OralReadback => ActionSpec {
                 backend: BackendUsage::Unused,
@@ -1076,6 +1090,7 @@ impl ActionType {
                 },
                 creates: &[],
                 needs: &[],
+                manages_keys: false,
             },
             ActionType::Reveal => ActionSpec {
                 backend: BackendUsage::Unused,
@@ -1086,6 +1101,7 @@ impl ActionType {
                 }]),
                 creates: &[],
                 needs: &[],
+                manages_keys: false,
             },
             ActionType::EnterValue => ActionSpec {
                 backend: BackendUsage::Unused,
@@ -1095,18 +1111,21 @@ impl ActionType {
                     ArtifactKind::File(FileKind::Bytes),
                 ],
                 needs: &[],
+                manages_keys: false,
             },
             ActionType::EnterSecret => ActionSpec {
                 backend: BackendUsage::Unused,
                 reads: ReadsContract::NONE,
                 creates: &[ArtifactKind::File(FileKind::Secret)],
                 needs: &[],
+                manages_keys: false,
             },
             ActionType::GenerateKey => ActionSpec {
                 backend: BackendUsage::Required,
                 reads: ReadsContract::NONE,
                 creates: &[ArtifactKind::BackendKey],
                 needs: KEY_STORE,
+                manages_keys: true,
             },
             ActionType::WrapKey => ActionSpec {
                 backend: BackendUsage::Required,
@@ -1135,6 +1154,7 @@ impl ActionType {
                 },
                 creates: &[ArtifactKind::File(FileKind::WrappedKey)],
                 needs: KEY_TRANSPORT,
+                manages_keys: true,
             },
             ActionType::UnwrapKey => ActionSpec {
                 backend: BackendUsage::Required,
@@ -1154,6 +1174,7 @@ impl ActionType {
                 ]),
                 creates: &[ArtifactKind::BackendKey],
                 needs: KEY_TRANSPORT,
+                manages_keys: true,
             },
             ActionType::ImportKey => ActionSpec {
                 backend: BackendUsage::Required,
@@ -1190,6 +1211,7 @@ impl ActionType {
                 },
                 creates: &[ArtifactKind::BackendKey],
                 needs: KEY_STORE,
+                manages_keys: true,
             },
             ActionType::EncryptData => ActionSpec {
                 backend: BackendUsage::Required,
@@ -1218,6 +1240,7 @@ impl ActionType {
                 },
                 creates: &[ArtifactKind::File(FileKind::EncryptedData)],
                 needs: ENCRYPT,
+                manages_keys: false,
             },
             ActionType::DecryptData => ActionSpec {
                 backend: BackendUsage::Required,
@@ -1242,6 +1265,7 @@ impl ActionType {
                 ]),
                 creates: &[ArtifactKind::File(FileKind::Secret)],
                 needs: DECRYPT,
+                manages_keys: false,
             },
             ActionType::SplitSecret => ActionSpec {
                 backend: BackendUsage::Required,
@@ -1265,6 +1289,7 @@ impl ActionType {
                 },
                 creates: &[ArtifactKind::Shares],
                 needs: SPLIT,
+                manages_keys: false,
             },
             ActionType::CombineShares => ActionSpec {
                 backend: BackendUsage::Unused,
@@ -1287,24 +1312,31 @@ impl ActionType {
                 },
                 creates: &[ArtifactKind::File(FileKind::Secret)],
                 needs: &[],
+                manages_keys: false,
             },
             ActionType::EnterShare => ActionSpec {
                 backend: BackendUsage::Unused,
                 reads: ReadsContract::NONE,
                 creates: &[ArtifactKind::Share],
                 needs: &[],
+                manages_keys: false,
             },
+            // The device gives the public half without a login.
             ActionType::ExportPublic => ActionSpec {
                 backend: BackendUsage::Required,
-                reads: ReadsContract::single(BACKEND_KEY),
+                reads: ReadsContract::single(NAMED_BACKEND_KEY),
                 creates: &[ArtifactKind::File(FileKind::PublicKey)],
                 needs: KEY_STORE,
+                manages_keys: false,
             },
+            // The key is named, not used: deleting needs no session that
+            // uses keys.
             ActionType::DeleteKey => ActionSpec {
                 backend: BackendUsage::Required,
-                reads: ReadsContract::single(BACKEND_KEY),
+                reads: ReadsContract::single(NAMED_BACKEND_KEY),
                 creates: &[],
                 needs: KEY_STORE,
+                manages_keys: true,
             },
             ActionType::SignData => ActionSpec {
                 backend: BackendUsage::Required,
@@ -1320,6 +1352,7 @@ impl ActionType {
                 ]),
                 creates: &[ArtifactKind::File(FileKind::Signature)],
                 needs: SIGN,
+                manages_keys: false,
             },
             ActionType::VerifySignature => ActionSpec {
                 backend: BackendUsage::SoftwareUnlessNamed,
@@ -1346,6 +1379,7 @@ impl ActionType {
                 ]),
                 creates: &[],
                 needs: VERIFY,
+                manages_keys: false,
             },
             // A credential opens a session and makes nothing. A held
             // credential's value comes from an artifact, as `value`.
@@ -1364,6 +1398,17 @@ impl ActionType {
                 },
                 creates: &[],
                 needs: LOGIN,
+                manages_keys: false,
+            },
+            ActionType::EndSession => ActionSpec {
+                backend: BackendUsage::Required,
+                reads: ReadsContract::required(&[ReadInput {
+                    name: "credential",
+                    accepts: BACKEND_CREDENTIAL,
+                }]),
+                creates: &[],
+                needs: LOGIN,
+                manages_keys: false,
             },
 
             // The key is named, not used: attesting needs no PIN.
@@ -1375,6 +1420,7 @@ impl ActionType {
                 }]),
                 creates: &[ArtifactKind::File(FileKind::Attestation)],
                 needs: ATTEST,
+                manages_keys: false,
             },
             // Only the public half of `key` is compared, so no device is
             // asked for anything.
@@ -1407,12 +1453,14 @@ impl ActionType {
                 },
                 creates: &[],
                 needs: &[],
+                manages_keys: false,
             },
             ActionType::PivReadCertificate => ActionSpec {
                 backend: BackendUsage::Required,
                 reads: ReadsContract::NONE,
                 creates: &[ArtifactKind::File(FileKind::Certificate)],
                 needs: CERT_STORE,
+                manages_keys: false,
             },
             ActionType::IssueCertificate => ActionSpec {
                 backend: BackendUsage::Required,
@@ -1453,6 +1501,7 @@ impl ActionType {
                 },
                 creates: &[ArtifactKind::File(FileKind::Certificate)],
                 needs: SIGN,
+                manages_keys: false,
             },
             ActionType::GenerateCsr => ActionSpec {
                 backend: BackendUsage::Required,
@@ -1462,6 +1511,7 @@ impl ActionType {
                 }]),
                 creates: &[ArtifactKind::File(FileKind::Csr)],
                 needs: SIGN,
+                manages_keys: false,
             },
         }
     }
@@ -1531,6 +1581,7 @@ impl std::fmt::Display for ActionType {
             ActionType::GatherEntropy => write!(f, "gather_entropy"),
             ActionType::PivReadCertificate => write!(f, "piv_read_certificate"),
             ActionType::Authenticate => write!(f, "authenticate"),
+            ActionType::EndSession => write!(f, "end_session"),
             ActionType::IssueCertificate => write!(f, "issue_certificate"),
             ActionType::GenerateCsr => write!(f, "generate_csr"),
         }
@@ -1854,6 +1905,7 @@ mod tests {
             (ActionType::VerifyAttestation, "\"verify_attestation\""),
             (ActionType::PivReadCertificate, "\"piv_read_certificate\""),
             (ActionType::Authenticate, "\"authenticate\""),
+            (ActionType::EndSession, "\"end_session\""),
             (ActionType::IssueCertificate, "\"issue_certificate\""),
             (ActionType::GenerateCsr, "\"generate_csr\""),
         ];
@@ -1887,6 +1939,7 @@ mod tests {
             ActionType::Attest,
             ActionType::PivReadCertificate,
             ActionType::Authenticate,
+            ActionType::EndSession,
             ActionType::IssueCertificate,
             ActionType::GenerateCsr,
         ];
@@ -2089,6 +2142,7 @@ mod tests {
                 | ActionType::GatherEntropy
                 | ActionType::PivReadCertificate
                 | ActionType::Authenticate
+                | ActionType::EndSession
                 | ActionType::IssueCertificate
                 | ActionType::GenerateCsr => {}
             }

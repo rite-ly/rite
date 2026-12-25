@@ -24,8 +24,9 @@ existing key, see [Key wrapping](key-wrapping.md).
   - The `piv` backend cannot generate keys (see [PIV](../backends/piv.md)).
   - A PKCS#11 token generates `ECDSA-P256`, `ECDSA-P384`, `RSA-2048`, and `RSA-4096` key pairs. It
     refuses `slot`, a `label` one of its keys already has, and any access policy other than
-    `authentication: per_session`. The step needs a user login first (see
-    [Authentication](authentication.md)).
+    `authentication: per_session`. The step needs a session granting `manage_keys` first (see
+    [Authentication](authentication.md)). Whether that session is the token's user or its security
+    officer depends on the token.
 - **Transcript:** a public `backend_operation` fact recording:
   - The algorithm, slot, and full policy, including defaults.
   - The key's ID and either the public key's fingerprint or the AES key's check value.
@@ -82,8 +83,8 @@ declares it as an output. An AES key has no public half, so `export_public` refu
 - **Parameters:** none.
 - **Creates:** none.
 - **Backends:** OpenSSL and PKCS#11. A PKCS#11 token destroys the private key and its public half.
-  The step needs a user login first (see [Authentication](authentication.md)). Rite does not delete
-  keys on PIV or YubiKey, and `rite check` refuses the step on them.
+  The step needs a session granting `manage_keys` first (see [Authentication](authentication.md)).
+  Rite does not delete keys on PIV or YubiKey, and `rite check` refuses the step on them.
 - **Transcript:** a public `backend_operation` fact recording:
   - The key artifact, the key's ID and algorithm, and its fingerprint or check value.
   - What the device reports it did with the key, as `outcome`.
@@ -135,7 +136,7 @@ omitted field takes the restrictive default:
 | Field | Meaning | Default |
 |---|---|---|
 | `extractable` | The key may leave the backend, wrapped | `false` |
-| `usages` | The operations the key may perform | `[sign, verify]` for a key pair, `[wrap, unwrap]` for an AES key |
+| `usages` | The operations the key may perform | `[sign]` for a key pair, `[wrap, unwrap]` for an AES key |
 | `persistent` | The key remains after the session ends | `true` |
 | `sensitive` | The backend never reveals the key in plaintext | `true` |
 | `wrap_with_trusted_only` | Only a trusted key may wrap the key | `false` |

@@ -1,0 +1,178 @@
+version: "0.3"
+name: "Root CA on a NetHSM"
+description: |
+  Generate a P-384 root CA key and a P-256 subordinate CA key on a NetHSM.
+  The NetHSM generates keys under its Administrator, who logs in as the
+  PKCS#11 security officer, and signs under its Operator, who logs in as the
+  PKCS#11 user. The Administrator's session ends before the Operator logs in:
+  a PKCS#11 token holds one login at a time. Issue the root's self-signed
+  certificate and the subordinate CA's certificate, signing both on the
+  NetHSM. Sign a manifest with the subordinate CA key, then verify its
+  signature in software against the subordinate certificate.
+
+  The module is Nitrokey's nethsm-pkcs11. Its configuration file, named by
+  P11NETHSM_CONFIG_FILE, gives the slot label `rite-root-ca`, the NetHSM's
+  URL, and the user names `admin` and `operator`, without their passphrases:
+  each is typed at its login. Set the module with
+  `--backend-module hsm=<path>`.
+
+backends:
+  hsm:
+    provider: pkcs11
+    module: "/usr/local/lib/nethsm-pkcs11.so"
+    token_label: rite-root-ca
+  openssl:
+    provider: openssl
+
+credentials:
+  hsm_admin:
+    title: "NetHSM Administrator passphrase"
+    backend: hsm
+    grants: [manage_keys]
+    login: so
+    principal: admin
+    source: entered
+    description: "The passphrase of the NetHSM user `admin`, who generates keys."
+  hsm_operator:
+    title: "NetHSM Operator passphrase"
+    backend: hsm
+    grants: [use_keys]
+    principal: operator
+    source: entered
+    description: "The passphrase of the NetHSM user `operator`, who signs."
+
+materials:
+  manifest:
+    type: bytes
+    path: "test_data/manifest.txt"
+    description: "A file the subordinate CA signs, to show its key works."
+
+output:
+  root_ca_cert:
+    type: certificate
+    description: "Self-signed root CA certificate"
+  sub_ca_cert:
+    type: certificate
+    description: "Subordinate CA certificate, issued by the root"
+  manifest_signature:
+    type: signature
+    description: "The subordinate CA's signature over the manifest"
+
+roles:
+  administrator:
+    name: "NetHSM Administrator"
+    person: "Carol White"
+  crypto_officer:
+    name: "Crypto Officer"
+    person: "Alice Smith"
+  witness:
+    person: "Bob Jones"
+
+sections:
+  keys:
+    name: "Key Generation"
+    role: ${role.administrator}
+    steps:
+      admin_login:
+        action: authenticate
+        backend: hsm
+        reads:
+          credential: ${credential.hsm_admin}
+        with:
+          message: "Enter the passphrase of the NetHSM user 'admin'."
+      generate_root_key:
+        action: generate_key
+        backend: hsm
+        with:
+          algorithm: ECDSA-P384
+          label: root-ca-2026
+        creates: root_ca_key
+        description: "Generate the root CA key pair on the NetHSM."
+      generate_sub_key:
+        action: generate_key
+        backend: hsm
+        with:
+          algorithm: ECDSA-P256
+          label: sub-ca-2026
+        creates: sub_ca_key
+      admin_logout:
+        action: end_session
+        backend: hsm
+        reads:
+          credential: ${credential.hsm_admin}
+
+  root:
+    name: "Root CA"
+    role: ${role.crypto_officer}
+    steps:
+      operator_login:
+        action: authenticate
+        backend: hsm
+        reads:
+          credential: ${credential.hsm_operator}
+        with:
+          message: "Enter the passphrase of the NetHSM user 'operator'."
+      generate_root_csr:
+        action: generate_csr
+        backend: hsm
+        reads:
+          signing_key: ${artifact.root_ca_key}
+        with:
+          subject: "CN=Example Root CA,O=Example Org,C=CH"
+        creates: root_ca_csr
+      issue_root_cert:
+        action: issue_certificate
+        backend: hsm
+        reads:
+          signing_key: ${artifact.root_ca_key}
+          csr: ${artifact.root_ca_csr}
+        with:
+          profile: root_ca
+          validity_days: 7300
+        creates: root_ca_cert
+
+  subordinate:
+    name: "Subordinate CA"
+    role: ${role.crypto_officer}
+    steps:
+      generate_sub_csr:
+        action: generate_csr
+        backend: hsm
+        reads:
+          signing_key: ${artifact.sub_ca_key}
+        with:
+          subject: "CN=Example Sub CA,O=Example Org,C=CH"
+        creates: sub_ca_csr
+      issue_sub_cert:
+        action: issue_certificate
+        backend: hsm
+        reads:
+          signing_key: ${artifact.root_ca_key}
+          csr: ${artifact.sub_ca_csr}
+          issuer_cert: ${artifact.root_ca_cert}
+        with:
+          profile: sub_ca
+          validity_days: 3650
+        creates: sub_ca_cert
+      sign_manifest:
+        action: sign_data
+        backend: hsm
+        reads:
+          key: ${artifact.sub_ca_key}
+          data: ${artifact.manifest}
+        creates: manifest_signature
+      verify_manifest:
+        action: verify_signature
+        reads:
+          signature: ${artifact.manifest_signature}
+          data: ${artifact.manifest}
+          key: ${artifact.sub_ca_cert}
+
+  attestation:
+    name: "Witness Attestation"
+    steps:
+      witness_attest:
+        action: attest
+        role: ${role.witness}
+        with:
+          statement: "I witnessed the CA key pairs generated on the NetHSM and the certificates issued."

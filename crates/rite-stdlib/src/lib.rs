@@ -81,7 +81,7 @@ pub use crypto::{
     ImportKeyAction, SignDataAction, UnwrapKeyAction, VerifySignatureAction, WrapKeyAction,
 };
 pub use entropy::GatherEntropyAction;
-pub use entry::{AuthenticateAction, EnterSecretAction, EnterValueAction};
+pub use entry::{AuthenticateAction, EndSessionAction, EnterSecretAction, EnterValueAction};
 #[cfg(feature = "piv")]
 pub use piv::PivReadCertificateAction;
 #[cfg(feature = "pki")]
@@ -130,6 +130,7 @@ pub fn register_stdlib(registry: &mut ActionRegistry) {
     // The PIN goes to whichever backend the step names, through a trait the
     // SDK defines, so it needs no device crate.
     registry.register(Arc::new(AuthenticateAction));
+    registry.register(Arc::new(EndSessionAction));
 
     // The arithmetic is dependency-free and the randomness comes from
     // whichever backend the step names, so sharing needs no feature either.

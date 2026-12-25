@@ -3,9 +3,10 @@
 //!
 //! A key's [`KeyId`] is its `CKA_LABEL`, which is what an operator reads in
 //! the vendor's tools. Generation refuses a label the token already carries
-//! and gives both objects of the pair one random `CKA_ID`, which is how
+//! and gives both objects of the pair one fresh `CKA_ID`, which is how
 //! tools pair them.
 
+use cryptoki::error::{Error, RvError};
 use cryptoki::mechanism::rsa::{PkcsMgfType, PkcsPssParams};
 use cryptoki::mechanism::{Mechanism, MechanismType};
 use cryptoki::object::{Attribute, AttributeType, KeyType, ObjectHandle};
@@ -13,15 +14,15 @@ use cryptoki::session::Session;
 use rite_sdk::signature::der_from_fixed_width;
 use rite_sdk::{
     AccessAxis, AccessPolicy, AccessWhen, BackendError, EcCurve, KeyAlgorithm, KeyDeletion, KeyId,
-    KeyMetadata, KeySpec, KeyStoreBackend, KeyUsages, PublicKeyDer, SignAlgorithm, SignBackend,
-    rsa_algorithm_of_modulus,
+    KeyMetadata, KeySpec, KeyStoreBackend, KeyUsages, PublicKeyDer, Sha256Digest, SignAlgorithm,
+    SignBackend, rsa_algorithm_of_modulus,
 };
 
 use crate::backend::{KeyClass, Pkcs11TokenBackend, find_key, object_id, read_key_attributes};
 use crate::error::backend_error;
 
-/// The length of the random `CKA_ID` generation gives a pair, in bytes.
-const ID_LENGTH: u32 = 16;
+/// The length of the `CKA_ID` generation gives a pair, in bytes.
+const ID_LENGTH: usize = 16;
 
 /// The public exponent of every RSA key generated: 65537.
 const RSA_EXPONENT: [u8; 3] = [0x01, 0x00, 0x01];
@@ -46,9 +47,7 @@ impl KeyStoreBackend for Pkcs11TokenBackend {
         let session = self.session()?;
         refuse_taken_label(&session, &key_id)?;
 
-        let id = session
-            .generate_random_vec(ID_LENGTH)
-            .map_err(|e| backend_error("generate a key ID", &e))?;
+        let id = new_object_id(&spec.label);
         let label = spec.label.as_bytes().to_vec();
         let policy = &spec.policy;
         let usage = |usage: KeyUsages| policy.usages.contains(usage);
@@ -79,7 +78,7 @@ impl KeyStoreBackend for Pkcs11TokenBackend {
         }
         let (public_handle, private_handle) = session
             .generate_key_pair(&mechanism, &public, &private)
-            .map_err(|e| backend_error("generate a key pair", &e))?;
+            .map_err(|e| generation_error(&e))?;
 
         let checked = check_generated(&session, private_handle, public_handle, &spec)
             .and_then(|()| public_key(&session, public_handle));
@@ -87,13 +86,8 @@ impl KeyStoreBackend for Pkcs11TokenBackend {
             Ok(public_key) => public_key,
             Err(error) => {
                 // A pair the step cannot stand behind is not left for a
-                // later step to find under the label. Both halves are tried
-                // before either failure is reported.
-                let private = session.destroy_object(private_handle);
-                let public = session.destroy_object(public_handle);
-                let destroyed = private
-                    .and(public)
-                    .map_err(|e| backend_error("destroy the key pair", &e));
+                // later step to find under the label.
+                let destroyed = destroy_pair(&session, &key_id, public_handle, private_handle);
                 return Err(discarded(error, destroyed, &key_id));
             }
         };
@@ -173,22 +167,18 @@ impl KeyStoreBackend for Pkcs11TokenBackend {
         Ok(keys)
     }
 
-    /// Destroy the private key and its public half. The token destroys
-    /// them at once. The public half goes first: if the private key then
-    /// stays, the step fails with the key still there, and a failure never
-    /// follows a destruction it would hide.
+    /// Destroy the private key and its public half. The public half goes
+    /// first, and a failure there stops the step with the private key still
+    /// on the token: a failure never follows a destruction it would hide.
     fn delete_key(&mut self, key_id: &KeyId) -> Result<KeyDeletion, BackendError> {
         let session = self.session()?;
         let private = the_private_key(&session, key_id)?;
         let id = object_id(&session, private);
-        if let Some(public) = find_key(&session, key_id, KeyClass::Public, id.as_deref())? {
-            session
-                .destroy_object(public)
-                .map_err(|e| backend_error("destroy the public key", &e))?;
+        let public = find_key(&session, key_id, KeyClass::Public, id.as_deref())?;
+        if let Some(public) = public {
+            destroy_public(&session, public)?;
         }
-        session
-            .destroy_object(private)
-            .map_err(|e| backend_error("destroy the private key", &e))?;
+        destroy_private(&session, key_id, private, public.is_some())?;
         Ok(KeyDeletion::Destroyed)
     }
     fn access_policy(&self, key_id: &KeyId) -> Result<Option<AccessPolicy>, BackendError> {
@@ -227,8 +217,17 @@ impl SignBackend for Pkcs11TokenBackend {
             )));
         }
         let mechanism = sign_mechanism(algorithm)?;
+        let offered = self.mechanism_types()?;
         let signature = match ecdsa_digest(algorithm) {
-            Some(digest) if !self.offers(mechanism.mechanism_type())? => {
+            Some(digest) if !offered.contains(&mechanism.mechanism_type()) => {
+                if !offered.contains(&digest.mechanism_type()) {
+                    return Err(BackendError::UnsupportedAlgorithm(format!(
+                        "the token offers neither {} nor {} to hash on the token, so it cannot \
+                         sign with {algorithm}",
+                        mechanism.mechanism_type(),
+                        digest.mechanism_type()
+                    )));
+                }
                 let hashed = session
                     .digest(&digest, message)
                     .map_err(|e| backend_error("hash", &e))?;
@@ -300,6 +299,22 @@ fn shape(algorithm: KeyAlgorithm) -> Result<(Mechanism<'static>, Vec<Attribute>)
     ))
 }
 
+/// A fresh `CKA_ID` for a pair labelled `label`: the first [`ID_LENGTH`]
+/// bytes of SHA-256 over the label, the time and the process.
+///
+/// An identifier that tools pair a key's objects by, and no secret, so it is
+/// made on the host rather than drawn from the token: some tokens give random
+/// bytes only to their user (`NetHSM` refuses `C_GenerateRandom` to its
+/// Administrator, who generates).
+fn new_object_id(label: &str) -> Vec<u8> {
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |since| since.as_nanos());
+    let seed = format!("{label}\n{nanos}\n{}", std::process::id());
+    let digest = Sha256Digest::of(seed.as_bytes()).to_bytes();
+    digest.iter().take(ID_LENGTH).copied().collect()
+}
+
 /// Refuse a label any key object on the token already carries. A retry
 /// after a generation whose outcome was unknown stops here rather than
 /// making a second key.
@@ -320,6 +335,68 @@ fn refuse_taken_label(session: &Session, key_id: &KeyId) -> Result<(), BackendEr
         }
     }
     Ok(())
+}
+
+/// The [`BackendError`] for `error`, raised by `C_GenerateKeyPair`.
+///
+/// A token that generates only under one login may answer another with
+/// `CKR_FUNCTION_FAILED` and no reason (`NetHSM`, under the user's login): the
+/// message says what to look at first.
+fn generation_error(error: &Error) -> BackendError {
+    match backend_error("generate a key pair", error) {
+        BackendError::HardwareFailure(detail)
+            if matches!(error, Error::Pkcs11(RvError::FunctionFailed, _)) =>
+        {
+            BackendError::HardwareFailure(format!(
+                "{detail}. The token gave no reason; a token that generates only under one of \
+                 its logins answers so to the other: check that the session open grants \
+                 manage_keys on this token"
+            ))
+        }
+        other => other,
+    }
+}
+
+/// Destroy both halves of a pair the step refuses. Both are tried before
+/// either failure is reported, so that as little as possible stays.
+fn destroy_pair(
+    session: &Session,
+    key_id: &KeyId,
+    public: ObjectHandle,
+    private: ObjectHandle,
+) -> Result<(), BackendError> {
+    let public = destroy_public(session, public);
+    let private = destroy_private(session, key_id, private, public.is_ok());
+    public.and(private)
+}
+
+fn destroy_public(session: &Session, public: ObjectHandle) -> Result<(), BackendError> {
+    session
+        .destroy_object(public)
+        .map_err(|e| backend_error("destroy the public key", &e))
+}
+
+/// Destroy the private key labelled `key_id`.
+///
+/// Some tokens keep a pair as one key and remove both halves with the first
+/// (`NetHSM`). After `public_destroyed`, a private key the token no longer
+/// knows, and no longer finds under its label, is destroyed.
+fn destroy_private(
+    session: &Session,
+    key_id: &KeyId,
+    private: ObjectHandle,
+    public_destroyed: bool,
+) -> Result<(), BackendError> {
+    match session.destroy_object(private) {
+        Ok(()) => Ok(()),
+        Err(Error::Pkcs11(RvError::ObjectHandleInvalid, _))
+            if public_destroyed
+                && matches!(find_key(session, key_id, KeyClass::Private, None), Ok(None)) =>
+        {
+            Ok(())
+        }
+        Err(e) => Err(backend_error("destroy the private key", &e)),
+    }
 }
 
 /// The error of a generation whose pair was refused, saying whether the pair
@@ -372,20 +449,43 @@ fn check_generated(
             usage_names(spec.policy.usages)
         )));
     }
-    if let Some(asked) = spec.policy.access.authentication
-        && let Some(set) = authentication(&private_report.attributes)
-        && set != asked
-    {
-        return Err(BackendError::OperationNotPermitted(format!(
-            "the token made a key with authentication set to {set}, but the step requested {asked}"
-        )));
+    // An attribute the token does not report is a claim it does not make,
+    // so a key that may not be what was asked is refused.
+    let unreported = |name: &str| {
+        BackendError::OperationNotPermitted(format!(
+            "the token did not report whether the key is {name}, which the step requires"
+        ))
+    };
+    if let Some(asked) = spec.policy.access.authentication {
+        // CKA_ALWAYS_AUTHENTICATE is false unless the token says otherwise.
+        let set = authentication(&private_report.attributes).unwrap_or(AccessWhen::PerSession);
+        if set != asked {
+            return Err(BackendError::OperationNotPermitted(format!(
+                "the token made a key with authentication set to {set}, but the step requested \
+                 {asked}"
+            )));
+        }
     }
-    for attribute in &private_report.attributes {
-        let (name, set, asked) = match attribute {
-            Attribute::Sensitive(set) => ("sensitive", *set, spec.policy.sensitive),
-            Attribute::Extractable(set) => ("extractable", *set, spec.policy.extractable),
-            _ => continue,
-        };
+    let attributes = &private_report.attributes;
+    for (name, set, asked) in [
+        (
+            "sensitive",
+            pick(attributes, |a| match a {
+                Attribute::Sensitive(set) => Some(*set),
+                _ => None,
+            }),
+            spec.policy.sensitive,
+        ),
+        (
+            "extractable",
+            pick(attributes, |a| match a {
+                Attribute::Extractable(set) => Some(*set),
+                _ => None,
+            }),
+            spec.policy.extractable,
+        ),
+    ] {
+        let set = set.ok_or_else(|| unreported(name))?;
         if set != asked {
             return Err(BackendError::OperationNotPermitted(format!(
                 "the token made a key with {name} set to {set}, but the step requested {asked}"

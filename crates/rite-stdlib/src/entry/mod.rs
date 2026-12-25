@@ -10,7 +10,7 @@
 
 mod authenticate;
 
-pub use authenticate::AuthenticateAction;
+pub use authenticate::{AuthenticateAction, EndSessionAction};
 
 use rite_model::params::EntryShape;
 use rite_model::{ActionType, Prompt, RevealFormat, ValidatorSpec};

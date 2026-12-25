@@ -23,7 +23,7 @@
 
 use rite_sdk::{
     Attestation, AttestationBackend, Backend, BackendError, CertRef, CertStoreBackend,
-    KeyAlgorithm, KeyId, LoginBackend, LoginReport, LoginState, ManagementKey,
+    KeyAlgorithm, KeyId, LoginBackend, LoginReport, LoginState, LoginType, ManagementKey,
     ManagementKeyAlgorithm, ManagementSession, PinDefaults, PivBackend, PivDeviceInfo,
     PivKeyOrigin, PivPinPolicy, PivSlot, PivSlotInfo, PivTouchPolicy, Presented, Provider,
     PublicKeyDer, TriesLeft, YubikeyBackend, YubikeySlotMetadata,
@@ -575,7 +575,7 @@ impl LoginBackend for MockBackend {
     /// A PIV card's state, three tries left, or for a PKCS#11 token one that
     /// says nothing: a rehearsal cannot know the bounds and flags of a token
     /// it never opened.
-    fn login_state(&mut self) -> Result<LoginState, BackendError> {
+    fn login_state(&mut self, _login: LoginType) -> Result<LoginState, BackendError> {
         Ok(match self.rehearses {
             Some(Provider::Pkcs11) => LoginState {
                 pin_length: None,
@@ -586,9 +586,18 @@ impl LoginBackend for MockBackend {
         })
     }
 
-    /// Accepts any credential, as it is presented.
-    fn login(&mut self, _presented: Presented<'_>) -> Result<LoginReport, BackendError> {
+    /// Accepts any credential, as it is presented, for any login type, so a
+    /// rehearsal walks every login the ceremony declares.
+    fn login(
+        &mut self,
+        _login: LoginType,
+        _presented: Presented<'_>,
+    ) -> Result<LoginReport, BackendError> {
         Ok(LoginReport::default())
+    }
+
+    fn logout(&mut self) -> Result<(), BackendError> {
+        Ok(())
     }
 }
 
@@ -692,13 +701,23 @@ mod tests {
     #[test]
     fn a_login_is_answered_as_the_rehearsed_provider_would() {
         let mut card = MockBackend::new("token".to_string(), "seed".to_string());
-        assert_eq!(card.login_state().ok(), Some(LoginState::piv(3)));
+        assert_eq!(
+            card.login_state(LoginType::User).ok(),
+            Some(LoginState::piv(3))
+        );
         let mut token =
             MockBackend::new("hsm".to_string(), "seed".to_string()).rehearsing(Provider::Pkcs11);
-        let state = token.login_state().expect("the mock has a PIN");
+        let state = token
+            .login_state(LoginType::SecurityOfficer)
+            .expect("the mock has a PIN");
         assert_eq!(state.pin_length, None);
         assert_eq!(state.tries, TriesLeft::Unknown);
-        assert!(token.login(Presented::Secret(b"1234")).is_ok());
+        assert!(
+            token
+                .login(LoginType::SecurityOfficer, Presented::Secret(b"1234"))
+                .is_ok()
+        );
+        assert!(token.logout().is_ok());
     }
 
     /// The committed fixtures must describe one keypair, or a rehearsal that

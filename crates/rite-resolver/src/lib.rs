@@ -1648,7 +1648,7 @@ sections:
         fn pin_before(yaml: &str, step: &str, backend: &str) -> String {
             let credential = format!("  {backend}_pin:\n");
             let entry = format!(
-                "{credential}    backend: {backend}\n    grants: user\n    source: entered\n"
+                "{credential}    backend: {backend}\n    grants: [use_keys]\n    source: entered\n"
             );
             let declared = if yaml.contains(&credential) {
                 yaml.to_string()
@@ -2031,7 +2031,7 @@ backends:
 credentials:
   token_admin:
     backend: token
-    grants: admin
+    grants: [manage_keys, manage_device]
     source: factory_default
 materials:
   manifest:
@@ -2079,23 +2079,23 @@ sections:
             );
             let found = messages(&without_session);
             assert!(
-                found.iter().any(
-                    |m| m.contains("Step 'make' generates a key on backend 'token'")
-                        && m.contains("'authenticate' step with 'token_admin'")
-                ),
+                found.iter().any(|m| m.contains(
+                    "Step 'make' needs a session granting manage_keys on backend 'token'"
+                ) && m
+                    .contains("'authenticate' step with '${credential.token_admin}'")),
                 "{found:?}"
             );
             let undeclared = replaced(
                 &without_session,
-                "credentials:\n  token_admin:\n    backend: token\n    grants: admin\n    \
-                 source: factory_default\n",
+                "credentials:\n  token_admin:\n    backend: token\n    grants: [manage_keys, \
+                 manage_device]\n    source: factory_default\n",
                 "",
             );
             let found = messages(&undeclared);
             assert!(
                 found
                     .iter()
-                    .any(|m| m.contains("with an admin credential of 'token'")),
+                    .any(|m| m.contains("with a credential of 'token' that grants manage_keys")),
                 "{found:?}"
             );
         }
@@ -2108,7 +2108,7 @@ sections:
             let protected = replaced(
                 &admin_from("source:\n      protected_by: \"${credential.token_pin}\""),
                 "credentials:\n",
-                "credentials:\n  token_pin:\n    backend: token\n    grants: user\n    \
+                "credentials:\n  token_pin:\n    backend: token\n    grants: [use_keys]\n    \
                  source: entered\n",
             );
             assert_eq!(pin_warnings(&protected), Vec::<String>::new());
@@ -2134,14 +2134,15 @@ sections:
                     "which the ceremony does not declare",
                 ),
                 (
-                    with_pin("    backend: spare\n    grants: user\n    source: entered\n"),
+                    with_pin("    backend: spare\n    grants: [use_keys]\n    source: entered\n"),
                     "a credential of backend 'spare', not 'token'",
                 ),
                 (
                     with_pin(
-                        "    backend: token\n    grants: admin\n    source: factory_default\n",
+                        "    backend: token\n    grants: [manage_keys]\n    source: \
+                         factory_default\n",
                     ),
-                    "which grants admin",
+                    "which grants [manage_keys] and is factory_default",
                 ),
             ] {
                 let found = messages(&yaml);
@@ -2198,10 +2199,9 @@ sections:
             let on_piv = replaced(MADE_ON_CARD, "provider: yubikey", "provider: piv");
             let found = messages(&on_piv);
             assert!(
-                found
-                    .iter()
-                    .any(|m| m.contains("'token_admin' declares 'grants: admin'")
-                        && m.contains("(provider 'piv')")),
+                found.iter().any(|m| m
+                    .contains("'token_admin' declares 'grants: [manage_keys, manage_device]'")
+                    && m.contains("(provider 'piv')")),
                 "{found:?}"
             );
             let without_session = replaced(
@@ -2212,10 +2212,9 @@ sections:
             );
             let found = messages(&without_session);
             assert!(
-                found.iter().any(
-                    |m| m.contains("Step 'make' generates a key on backend 'token'")
-                        && m.contains("Rite opens none on a 'piv' backend")
-                ),
+                found.iter().any(|m| m.contains(
+                    "Step 'make' needs a session granting manage_keys on backend 'token'"
+                ) && m.contains("Rite opens none on a 'piv' backend")),
                 "{found:?}"
             );
             assert!(
@@ -2572,8 +2571,21 @@ sections:
         fn a_credential_rite_cannot_present_yet_is_refused() {
             let yaml = pin_before(&on_card(DECLARED, "token"), "sign", "token");
             for (from, to, field) in [
-                ("grants: user", "grants: admin", "'grants: admin'"),
-                ("grants: user", "grants: unblock", "'grants: unblock'"),
+                (
+                    "grants: [use_keys]",
+                    "grants: [manage_keys]",
+                    "'grants: [manage_keys]'",
+                ),
+                (
+                    "grants: [use_keys]",
+                    "grants: [unblock]",
+                    "'grants: [unblock]'",
+                ),
+                (
+                    "grants: [use_keys]",
+                    "grants: [use_keys, manage_keys]",
+                    "'grants: [manage_keys, use_keys]'",
+                ),
                 (
                     "source: entered",
                     "source: factory_default",
@@ -2584,6 +2596,11 @@ sections:
                     "source: entered",
                     "source: on_device",
                     "'source: on_device'",
+                ),
+                (
+                    "source: entered",
+                    "source: out_of_band",
+                    "'source: out_of_band'",
                 ),
             ] {
                 let found = messages(&replaced(&yaml, from, to));
@@ -2618,7 +2635,7 @@ sections:
             let yaml = replaced(
                 &on_card(DECLARED, "token"),
                 "materials:\n",
-                "credentials:\n  soft_pin:\n    backend: software\n    grants: user\n    \
+                "credentials:\n  soft_pin:\n    backend: software\n    grants: [use_keys]\n    \
                  source: entered\nmaterials:\n",
             );
             let found = messages(&yaml);
@@ -2642,7 +2659,10 @@ sections:
                 .get(&rite_model::CredentialId::new("token_pin"))
                 .expect("the credential is declared");
             assert_eq!(credential.backend, "token");
-            assert_eq!(credential.grants, rite_model::CredentialGrant::User);
+            assert_eq!(
+                credential.grants,
+                rite_model::CredentialGrants::one(rite_model::CredentialGrant::UseKeys)
+            );
 
             let unknown = messages(&replaced(
                 &yaml,
@@ -2683,14 +2703,14 @@ sections:
         fn an_unsupported_credential_names_its_grant_and_source() {
             let yaml = replaced(
                 &pin_before(&on_card(DECLARED, "token"), "sign", "token"),
-                "grants: user",
-                "grants: admin",
+                "grants: [use_keys]",
+                "grants: [manage_keys]",
             );
             let found = messages(&yaml);
             assert!(
                 found
                     .iter()
-                    .any(|m| m.contains("'grants: admin' with 'source: entered'")),
+                    .any(|m| m.contains("'grants: [manage_keys]' with 'source: entered'")),
                 "{found:?}"
             );
         }
@@ -2926,20 +2946,21 @@ sections:
     id: "ca-root"
     algorithm: ECDSA-P256"#;
 
-        /// A token refuses its private keys until a user logs in, as a
-        /// card does until its PIN is entered.
+        /// A token keeps its private keys from anyone not logged in with a
+        /// session granting `use_keys`, so using one before is an error,
+        /// where a PIV slot's policy may need no PIN.
         #[test]
-        fn a_token_key_used_before_any_login_is_warned() {
+        fn a_token_key_used_before_any_login_is_refused() {
             let yaml = on_token(ON_TOKEN);
-            let warning = only_pin_warning(&yaml);
+            let found = messages(&yaml);
             assert!(
-                warning.contains("'signing_key'") && warning.contains("'token'"),
-                "{warning}"
+                found.iter().any(|m| m.contains("Step 'sign'")
+                    && m.contains("granting use_keys on backend 'token'")),
+                "{found:?}"
             );
-            assert_eq!(
-                pin_warnings(&pin_before(&yaml, "sign", "token")),
-                Vec::<String>::new()
-            );
+            let unlocked = pin_before(&yaml, "sign", "token");
+            assert_eq!(messages(&unlocked), Vec::<String>::new());
+            assert_eq!(pin_warnings(&unlocked), Vec::<String>::new());
         }
 
         /// A token stays logged in, and answers a second login without
@@ -2974,7 +2995,7 @@ sections:
         /// `on_token(ON_TOKEN)` with a `generate_key` step `make` on the
         /// token before signing, with `with` as its parameters.
         fn generating_on_token(with: &str) -> String {
-            pin_before(
+            let generating = pin_before(
                 &replaced(
                     &on_token(ON_TOKEN),
                     "      sign:\n",
@@ -2986,6 +3007,12 @@ sections:
                 ),
                 "make",
                 "token",
+            );
+            // A SoftHSM user PIN manages keys too.
+            replaced(
+                &generating,
+                "grants: [use_keys]",
+                "grants: [manage_keys, use_keys]",
             )
         }
 
@@ -3113,6 +3140,291 @@ sections:
             )));
         }
 
+        /// A token whose security officer generates and deletes and whose
+        /// user signs, as a `NetHSM`'s: the officer's session ends before the
+        /// user logs in.
+        const OFFICER_THEN_USER: &str = r#"
+version: "0.3"
+name: "Generate as SO, sign as user"
+roles: {}
+backends:
+  hsm:
+    provider: pkcs11
+    module: /usr/lib/softhsm/libsofthsm2.so
+  card:
+    provider: yubikey
+credentials:
+  hsm_admin:
+    backend: hsm
+    grants: [manage_keys]
+    login: so
+    principal: admin
+    source: entered
+  hsm_operator:
+    backend: hsm
+    grants: [use_keys]
+    principal: operator
+    source: entered
+materials:
+  manifest:
+    type: bytes
+    path: "manifest.txt"
+sections:
+  main:
+    steps:
+      admin_in:
+        action: authenticate
+        backend: hsm
+        reads:
+          credential: "${credential.hsm_admin}"
+      make:
+        action: generate_key
+        backend: hsm
+        with: { algorithm: ECDSA-P256, label: ca }
+        creates: key
+      admin_out:
+        action: end_session
+        backend: hsm
+        reads:
+          credential: "${credential.hsm_admin}"
+      operator_in:
+        action: authenticate
+        backend: hsm
+        reads:
+          credential: "${credential.hsm_operator}"
+      sign:
+        action: sign_data
+        backend: hsm
+        reads:
+          key: "${artifact.key}"
+          data: "${artifact.manifest}"
+        creates: signature
+"#;
+
+        /// The steps of [`OFFICER_THEN_USER`] that end the officer's
+        /// session and log the user in.
+        const HANDOVER: &str = "      admin_out:\n        action: end_session\n        backend: \
+                                hsm\n        reads:\n          credential: \
+                                \"${credential.hsm_admin}\"\n      operator_in:\n        action: \
+                                authenticate\n        backend: hsm\n        reads:\n          \
+                                credential: \"${credential.hsm_operator}\"\n";
+
+        fn warnings(yaml: &str) -> Vec<String> {
+            resolve(yaml, None)
+                .warnings
+                .iter()
+                .map(ToString::to_string)
+                .collect()
+        }
+
+        /// The officer exports the public key it generated: reading the
+        /// public half needs no session that uses keys.
+        #[test]
+        fn the_officer_exports_a_public_key_without_using_keys() {
+            let export = replaced(
+                OFFICER_THEN_USER,
+                "      admin_out:\n",
+                "      export:\n        action: export_public\n        backend: hsm\n        \
+                 reads: \"${artifact.key}\"\n        creates: key_pub\n      admin_out:\n",
+            );
+            assert_eq!(messages(&export), Vec::<String>::new());
+        }
+
+        /// Each step runs in a session granting what it needs, and the
+        /// officer's session ends before the user's opens.
+        #[test]
+        fn a_token_follows_its_sessions_through_the_steps() {
+            assert_eq!(messages(OFFICER_THEN_USER), Vec::<String>::new());
+            assert_eq!(warnings(OFFICER_THEN_USER), Vec::<String>::new());
+
+            let no_end = replaced(
+                OFFICER_THEN_USER,
+                "      admin_out:\n        action: end_session\n        backend: hsm\n        \
+                 reads:\n          credential: \"${credential.hsm_admin}\"\n",
+                "",
+            );
+            let found = messages(&no_end);
+            assert!(
+                found.iter().any(|m| m.contains("Step 'operator_in'")
+                    && m.contains("login of step 'admin_in' is open")
+                    && m.contains("'end_session'")),
+                "{found:?}"
+            );
+
+            // The user signs, and does not generate.
+            let as_user = replaced(
+                &replaced(OFFICER_THEN_USER, HANDOVER, ""),
+                "credential: \"${credential.hsm_admin}\"",
+                "credential: \"${credential.hsm_operator}\"",
+            );
+            let found = messages(&as_user);
+            assert!(
+                found.iter().any(|m| m.contains(
+                    "Step 'make' needs a session granting \
+                                                  manage_keys"
+                ) && m.contains("'${credential.hsm_admin}'")),
+                "{found:?}"
+            );
+
+            // The officer generates, and does not sign.
+            let found = messages(&replaced(OFFICER_THEN_USER, HANDOVER, ""));
+            assert!(
+                found.iter().any(|m| m.contains(
+                    "Step 'sign' needs a session granting \
+                                                  use_keys"
+                ) && m.contains("'${credential.hsm_operator}'")),
+                "{found:?}"
+            );
+
+            // Deleting needs the officer too.
+            let deleting = replaced(
+                OFFICER_THEN_USER,
+                "        creates: signature\n",
+                "        creates: signature\n      drop:\n        action: delete_key\n        \
+                 backend: hsm\n        reads: \"${artifact.key}\"\n",
+            );
+            let found = messages(&deleting);
+            assert!(
+                found.iter().any(|m| m.contains(
+                    "Step 'drop' needs a session granting \
+                                                  manage_keys"
+                )),
+                "{found:?}"
+            );
+        }
+
+        /// A login people make out of band is not Rite's, so a login Rite
+        /// makes after it is no second login; left open past its last use,
+        /// it is warned of.
+        #[test]
+        fn a_login_out_of_band_is_followed_and_warned_of_when_left_open() {
+            let outside = replaced(
+                &replaced(
+                    OFFICER_THEN_USER,
+                    "    principal: admin\n    source: entered\n",
+                    "    principal: admin\n    source: out_of_band\n",
+                ),
+                "      admin_out:\n        action: end_session\n        backend: hsm\n        \
+                 reads:\n          credential: \"${credential.hsm_admin}\"\n",
+                "",
+            );
+            assert_eq!(messages(&outside), Vec::<String>::new());
+            let found = warnings(&outside);
+            assert!(
+                found.iter().any(|w| w.contains("'hsm_admin'")
+                    && w.contains("still open at step 'sign'")
+                    && w.contains("last use at step 'make'")),
+                "{found:?}"
+            );
+        }
+
+        /// `end_session` ends a session open on its device, on a device
+        /// where Rite can end one.
+        #[test]
+        fn a_session_is_ended_only_once_open_and_where_it_can_end() {
+            let twice = replaced(
+                OFFICER_THEN_USER,
+                "      operator_in:\n",
+                "      again:\n        action: end_session\n        backend: hsm\n        reads:\n  \
+                 \x20       credential: \"${credential.hsm_admin}\"\n      operator_in:\n",
+            );
+            let found = messages(&twice);
+            assert!(
+                found.iter().any(
+                    |m| m.contains("Step 'again' ends the session of 'hsm_admin'")
+                        && m.contains("none is open")
+                ),
+                "{found:?}"
+            );
+
+            let on_card = replaced(
+                OFFICER_THEN_USER,
+                "materials:\n",
+                "  card_pin:\n    backend: card\n    grants: [use_keys]\n    source: entered\n\
+                 materials:\n",
+            );
+            let on_card = replaced(
+                &on_card,
+                "        creates: signature\n",
+                "        creates: signature\n      pin_in:\n        action: authenticate\n        \
+                 backend: card\n        reads:\n          credential: \"${credential.card_pin}\"\n\
+                 \x20     pin_out:\n        action: end_session\n        backend: card\n        \
+                 reads:\n          credential: \"${credential.card_pin}\"\n",
+            );
+            let found = messages(&on_card);
+            assert!(
+                found.iter().any(
+                    |m| m.contains("Step 'pin_out' ends a session on backend 'card'")
+                        && m.contains("'yubikey' device keeps it")
+                ),
+                "{found:?}"
+            );
+        }
+
+        /// A token may take no label longer than its own, 32 bytes.
+        #[test]
+        fn a_long_label_on_a_token_is_warned() {
+            assert!(
+                !warnings(OFFICER_THEN_USER)
+                    .iter()
+                    .any(|w| w.contains("bytes"))
+            );
+            let long = replaced(
+                OFFICER_THEN_USER,
+                "label: ca }",
+                "label: root-ca-2026-with-a-long-descriptive-name }",
+            );
+            let found = warnings(&long);
+            assert!(
+                found.iter().any(|w| w.contains("step 'make'")
+                    && w.contains("with 41 bytes")
+                    && w.contains("32 bytes at most")),
+                "{found:?}"
+            );
+        }
+
+        /// `grants` lists each grant once; `login` is for a device with
+        /// more than one login; `principal` names someone.
+        #[test]
+        fn a_credential_declares_its_grants_login_and_principal_plainly() {
+            for (from, to, expected) in [
+                (
+                    "grants: [use_keys]",
+                    "grants: []",
+                    "'hsm_operator' declares 'grants' with no grant",
+                ),
+                (
+                    "grants: [use_keys]",
+                    "grants: [use_keys, use_keys]",
+                    "or with one twice",
+                ),
+                (
+                    "principal: operator",
+                    "principal: \"\"",
+                    "'hsm_operator' declares an empty 'principal'",
+                ),
+            ] {
+                let found = messages(&replaced(OFFICER_THEN_USER, from, to));
+                assert!(
+                    found.iter().any(|m| m.contains(expected)),
+                    "{to}: {found:?}"
+                );
+            }
+            let found = messages(&replaced(
+                OFFICER_THEN_USER,
+                "materials:\n",
+                "  card_pin:\n    backend: card\n    grants: [use_keys]\n    login: user\n    \
+                 source: entered\nmaterials:\n",
+            ));
+            assert!(
+                found
+                    .iter()
+                    .any(|m| m.contains("'card_pin' declares 'login'")
+                        && m.contains("(provider 'yubikey') has one login type")),
+                "{found:?}"
+            );
+        }
+
         /// A token makes a private key only for a logged-in user, so
         /// generating one before any login is an error naming the
         /// credential to log in with.
@@ -3127,19 +3439,19 @@ sections:
             let declared = replaced(
                 &generating,
                 "materials:\n",
-                "credentials:\n  token_pin:\n    backend: token\n    grants: user\n    source: \
-                 entered\nmaterials:\n",
+                "credentials:\n  token_pin:\n    backend: token\n    grants: [manage_keys, \
+                 use_keys]\n    source: entered\nmaterials:\n",
             );
             let found = messages(&declared);
             assert!(
                 found.iter().any(|e| e.contains("'make'")
-                    && e.contains("user login")
-                    && e.contains("'token_pin'")),
+                    && e.contains("granting manage_keys")
+                    && e.contains("'${credential.token_pin}'")),
                 "{found:?}"
             );
             let after = pin_before(&declared, "make", "token");
             assert!(
-                !messages(&after).iter().any(|e| e.contains("user login")),
+                !messages(&after).iter().any(|e| e.contains("granting")),
                 "{:?}",
                 messages(&after)
             );

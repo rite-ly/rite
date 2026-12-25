@@ -1,9 +1,8 @@
-//! Read-only PKCS#11 backend.
+//! PKCS#11 backend.
 //!
-//! A session against a module the operator names, and the questions that can
-//! be asked of it without changing anything: what token is this, what can it
-//! do, what are the attributes of a key it holds, and what is that key's
-//! public half.
+//! A session against a module the operator names: what token this is, what it
+//! can do, logging in and out as its user or its security officer, and the
+//! keys it holds (see `keys.rs` for generation, signing and deletion).
 
 use cryptoki::context::{CInitializeArgs, CInitializeFlags, Pkcs11};
 use cryptoki::mechanism::MechanismType;
@@ -13,15 +12,16 @@ use cryptoki::slot::{Slot, TokenInfo};
 use cryptoki::types::AuthPin;
 use rite_sdk::{
     Backend, BackendError, KeyId, KeySecurityAttributes, KeyStoreBackend, KeyUsages, LoginBackend,
-    LoginReport, LoginState, PinLengthBounds, Pkcs11Backend, Pkcs11Mechanism, Pkcs11TokenFlags,
-    Pkcs11TokenInfo, Presented, Sha256Digest, SignBackend, TriesLeft, backend_capabilities,
+    LoginReport, LoginState, LoginType, PinLengthBounds, Pkcs11Backend, Pkcs11Mechanism,
+    Pkcs11TokenFlags, Pkcs11TokenInfo, Presented, Sha256Digest, SignBackend, TriesLeft,
+    backend_capabilities,
 };
 use std::collections::BTreeMap;
 use std::collections::btree_map::Entry;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use crate::config::Pkcs11Config;
-use crate::error::backend_error;
+use crate::error::{backend_error, login_error};
 
 /// A logged-in or anonymous session against one PKCS#11 token.
 ///
@@ -249,14 +249,12 @@ impl Pkcs11TokenBackend {
         rite_sdk::lock_device(&self.session)
     }
 
-    /// Whether the token lists `mechanism` among those it offers.
-    pub(crate) fn offers(&self, mechanism: MechanismType) -> Result<bool, BackendError> {
-        Ok(self
-            .module
+    /// The mechanisms the token offers, in one call to the module.
+    pub(crate) fn mechanism_types(&self) -> Result<Vec<MechanismType>, BackendError> {
+        self.module
             .context
             .get_mechanism_list(self.slot)
-            .map_err(|e| backend_error("list mechanisms", &e))?
-            .contains(&mechanism))
+            .map_err(|e| backend_error("list mechanisms", &e))
     }
 }
 
@@ -582,6 +580,47 @@ impl Pkcs11Backend for Pkcs11TokenBackend {
             .map_err(|e| backend_error("list mechanisms", &e))?;
         Ok(mechanisms.into_iter().map(mechanism_name).collect())
     }
+}
+
+impl LoginBackend for Pkcs11TokenBackend {
+    fn login_state(&mut self, login: LoginType) -> Result<LoginState, BackendError> {
+        login_state(&self.token_info()?, login)
+    }
+
+    fn login(
+        &mut self,
+        login: LoginType,
+        presented: Presented<'_>,
+    ) -> Result<LoginReport, BackendError> {
+        let pin = match presented {
+            Presented::Secret(pin) => Some(AuthPin::from(
+                std::str::from_utf8(pin)
+                    .map_err(|_| BackendError::InvalidData("PIN is not valid UTF-8".to_string()))?
+                    .to_string(),
+            )),
+            // A null PIN sends the token to its own path, a PIN pad or a PED,
+            // which only a token that reports one has.
+            Presented::OnDevice => {
+                let flags = self.token_info()?.flags;
+                if !flags.contains(Pkcs11TokenFlags::PROTECTED_AUTHENTICATION_PATH) {
+                    return Err(BackendError::UnsupportedOperation(
+                        "the token has no PIN pad or other path of its own to ask for the \
+                         credential; declare it 'source: entered'"
+                            .to_string(),
+                    ));
+                }
+                None
+            }
+        };
+        let user_type = match login {
+            LoginType::User => UserType::User,
+            LoginType::SecurityOfficer => UserType::So,
+        };
+        self.session()?
+            .login(user_type, pin.as_ref())
+            .map_err(|e| login_error(&e))?;
+        Ok(LoginReport::default())
+    }
 
     fn logout(&mut self) -> Result<(), BackendError> {
         match self.session()?.logout() {
@@ -595,43 +634,38 @@ impl Pkcs11Backend for Pkcs11TokenBackend {
     }
 }
 
-impl LoginBackend for Pkcs11TokenBackend {
-    fn login_state(&mut self) -> Result<LoginState, BackendError> {
-        login_state(&self.token_info()?)
-    }
-
-    fn login(&mut self, presented: Presented<'_>) -> Result<LoginReport, BackendError> {
-        let pin = match presented {
-            Presented::Secret(pin) => Some(AuthPin::from(
-                std::str::from_utf8(pin)
-                    .map_err(|_| BackendError::InvalidData("PIN is not valid UTF-8".to_string()))?
-                    .to_string(),
-            )),
-            // A null PIN sends the token to its own path, a PIN pad or a PED.
-            Presented::OnDevice => None,
-        };
-        self.session()?
-            .login(UserType::User, pin.as_ref())
-            .map_err(|e| backend_error("login", &e))?;
-        Ok(LoginReport::default())
-    }
-}
-
-/// What the token's flags say of its user PIN.
+/// What the token's flags say of the PIN of `login`.
 ///
 /// PKCS#11 gives no count of tries. A final try is one, and a low count is
-/// all the token says after a wrong entry.
-fn login_state(info: &Pkcs11TokenInfo) -> Result<LoginState, BackendError> {
+/// all the token says after a wrong entry. Only the user PIN can be missing:
+/// the security officer's is set when the token is initialized.
+fn login_state(info: &Pkcs11TokenInfo, login: LoginType) -> Result<LoginState, BackendError> {
     let flags = info.flags;
-    if !flags.contains(Pkcs11TokenFlags::USER_PIN_INITIALIZED) {
-        return Err(BackendError::UserPinNotInitialized);
-    }
-    if flags.contains(Pkcs11TokenFlags::USER_PIN_LOCKED) {
+    let [locked, final_try, count_low, to_be_changed] = match login {
+        LoginType::User => {
+            if !flags.contains(Pkcs11TokenFlags::USER_PIN_INITIALIZED) {
+                return Err(BackendError::UserPinNotInitialized);
+            }
+            [
+                Pkcs11TokenFlags::USER_PIN_LOCKED,
+                Pkcs11TokenFlags::USER_PIN_FINAL_TRY,
+                Pkcs11TokenFlags::USER_PIN_COUNT_LOW,
+                Pkcs11TokenFlags::USER_PIN_TO_BE_CHANGED,
+            ]
+        }
+        LoginType::SecurityOfficer => [
+            Pkcs11TokenFlags::SO_PIN_LOCKED,
+            Pkcs11TokenFlags::SO_PIN_FINAL_TRY,
+            Pkcs11TokenFlags::SO_PIN_COUNT_LOW,
+            Pkcs11TokenFlags::SO_PIN_TO_BE_CHANGED,
+        ],
+    };
+    if flags.contains(locked) {
         return Err(BackendError::PinBlocked);
     }
-    let tries = if flags.contains(Pkcs11TokenFlags::USER_PIN_FINAL_TRY) {
+    let tries = if flags.contains(final_try) {
         TriesLeft::Exactly(1)
-    } else if flags.contains(Pkcs11TokenFlags::USER_PIN_COUNT_LOW) {
+    } else if flags.contains(count_low) {
         TriesLeft::Low
     } else {
         TriesLeft::Unknown
@@ -639,7 +673,7 @@ fn login_state(info: &Pkcs11TokenInfo) -> Result<LoginState, BackendError> {
     Ok(LoginState {
         pin_length: info.pin_length,
         tries,
-        must_change: flags.contains(Pkcs11TokenFlags::USER_PIN_TO_BE_CHANGED),
+        must_change: flags.contains(to_be_changed),
     })
 }
 
@@ -781,6 +815,17 @@ fn token_info(info: &TokenInfo) -> Pkcs11TokenInfo {
         Pkcs11TokenFlags::USER_PIN_TO_BE_CHANGED,
         info.user_pin_to_be_changed(),
     );
+    flags.set(Pkcs11TokenFlags::SO_PIN_COUNT_LOW, info.so_pin_count_low());
+    flags.set(Pkcs11TokenFlags::SO_PIN_FINAL_TRY, info.so_pin_final_try());
+    flags.set(Pkcs11TokenFlags::SO_PIN_LOCKED, info.so_pin_locked());
+    flags.set(
+        Pkcs11TokenFlags::SO_PIN_TO_BE_CHANGED,
+        info.so_pin_to_be_changed(),
+    );
+    flags.set(
+        Pkcs11TokenFlags::PROTECTED_AUTHENTICATION_PATH,
+        info.protected_authentication_path(),
+    );
 
     Pkcs11TokenInfo {
         label: info.label().trim().to_string(),
@@ -845,7 +890,8 @@ mod tests {
     /// and a token that says neither is not read as having many.
     #[test]
     fn the_pin_flags_say_how_many_tries_are_left() {
-        let tries = |flags| login_state(&token_with(flags)).map(|state| state.tries);
+        let tries =
+            |flags| login_state(&token_with(flags), LoginType::User).map(|state| state.tries);
         assert_eq!(
             tries(Pkcs11TokenFlags::empty()).ok(),
             Some(TriesLeft::Unknown)
@@ -858,8 +904,11 @@ mod tests {
             tries(Pkcs11TokenFlags::USER_PIN_COUNT_LOW | Pkcs11TokenFlags::USER_PIN_FINAL_TRY).ok(),
             Some(TriesLeft::Exactly(1))
         );
-        let state = login_state(&token_with(Pkcs11TokenFlags::USER_PIN_TO_BE_CHANGED))
-            .expect("a PIN to change still logs in");
+        let state = login_state(
+            &token_with(Pkcs11TokenFlags::USER_PIN_TO_BE_CHANGED),
+            LoginType::User,
+        )
+        .expect("a PIN to change still logs in");
         assert!(state.must_change);
         assert_eq!(state.pin_length, PinLengthBounds::new(4, 255));
     }
@@ -869,15 +918,47 @@ mod tests {
     #[test]
     fn a_locked_or_missing_pin_is_refused_before_the_prompt() {
         assert!(matches!(
-            login_state(&token_with(Pkcs11TokenFlags::USER_PIN_LOCKED)),
+            login_state(
+                &token_with(Pkcs11TokenFlags::USER_PIN_LOCKED),
+                LoginType::User
+            ),
             Err(BackendError::PinBlocked)
         ));
         let mut token = token_with(Pkcs11TokenFlags::empty());
         token.flags = Pkcs11TokenFlags::TOKEN_INITIALIZED;
         assert!(matches!(
-            login_state(&token),
+            login_state(&token, LoginType::User),
             Err(BackendError::UserPinNotInitialized)
         ));
+    }
+
+    /// The security officer's PIN has flags of its own, and a token with no
+    /// user PIN yet still lets the security officer in: setting it is the
+    /// officer's job.
+    #[test]
+    fn the_security_officer_reads_its_own_flags() {
+        let so = |flags| login_state(&token_with(flags), LoginType::SecurityOfficer);
+        assert_eq!(
+            so(Pkcs11TokenFlags::USER_PIN_FINAL_TRY)
+                .map(|state| state.tries)
+                .ok(),
+            Some(TriesLeft::Unknown)
+        );
+        assert_eq!(
+            so(Pkcs11TokenFlags::SO_PIN_FINAL_TRY)
+                .map(|state| state.tries)
+                .ok(),
+            Some(TriesLeft::Exactly(1))
+        );
+        assert!(matches!(
+            so(Pkcs11TokenFlags::SO_PIN_LOCKED),
+            Err(BackendError::PinBlocked)
+        ));
+        assert!(so(Pkcs11TokenFlags::USER_PIN_LOCKED).is_ok());
+        assert!(so(Pkcs11TokenFlags::SO_PIN_TO_BE_CHANGED).is_ok_and(|state| state.must_change));
+        let mut token = token_with(Pkcs11TokenFlags::empty());
+        token.flags = Pkcs11TokenFlags::TOKEN_INITIALIZED;
+        assert!(login_state(&token, LoginType::SecurityOfficer).is_ok());
     }
 
     /// A vendor mechanism has no name to give, and its value identifies it.

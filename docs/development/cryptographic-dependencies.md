@@ -92,7 +92,7 @@ module the operator loads at run time, and Rite links none of those modules.
 
 The consequence is that a claim about what a token does cannot be settled by
 reading Rite's source. `crates/rite-pkcs11/tests/token_questions.rs` asks a
-real token instead, under `#[ignore]` and `SOFTHSM2_MODULE`, and CI runs it
+real token instead, under `#[ignore]` and `RITE_TOKEN_MODULE`, and CI runs it
 against SoftHSM. SoftHSM answers for the specification rather than for any
 particular vendor; where a device differs, it differs from that baseline.
 

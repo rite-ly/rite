@@ -84,6 +84,18 @@ pub(crate) fn backend_error(operation: &str, error: &Error) -> BackendError {
     }
 }
 
+/// The [`BackendError`] for `error`, raised by `C_Login`.
+///
+/// Rite sends only `CKU_SO` and `CKU_USER`, which every token has, so
+/// `CKR_USER_TYPE_INVALID` in answer is a refused credential: a module may
+/// report a wrong passphrase so. It is a failed login, entered again.
+pub(crate) fn login_error(error: &Error) -> BackendError {
+    match error {
+        Error::Pkcs11(RvError::UserTypeInvalid, _) => BackendError::PinFailed(None),
+        other => backend_error("login", other),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -101,6 +113,22 @@ mod tests {
         let error = from(RvError::UserAlreadyLoggedIn);
         assert!(matches!(error, BackendError::AlreadyLoggedIn), "{error:?}");
         assert_eq!(error.retriability(), Retriability::Fatal);
+    }
+
+    /// A module may answer a wrong passphrase with `CKR_USER_TYPE_INVALID`
+    /// at login, which is then entered again; elsewhere the code is not a
+    /// login's and stays fatal.
+    #[test]
+    fn an_invalid_user_type_at_login_is_a_wrong_pin() {
+        let error = login_error(&Error::Pkcs11(RvError::UserTypeInvalid, Function::Login));
+        assert!(matches!(error, BackendError::PinFailed(None)), "{error:?}");
+        assert_eq!(error.retriability(), Retriability::Transient);
+        let error = login_error(&Error::Pkcs11(RvError::PinIncorrect, Function::Login));
+        assert!(matches!(error, BackendError::PinFailed(None)), "{error:?}");
+        assert!(matches!(
+            from(RvError::UserTypeInvalid),
+            BackendError::Other(_)
+        ));
     }
 
     /// A wrong PIN may be entered again, including one the token refused for

@@ -390,8 +390,8 @@ evidence:
   was initialized, not the backend's name in the ceremony. With neither, the module must
   present exactly one initialized token.
 
-The tests that need a token are `#[ignore]`d and read `RITE_TOKEN_MODULE`. CI runs
-them against SoftHSM; locally:
+The tests that need a token are `#[ignore]`d. They read `RITE_TOKEN_MODULE`, and fail
+without it. CI runs them against SoftHSM; locally:
 
 ```sh
 mkdir -p /tmp/softhsm/tokens
@@ -402,7 +402,7 @@ RITE_TOKEN_MODULE=/opt/homebrew/lib/softhsm/libsofthsm2.so \
     cargo test -p rite-pkcs11 -- --ignored --test-threads=1
 ```
 
-The `rite-pkcs11` tests call the backend directly. `crates/rite/tests/hardware_pkcs11.rs`
+The `rite-pkcs11` tests call the backend directly. `crates/rite/tests/pkcs11_softhsm.rs`
 runs whole ceremonies on the same token, through the runtime and the actions. It runs
 the root CA example, then a ceremony that signs with a key an earlier one generated.
 OpenSSL checks the certificates and signatures. Each run deletes its keys. It writes no
@@ -410,8 +410,11 @@ transcript, so `rite verify` is not part of it:
 
 ```sh
 RITE_TOKEN_MODULE=/opt/homebrew/lib/softhsm/libsofthsm2.so cargo test -p rite \
-    --features pkcs11 --test hardware_pkcs11 -- --ignored --test-threads=1
+    --features pkcs11 --test pkcs11_softhsm -- --ignored --test-threads=1
 ```
+
+`crates/rite/tests/pkcs11_nethsm.rs` runs the NetHSM example, where the Administrator
+generates the keys and the Operator signs. CI runs it against a NetHSM container.
 
 ## Operations left unimplemented
 

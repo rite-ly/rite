@@ -286,7 +286,7 @@ jobs:
       # from the manifest fails instead of being built from source, and the
       # action is not given the job's token.
       - name: Install mdBook
-        uses: taiki-e/install-action@6b1983e84476c97f6b18dcdbcd440e2c7b9cb579 # v2.91.0
+        uses: taiki-e/install-action@22bcfa50df7492e061fabef284e558f934ac863e # v2.91.9
         with:
           tool: mdbook
           fallback: none

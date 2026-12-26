@@ -838,7 +838,7 @@ sections:
 
     assert!(
         rite_stdlib::default_registry()
-            .unsupported_step_params(&resolved.execution_plan)
+            .unsupported_step_params(&resolved, false)
             .is_empty(),
     );
 }

@@ -10,7 +10,7 @@ as two opt-in crates and a set of ceremony actions in `rite-stdlib`.
 |----------------|-----------------|-----------------------------------------------------------------------------|
 | `rite-piv`     | `piv`           | `KeyStore`, `Sign`, `KeyAgreement`, `KeyDecrypt`, `CertStore`, `Login`, `Piv` |
 | `rite-yubikey` | `yubikey`       | the above plus `Attest` and `Yubikey`                                       |
-| `rite-pkcs11`  | `pkcs11`        | `KeyStore`, `Sign`, `Login`, `Pkcs11`                                       |
+| `rite-pkcs11`  | `pkcs11`        | `KeyStore`, `Sign`, `KeyTransport`, `KeyAgreement`, `KeyDecapsulation`, `KeyDecrypt`, `Random`, `Login`, `Pkcs11` |
 
 `Provider::capabilities` in `rite-sdk` holds this list, and `rite check` reads it:
 a step whose action needs a capability its backend's provider lacks is refused
@@ -166,8 +166,8 @@ a card that reports a version older than 5.7 is refused with
   ciphertext the key does not decrypt, and returns the decoding failure's
   `InvalidData`, so the runtime does not offer a retry.
 
-A device that implements OAEP itself, such as a PKCS#11 token with
-`CKM_RSA_PKCS_OAEP`, can implement the same trait without host-side decoding.
+A PKCS#11 token with `CKM_RSA_PKCS_OAEP` decodes OAEP itself, so `rite-pkcs11`
+implements the same trait without host-side decoding.
 
 A ceremony selects a backend by its provider:
 
@@ -370,8 +370,9 @@ entered credential of its backend that grants `use_keys`. A management-key
 
 `rite-pkcs11` (provider `pkcs11`, Cargo feature `pkcs11`) reaches a token through
 the vendor's PKCS#11 module, loaded at run time. A user logs in with
-`authenticate`. The token generates, signs with, and deletes EC P-256, EC P-384,
-RSA-2048 and RSA-4096 keys, and reports their attributes (`Pkcs11Backend`). The feature is off by default and out
+`authenticate`. The token generates, wraps, unwraps, signs with, decrypts with,
+and deletes keys of the algorithms it supports. It also supplies random bytes and
+reports key attributes (`Pkcs11Backend`). The feature is off by default and out
 of the release builds: a static musl binary cannot load a library at run time.
 
 The module path belongs to the machine, so it is not part of the ceremony's
@@ -402,7 +403,9 @@ RITE_TOKEN_MODULE=/opt/homebrew/lib/softhsm/libsofthsm2.so \
     cargo test -p rite-pkcs11 -- --ignored --test-threads=1
 ```
 
-The `rite-pkcs11` tests call the backend directly. `crates/rite/tests/pkcs11_softhsm.rs`
+The `rite-pkcs11` tests call the backend directly. `tests/interop.rs` checks the token's keys,
+wrapped keys and decryption against OpenSSL. Where a token lacks a mechanism, the test
+expects the error that names it. `crates/rite/tests/pkcs11_softhsm.rs`
 runs whole ceremonies on the same token, through the runtime and the actions. It runs
 the root CA example, then a ceremony that signs with a key an earlier one generated.
 OpenSSL checks the certificates and signatures. Each run deletes its keys. It writes no
@@ -414,7 +417,8 @@ RITE_TOKEN_MODULE=/opt/homebrew/lib/softhsm/libsofthsm2.so cargo test -p rite \
 ```
 
 `crates/rite/tests/pkcs11_nethsm.rs` runs the NetHSM example, where the Administrator
-generates the keys and the Operator signs. CI runs it against a NetHSM container.
+generates the keys and the Operator signs. A second ceremony signs with Ed25519, decrypts
+with an RSA key and splits a secret. CI runs it against a NetHSM container.
 
 `crates/rite/tests/pkcs11_bouncyhsm.rs` logs in with `source: on_device`, on a token that
 asks for the PIN on its own PIN pad. [BouncyHsm](https://github.com/harrison314/BouncyHsm)

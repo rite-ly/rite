@@ -1,0 +1,70 @@
+version: "0.3"
+name: Post-quantum keys
+backends:
+  hsm:
+    provider: pkcs11
+    module: "MODULE"
+    token_label: TOKEN
+credentials:
+  pin:
+    backend: hsm
+    grants: [manage_keys, use_keys]
+    source: on_device
+materials:
+  data:
+    type: bytes
+    path: data.txt
+roles:
+  officer:
+    name: Officer
+sections:
+  main:
+    role: ${role.officer}
+    steps:
+      unlock:
+        action: authenticate
+        backend: hsm
+        reads:
+          credential: ${credential.pin}
+      make_signer:
+        action: generate_key
+        backend: hsm
+        with:
+          algorithm: ML-DSA-65
+          label: ml-dsa-RUN
+        creates: signer
+      make_reader:
+        action: generate_key
+        backend: hsm
+        with:
+          algorithm: ML-KEM-768
+          label: ml-kem-RUN
+          policy:
+            usages: [decapsulate]
+        creates: reader
+      export_signer:
+        action: export_public
+        backend: hsm
+        reads: ${artifact.signer}
+        creates: signer_public
+      export_reader:
+        action: export_public
+        backend: hsm
+        reads: ${artifact.reader}
+        creates: reader_public
+      sign:
+        action: sign_data
+        backend: hsm
+        reads:
+          key: ${artifact.signer}
+          data: ${artifact.data}
+        creates: signature
+      delete_signer:
+        action: delete_key
+        backend: hsm
+        reads: ${artifact.signer}
+      lock:
+        action: end_session
+        backend: hsm
+        reads:
+          credential: ${credential.pin}

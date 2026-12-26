@@ -6,22 +6,24 @@
 
 use cryptoki::context::{CInitializeArgs, CInitializeFlags, Pkcs11};
 use cryptoki::mechanism::MechanismType;
-use cryptoki::object::{Attribute, AttributeType, ObjectClass, ObjectHandle};
+use cryptoki::object::{Attribute, AttributeType, KeyType, ObjectClass, ObjectHandle};
 use cryptoki::session::{Session, UserType};
 use cryptoki::slot::{Slot, TokenInfo};
 use cryptoki::types::AuthPin;
 use rite_sdk::{
-    Backend, BackendError, KeyId, KeySecurityAttributes, KeyStoreBackend, KeyUsages, LoginBackend,
+    Backend, BackendError, KemBackend, KeyAgreementBackend, KeyDecryptBackend, KeyId,
+    KeySecurityAttributes, KeyStoreBackend, KeyTransportBackend, KeyUsages, LoginBackend,
     LoginReport, LoginState, LoginType, PinLengthBounds, Pkcs11Backend, Pkcs11Mechanism,
-    Pkcs11TokenFlags, Pkcs11TokenInfo, Presented, Sha256Digest, SignBackend, TriesLeft,
-    backend_capabilities,
+    Pkcs11TokenFlags, Pkcs11TokenInfo, Presented, RandomBackend, Sha256Digest, SignBackend,
+    TriesLeft, backend_capabilities,
 };
 use std::collections::BTreeMap;
 use std::collections::btree_map::Entry;
-use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::sync::{Mutex, MutexGuard, OnceLock, PoisonError};
 
 use crate::config::Pkcs11Config;
 use crate::error::{backend_error, login_error};
+use crate::objects::the_key;
 
 /// A logged-in or anonymous session against one PKCS#11 token.
 ///
@@ -34,6 +36,10 @@ pub struct Pkcs11TokenBackend {
     name: String,
     slot: Slot,
     session: Mutex<Session>,
+    /// What the token offers, read once: a token does not change it.
+    mechanisms: OnceLock<Vec<MechanismType>>,
+    /// Set once the token has shown that its padded key wrap is RFC 5649.
+    padded_wrap_checked: OnceLock<()>,
     /// The token's identity, fixed when the backend opened it. Its state
     /// changes, so `token_info` reads the token again.
     fingerprint: String,
@@ -239,6 +245,8 @@ impl Pkcs11TokenBackend {
             name: name.to_string(),
             slot,
             session: Mutex::new(session),
+            mechanisms: OnceLock::new(),
+            padded_wrap_checked: OnceLock::new(),
             fingerprint: fingerprint(&token, hardware_slot, &module.digest),
             module,
         })
@@ -249,12 +257,52 @@ impl Pkcs11TokenBackend {
         rite_sdk::lock_device(&self.session)
     }
 
-    /// The mechanisms the token offers, in one call to the module.
-    pub(crate) fn mechanism_types(&self) -> Result<Vec<MechanismType>, BackendError> {
-        self.module
+    /// Another session on the token, closed when dropped. Read-only, which a
+    /// write-protected token takes too.
+    pub(crate) fn open_session(&self) -> Result<Session, cryptoki::error::Error> {
+        self.module.context.open_ro_session(self.slot)
+    }
+
+    /// The mechanisms the token offers.
+    pub(crate) fn mechanism_types(&self) -> Result<&[MechanismType], BackendError> {
+        if let Some(offered) = self.mechanisms.get() {
+            return Ok(offered);
+        }
+        let offered = self
+            .module
             .context
             .get_mechanism_list(self.slot)
-            .map_err(|e| backend_error("list mechanisms", &e))
+            .map_err(|e| backend_error("list mechanisms", &e))?;
+        Ok(self.mechanisms.get_or_init(|| offered))
+    }
+
+    /// Run `check` until it has passed once: whether the token's padded key
+    /// wrap is RFC 5649. A failure is not kept, since a login can cure it.
+    pub(crate) fn padded_wrap_checked(
+        &self,
+        check: impl FnOnce() -> Result<(), BackendError>,
+    ) -> Result<(), BackendError> {
+        if self.padded_wrap_checked.get().is_none() {
+            check()?;
+            self.padded_wrap_checked.get_or_init(|| ());
+        }
+        Ok(())
+    }
+
+    /// Refuse an operation whose mechanism the token does not offer, by name:
+    /// what a token answers itself is a bare `CKR_MECHANISM_INVALID`.
+    /// `purpose` completes "which Rite needs to".
+    pub(crate) fn require_mechanism(
+        &self,
+        mechanism: MechanismType,
+        purpose: &str,
+    ) -> Result<(), BackendError> {
+        if self.mechanism_types()?.contains(&mechanism) {
+            return Ok(());
+        }
+        Err(BackendError::UnsupportedAlgorithm(format!(
+            "the token does not offer {mechanism}, which Rite needs to {purpose}"
+        )))
     }
 }
 
@@ -329,7 +377,8 @@ pub(crate) fn read_key_attributes(
     let query: Vec<AttributeType> = wanted
         .iter()
         .copied()
-        .chain(class.usage_attributes())
+        .chain(class.usage_attributes().map(|(attribute, _, _)| attribute))
+        .chain([AttributeType::KeyType])
         .collect();
     // `get_attributes` leaves out an attribute the token did not return, so
     // what comes back is what the token reported.
@@ -348,14 +397,38 @@ pub(crate) fn read_key_attributes(
             None => {}
         }
     }
+    if class != KeyClass::Public {
+        let kem = attributes
+            .iter()
+            .any(|attribute| matches!(attribute, Attribute::KeyType(KeyType::ML_KEM)));
+        // No other type of key decapsulates, and a token older than PKCS#11
+        // 3.2 does not know the attribute.
+        match kem.then(|| decapsulates(session, handle)) {
+            Some(Some(true)) => report.permitted |= KeyUsages::DECAPSULATE,
+            Some(None) => {}
+            Some(Some(false)) | None => report.refused |= KeyUsages::DECAPSULATE,
+        }
+    }
     report.attributes = attributes;
     Ok(report)
+}
+
+/// `CKA_DECAPSULATE` of an ML-KEM private key, when the token reports it.
+fn decapsulates(session: &Session, handle: ObjectHandle) -> Option<bool> {
+    session
+        .get_attributes(handle, &[AttributeType::Decapsulate])
+        .ok()?
+        .into_iter()
+        .find_map(|attribute| match attribute {
+            Attribute::Decapsulate(set) => Some(set),
+            _ => None,
+        })
 }
 
 /// What the public half of the private key labelled `key_id`, with the
 /// `CKA_ID` `id`, reports, or `None` when the token holds no public object
 /// for it.
-fn public_half(
+fn public_half_report(
     session: &Session,
     key_id: &KeyId,
     id: Option<&[u8]>,
@@ -364,6 +437,17 @@ fn public_half(
         return Ok(None);
     };
     read_key_attributes(session, public, KeyClass::Public, &[]).map(Some)
+}
+
+/// The public object of the pair whose private key is `private`, labelled
+/// `key_id`: the one with the same label and `CKA_ID`.
+pub(crate) fn public_object(
+    session: &Session,
+    key_id: &KeyId,
+    private: ObjectHandle,
+) -> Result<Option<ObjectHandle>, BackendError> {
+    let id = object_id(session, private);
+    find_key(session, key_id, KeyClass::Public, id.as_deref())
 }
 
 /// The `CKA_ID` of `handle`, when the token holds a non-empty one.
@@ -377,15 +461,27 @@ pub(crate) fn object_id(session: &Session, handle: ObjectHandle) -> Option<Vec<u
         })
 }
 
-/// Each usage attribute, with the usage it grants.
-const USAGE_ATTRIBUTES: [(AttributeType, KeyUsages); 7] = [
-    (AttributeType::Sign, KeyUsages::SIGN),
-    (AttributeType::Verify, KeyUsages::VERIFY),
-    (AttributeType::Encrypt, KeyUsages::ENCRYPT),
-    (AttributeType::Decrypt, KeyUsages::DECRYPT),
-    (AttributeType::Wrap, KeyUsages::WRAP),
-    (AttributeType::Unwrap, KeyUsages::UNWRAP),
-    (AttributeType::Derive, KeyUsages::DERIVE),
+/// A usage attribute: its type, the usage it grants, and how it is written.
+type UsageAttribute = (AttributeType, KeyUsages, fn(bool) -> Attribute);
+
+/// The usage attributes. `CKA_DECAPSULATE` is not among them: only an ML-KEM
+/// key has it, on a token of PKCS#11 3.2.
+const USAGE_ATTRIBUTES: [UsageAttribute; 7] = [
+    (AttributeType::Sign, KeyUsages::SIGN, Attribute::Sign),
+    (AttributeType::Verify, KeyUsages::VERIFY, Attribute::Verify),
+    (
+        AttributeType::Encrypt,
+        KeyUsages::ENCRYPT,
+        Attribute::Encrypt,
+    ),
+    (
+        AttributeType::Decrypt,
+        KeyUsages::DECRYPT,
+        Attribute::Decrypt,
+    ),
+    (AttributeType::Wrap, KeyUsages::WRAP, Attribute::Wrap),
+    (AttributeType::Unwrap, KeyUsages::UNWRAP, Attribute::Unwrap),
+    (AttributeType::Derive, KeyUsages::DERIVE, Attribute::Derive),
 ];
 
 /// A usage attribute's value and the usage it grants, or `None` for any
@@ -446,11 +542,10 @@ impl KeyClass {
     }
 
     /// The attributes that hold [`usages`](Self::usages).
-    fn usage_attributes(self) -> impl Iterator<Item = AttributeType> {
+    pub(crate) fn usage_attributes(self) -> impl Iterator<Item = UsageAttribute> {
         USAGE_ATTRIBUTES
             .into_iter()
-            .filter(move |(_, usage)| self.usages().contains(*usage))
-            .map(|(attribute, _)| attribute)
+            .filter(move |(_, usage, _)| self.usages().contains(*usage))
     }
 }
 
@@ -463,6 +558,10 @@ impl Backend for Pkcs11TokenBackend {
         "pkcs11"
     }
 
+    fn wraps_on_device(&self) -> bool {
+        true
+    }
+
     fn fingerprint(&self) -> String {
         self.fingerprint.clone()
     }
@@ -472,10 +571,20 @@ impl Backend for Pkcs11TokenBackend {
         as_pkcs11_mut: Pkcs11Backend,
         /// Logs in as the token's user.
         as_login_mut: LoginBackend,
-        /// Generates, lists and destroys key pairs on the token.
+        /// Generates, imports, lists and destroys keys on the token.
         as_keystore_mut: KeyStoreBackend,
         /// Signs with a private key on the token.
         as_sign_mut: SignBackend,
+        /// Wraps and unwraps keys, and protects data keys.
+        as_transport_mut: KeyTransportBackend,
+        /// Decrypts a data key encrypted to an RSA key on the token.
+        as_key_decrypt_mut: KeyDecryptBackend,
+        /// Agrees a secret with an EC key on the token.
+        as_agreement_mut: KeyAgreementBackend,
+        /// Recovers a secret encapsulated to an ML-KEM key on the token.
+        as_kem_mut: KemBackend,
+        /// Draws from the token's random number generator.
+        as_random_mut: RandomBackend,
     );
 }
 
@@ -497,23 +606,7 @@ impl Pkcs11Backend for Pkcs11TokenBackend {
         // objects it reads.
         let session = self.session()?;
 
-        // The label names a private key or a secret key. Both classes are
-        // looked up, so a label on one of each is refused rather than
-        // resolved by the order of the lookups.
-        let private = find_key(&session, key_id, KeyClass::Private, None)?;
-        let secret = find_key(&session, key_id, KeyClass::Secret, None)?;
-        let (handle, class) = match (private, secret) {
-            (Some(handle), None) => (handle, KeyClass::Private),
-            (None, Some(handle)) => (handle, KeyClass::Secret),
-            (None, None) => return Err(BackendError::KeyNotFound(key_id.as_str().to_string())),
-            (Some(_), Some(_)) => {
-                return Err(BackendError::AmbiguousKey(format!(
-                    "a private key and a secret key are both labelled '{}'",
-                    key_id.as_str()
-                )));
-            }
-        };
-
+        let (handle, class) = the_key(&session, key_id)?;
         let key = read_key_attributes(
             &session,
             handle,
@@ -548,7 +641,7 @@ impl Pkcs11Backend for Pkcs11TokenBackend {
         // private key's own record does not depend on them. A token that is
         // gone is the answer, as everywhere.
         if class == KeyClass::Private {
-            match public_half(&session, key_id, id.as_deref()) {
+            match public_half_report(&session, key_id, id.as_deref()) {
                 Ok(Some(public)) => {
                     record.usages |= public.permitted;
                     record.refused_usages |= public.refused;

@@ -165,6 +165,59 @@ impl PublicKeyDer {
         Self::new(der)
     }
 
+    /// The public key of `algorithm` whose `subjectPublicKey` is `key`, for the
+    /// algorithms whose identifier alone names the key: Ed25519 (RFC 8410),
+    /// ML-DSA (RFC 9881) and ML-KEM (RFC 9935). It is what a device that
+    /// reports a bare key gives, such as PKCS#11 `CKA_VALUE`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`BackendError::InvalidKeyFormat`] when `key` is not the
+    /// algorithm's length, and [`BackendError::UnsupportedAlgorithm`] for an
+    /// algorithm with parameters or a structure of its own, which
+    /// [`from_ec_point`](Self::from_ec_point) and [`from_rsa`](Self::from_rsa)
+    /// build.
+    pub fn from_raw(algorithm: KeyAlgorithm, key: &[u8]) -> Result<Self, BackendError> {
+        let (oid, length) = match algorithm {
+            KeyAlgorithm::Ed25519 => (ID_ED_25519, 32),
+            KeyAlgorithm::MlDsa44 => (ID_ML_DSA_44, 1312),
+            KeyAlgorithm::MlDsa65 => (ID_ML_DSA_65, 1952),
+            KeyAlgorithm::MlDsa87 => (ID_ML_DSA_87, 2592),
+            KeyAlgorithm::MlKem512 => (ID_ALG_ML_KEM_512, 800),
+            KeyAlgorithm::MlKem768 => (ID_ALG_ML_KEM_768, 1184),
+            KeyAlgorithm::MlKem1024 => (ID_ALG_ML_KEM_1024, 1568),
+            KeyAlgorithm::Rsa2048
+            | KeyAlgorithm::Rsa4096
+            | KeyAlgorithm::EcdsaP256
+            | KeyAlgorithm::EcdsaP384
+            | KeyAlgorithm::Aes128
+            | KeyAlgorithm::Aes256 => {
+                return Err(BackendError::UnsupportedAlgorithm(format!(
+                    "{algorithm} has no public key that is bare bytes"
+                )));
+            }
+        };
+        if key.len() != length {
+            return Err(BackendError::InvalidKeyFormat(format!(
+                "an {algorithm} public key is {length} bytes, and this one is {}",
+                key.len()
+            )));
+        }
+        let invalid = |e: x509_cert::der::Error| {
+            BackendError::InvalidKeyFormat(format!("{algorithm} key cannot be encoded: {e}"))
+        };
+        let der = SubjectPublicKeyInfoRef {
+            algorithm: AlgorithmIdentifierRef {
+                oid,
+                parameters: None,
+            },
+            subject_public_key: BitStringRef::from_bytes(key).map_err(invalid)?,
+        }
+        .to_der()
+        .map_err(invalid)?;
+        Self::new(der)
+    }
+
     /// Read a public key out of whatever a ceremony hands over.
     ///
     /// Accepts the four shapes a signer's key arrives in: SPKI DER, SPKI PEM,
@@ -291,6 +344,42 @@ impl PublicKeyDer {
             return None;
         }
         rsa_modulus_bits(spki.subject_public_key.as_bytes()?).ok()
+    }
+
+    /// The modulus and public exponent of an RSA key, unsigned big-endian with
+    /// no leading zero: what a device takes to hold the key, such as PKCS#11
+    /// `CKA_MODULUS` and `CKA_PUBLIC_EXPONENT`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`BackendError::UnsupportedAlgorithm`] for another key type,
+    /// and [`BackendError::InvalidKeyFormat`] when the numbers cannot be read.
+    pub fn rsa_numbers(&self) -> Result<(Vec<u8>, Vec<u8>), BackendError> {
+        let unreadable =
+            |e: x509_cert::der::Error| BackendError::InvalidKeyFormat(format!("RSA key: {e}"));
+        let spki = SubjectPublicKeyInfoRef::from_der(&self.0).map_err(unreadable)?;
+        if spki.algorithm.oid != RSA_ENCRYPTION {
+            return Err(BackendError::UnsupportedAlgorithm(format!(
+                "{} is not an RSA key",
+                named(spki.algorithm.oid)
+            )));
+        }
+        let key = spki.subject_public_key.as_bytes().ok_or_else(|| {
+            BackendError::InvalidKeyFormat(
+                "RSA public key is not a whole number of bytes".to_string(),
+            )
+        })?;
+        SliceReader::new(key)
+            .map_err(unreadable)?
+            .sequence(|body| {
+                let modulus: UintRef<'_> = body.decode()?;
+                let exponent: UintRef<'_> = body.decode()?;
+                Ok::<_, x509_cert::der::Error>((
+                    modulus.as_bytes().to_vec(),
+                    exponent.as_bytes().to_vec(),
+                ))
+            })
+            .map_err(unreadable)
     }
 
     /// The key algorithm, read from the key's own structure.
@@ -1260,21 +1349,36 @@ mod tests {
     #[test]
     fn an_rsa_key_rebuilt_from_its_numbers_is_the_same_key() {
         let key = PublicKeyDer::new(vectors::RSA_2048.to_vec()).unwrap();
-        let spki = SubjectPublicKeyInfoRef::from_der(key.as_bytes()).unwrap();
-        let mut reader = SliceReader::new(spki.subject_public_key.as_bytes().unwrap()).unwrap();
-        let (modulus, exponent) = reader
-            .sequence(|body| {
-                let modulus: UintRef<'_> = body.decode()?;
-                let exponent: UintRef<'_> = body.decode()?;
-                Ok::<_, x509_cert::der::Error>((
-                    modulus.as_bytes().to_vec(),
-                    exponent.as_bytes().to_vec(),
-                ))
-            })
-            .unwrap();
+        let (modulus, exponent) = key.rsa_numbers().unwrap();
+        assert_eq!(modulus.len(), 256);
         let mut padded = vec![0];
         padded.extend(&modulus);
         assert_eq!(PublicKeyDer::from_rsa(&padded, &exponent).unwrap(), key);
+    }
+
+    /// The same for the algorithms whose key is bare bytes, each at its own
+    /// length only.
+    #[test]
+    fn a_key_rebuilt_from_its_bare_bytes_is_the_same_algorithm() {
+        for (algorithm, length) in [
+            (KeyAlgorithm::Ed25519, 32),
+            (KeyAlgorithm::MlDsa44, 1312),
+            (KeyAlgorithm::MlDsa65, 1952),
+            (KeyAlgorithm::MlDsa87, 2592),
+            (KeyAlgorithm::MlKem512, 800),
+            (KeyAlgorithm::MlKem768, 1184),
+            (KeyAlgorithm::MlKem1024, 1568),
+        ] {
+            let bytes = vec![7; length];
+            let key = PublicKeyDer::from_raw(algorithm, &bytes).unwrap();
+            let spki = SubjectPublicKeyInfoRef::from_der(key.as_bytes()).unwrap();
+            assert_eq!(spki.subject_public_key.as_bytes().unwrap(), bytes);
+            assert!(spki.algorithm.parameters.is_none(), "{algorithm}");
+            assert_eq!(key.algorithm().unwrap(), algorithm);
+            assert!(PublicKeyDer::from_raw(algorithm, &vec![7; length - 1]).is_err());
+            assert!(key.rsa_numbers().is_err());
+        }
+        assert!(PublicKeyDer::from_raw(KeyAlgorithm::EcdsaP256, &[4; 65]).is_err());
     }
 
     /// PKCS#11 names a curve by its identifier, and the two readings agree.

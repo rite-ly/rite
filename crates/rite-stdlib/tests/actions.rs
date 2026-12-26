@@ -10,10 +10,10 @@ use rite_model::{
     StepInputs, StepOutcome,
 };
 use rite_runtime::{
-    Action, ArtifactValue, ExecutionState, Response, Share, ShareSet, StepInfo,
+    Action, ArtifactValue, ExecutionState, PlannedStep, Response, Share, ShareSet, StepInfo,
     test_support::ReporterHarness,
 };
-use rite_sdk::{KeyAlgorithm, KeyPolicy, KeySpec, KeyStoreBackend};
+use rite_sdk::{KeyAlgorithm, KeyPolicy, KeySpec, KeyStoreBackend, KeyTransportBackend, KeyUsages};
 use rite_stdlib::sharing::{gf256, paper, wire};
 use rite_stdlib::{
     AttestAction, CheckValueAction, ClockCheckAction, CombineSharesAction, ConfirmAction,
@@ -1448,6 +1448,7 @@ fn import_key_refuses_material_that_is_not_the_declared_key() {
 #[test]
 fn import_key_refuses_a_key_that_is_not_the_one_declared() {
     let mut backend = MockBackend::new("mock".to_string(), "seed".to_string());
+    let before = backend.list_keys().unwrap().len();
     let material_id = ArtifactId::new("component");
     let state = make_state().with_material(
         material_id.clone(),
@@ -1475,6 +1476,163 @@ fn import_key_refuses_a_key_that_is_not_the_one_declared() {
         error.to_string().contains(ZERO_AES_256_KCV),
         "the refusal should name what was actually lifted, got: {error}"
     );
+    assert!(error.to_string().contains("deleted"), "{error}");
+    assert_eq!(backend.list_keys().unwrap().len(), before);
+}
+
+/// Unwrapping refuses a usage the key cannot have, as generating does, so a
+/// rehearsal stops where the token would.
+#[test]
+fn unwrapping_refuses_a_usage_the_key_cannot_have() {
+    let mut backend = MockBackend::new("mock".to_string(), "seed".to_string());
+    let policy = |usages| KeyPolicy {
+        extractable: true,
+        usages,
+        ..KeyPolicy::default()
+    };
+    let kek = KeyUsages::WRAP | KeyUsages::UNWRAP;
+    let kek = backend
+        .generate_key(key_spec_with("kek", KeyAlgorithm::Aes256, policy(kek)))
+        .unwrap()
+        .key_id;
+    for algorithm in [KeyAlgorithm::Aes256, KeyAlgorithm::EcdsaP256] {
+        let key = backend
+            .generate_key(key_spec_with("key", algorithm, policy(KeyUsages::WRAP)))
+            .unwrap()
+            .key_id;
+        let wrapped = backend
+            .wrap(&key, &kek, rite_sdk::WrapScheme::Aes256Kwp)
+            .unwrap();
+        let asked = policy(KeyUsages::DECAPSULATE);
+        let error = backend
+            .unwrap(&wrapped, &kek, "back", asked, Some(algorithm))
+            .expect_err("only an ML-KEM key decapsulates");
+        assert!(error.to_string().contains("decapsulate"), "{error}");
+    }
+}
+
+/// Wrapping to a device's ML-KEM key is this build's work, so a build that
+/// cannot is told before the run. On the device it is not this build's.
+#[test]
+fn wrapping_to_an_ml_kem_key_is_limited_by_the_build() {
+    let step = step_named(
+        "wrap",
+        "wrapped",
+        &[
+            ("key_to_wrap", ArtifactId::new("payload")),
+            ("recipient", ArtifactId::new("reader")),
+        ],
+    );
+    let algorithms = HashMap::from([(ArtifactId::new("reader"), KeyAlgorithm::MlKem768)]);
+    let limits = |provider| {
+        let step = PlannedStep::new(&step, Some(provider), &algorithms);
+        WrapKeyAction
+            .unsupported_params(&serde_json::json!({}), &step)
+            .len()
+    };
+    let here = usize::from(rite_openssl::build_limitation(KeyAlgorithm::MlKem768).is_some());
+    assert_eq!(limits(rite_sdk::Provider::Openssl), here);
+    assert_eq!(limits(rite_sdk::Provider::Pkcs11), 0);
+}
+
+/// An ML-KEM key unwrapped with no algorithm said is refused by naming the
+/// missing one, not a usage the ceremony never wrote.
+#[test]
+fn unwrapping_an_ml_kem_key_asks_for_its_algorithm() {
+    if !rite_openssl::ML_KEM_AVAILABLE {
+        return;
+    }
+    let mut backend = MockBackend::new("mock".to_string(), "seed".to_string());
+    let kek = backend
+        .generate_key(key_spec_with(
+            "kek",
+            KeyAlgorithm::Aes256,
+            KeyPolicy::default_for(KeyAlgorithm::Aes256),
+        ))
+        .unwrap()
+        .key_id;
+    let policy = KeyPolicy {
+        extractable: true,
+        ..KeyPolicy::default_for(KeyAlgorithm::MlKem768)
+    };
+    let key = backend
+        .generate_key(key_spec_with("key", KeyAlgorithm::MlKem768, policy.clone()))
+        .unwrap()
+        .key_id;
+    let wrapped = backend
+        .wrap(&key, &kek, rite_sdk::WrapScheme::Aes256Kwp)
+        .unwrap();
+    let error = backend
+        .unwrap(&wrapped, &kek, "back", KeyPolicy::default(), None)
+        .expect_err("a signing key's usages");
+    assert!(
+        error.to_string().contains("algorithm: ML-KEM-768"),
+        "{error}"
+    );
+    backend
+        .unwrap(&wrapped, &kek, "back", policy, Some(KeyAlgorithm::MlKem768))
+        .expect("the declared algorithm fits");
+}
+
+/// A key that is not the declared one does not stay on the backend, where a
+/// later step or ceremony would find it.
+#[test]
+fn unwrap_key_deletes_a_key_that_is_not_the_one_declared() {
+    let mut backend = MockBackend::new("mock".to_string(), "seed".to_string());
+    let kek = backend_key_with(
+        &mut backend,
+        "kek",
+        KeyAlgorithm::Aes256,
+        KeyPolicy::default_for(KeyAlgorithm::Aes256),
+    );
+    let payload = backend
+        .generate_key(key_spec_with(
+            "payload",
+            KeyAlgorithm::Aes256,
+            KeyPolicy {
+                extractable: true,
+                ..KeyPolicy::default_for(KeyAlgorithm::Aes256)
+            },
+        ))
+        .unwrap();
+    let ArtifactValue::BackendKey { key_id, .. } = &kek.1 else {
+        panic!("a held key");
+    };
+    let wrapped = backend
+        .wrap(&payload.key_id, key_id, rite_sdk::WrapScheme::Aes256Kwp)
+        .unwrap();
+    let before = backend.list_keys().unwrap().len();
+    let wrapped_id = ArtifactId::new("wrapped");
+    let step = step_named(
+        "restore",
+        "restored",
+        &[
+            ("unwrapping_key", kek.0.clone()),
+            ("wrapped_data", wrapped_id.clone()),
+        ],
+    );
+    let state = make_state()
+        .with_material(kek.0, kek.1)
+        .with_material(wrapped_id, ArtifactValue::WrappedKey(wrapped));
+
+    let mut harness = ReporterHarness::new();
+    let ctx = state.handler_context();
+    let mut reporter = harness.reporter(step.id.clone());
+    let error = UnwrapKeyAction
+        .execute(
+            &step,
+            &ctx,
+            &serde_json::json!({
+                "algorithm": "AES-256",
+                "expect_key": "cmac-aes:000000",
+            }),
+            &mut reporter,
+            Some(&mut backend),
+        )
+        .expect_err("the declared check value is another key's");
+
+    assert!(error.to_string().contains("deleted"), "{error}");
+    assert_eq!(backend.list_keys().unwrap().len(), before);
 }
 
 #[test]

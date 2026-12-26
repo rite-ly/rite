@@ -84,7 +84,7 @@ pub use reporter::{Reporter, ReporterError};
 
 // Executor and its action trait.
 pub use runner::{
-    Action, ActionError, ActionRegistry, ExecutionSummary, Executor, PRODUCER,
+    Action, ActionError, ActionRegistry, ExecutionSummary, Executor, PRODUCER, PlannedStep,
     StepUnsupportedParam, parse_params,
 };
 

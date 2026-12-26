@@ -14,57 +14,19 @@
 //! ```
 #![allow(clippy::expect_used)]
 
+mod support;
+
 use cryptoki::mechanism::Mechanism;
 use cryptoki::object::{Attribute, KeyType, ObjectHandle};
 use cryptoki::session::{Session, UserType};
 use cryptoki::types::AuthPin;
-use rite_pkcs11::{Pkcs11Config, Pkcs11TokenBackend};
+use rite_pkcs11::Pkcs11TokenBackend;
 use rite_sdk::{
     Backend, BackendError, KeyAlgorithm, KeyDeletion, KeyId, KeyPolicy, KeySpec, KeyStoreBackend,
     KeyUsages, LoginBackend, LoginType, Pkcs11Backend, Pkcs11TokenFlags, Presented, Sha256Digest,
     SignAlgorithm, SignBackend,
 };
-
-/// The token's user PIN: `RITE_TOKEN_PIN`, or the `1234` the setup command
-/// above gives `SoftHSM`.
-static PIN: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
-    std::env::var("RITE_TOKEN_PIN").unwrap_or_else(|_| "1234".to_string())
-});
-
-/// The module under test. These tests run only when asked for, so a missing
-/// setting fails them.
-fn module() -> String {
-    std::env::var("RITE_TOKEN_MODULE").expect("RITE_TOKEN_MODULE names the token's PKCS#11 module")
-}
-
-/// A configuration for `module` with nothing else set.
-fn config_for(module: &str) -> Pkcs11Config {
-    Pkcs11Config {
-        module: module.to_string(),
-        module_digest: None,
-        token_label: None,
-        token_serial: None,
-    }
-}
-
-fn backend() -> Pkcs11TokenBackend {
-    Pkcs11TokenBackend::try_new("softhsm", &config_for(&module()))
-        .expect("open a session against the fixture token")
-}
-
-/// Log in, tolerating a session that the application already logged in.
-///
-/// PKCS#11 login state belongs to the application rather than the session, so
-/// a second login is an error rather than a no-op, and test order decides
-/// which call gets there first. The backend reports it as
-/// [`BackendError::AlreadyLoggedIn`], which a ceremony refuses; a test that
-/// only needs the session logged in can accept it.
-fn login(backend: &mut Pkcs11TokenBackend) {
-    match backend.login(LoginType::User, Presented::Secret(PIN.as_bytes())) {
-        Ok(_) | Err(BackendError::AlreadyLoggedIn) => {}
-        Err(e) => panic!("log in: {e}"),
-    }
-}
+use support::{PIN, backend, config_for, fresh_label, login, module, session_key};
 
 /// A second session on the token the open backend uses, logged in, to put
 /// fixture keys on it.
@@ -581,28 +543,6 @@ fn a_token_is_found_by_its_serial() {
     config.token_serial = Some("rite-no-such-serial".to_string());
     let error = Pkcs11TokenBackend::try_new("hsm", &config).expect_err("no such serial");
     assert!(matches!(error, BackendError::TokenNotPresent), "{error:?}");
-}
-
-/// A spec for a session key pair of `algorithm` labelled `label`, which
-/// vanishes when the test's session closes.
-fn session_key(algorithm: KeyAlgorithm, label: &str) -> KeySpec {
-    KeySpec {
-        algorithm,
-        label: label.to_string(),
-        policy: KeyPolicy {
-            persistent: false,
-            ..KeyPolicy::default_for(algorithm)
-        },
-        location_hint: None,
-    }
-}
-
-/// A label no earlier run left on the token.
-fn fresh_label(prefix: &str) -> String {
-    let nanos = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |elapsed| elapsed.as_nanos());
-    format!("{prefix}-{nanos}")
 }
 
 /// A generated EC pair is what was asked: one `CKA_ID` on both halves, made

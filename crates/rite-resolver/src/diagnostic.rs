@@ -411,6 +411,10 @@ impl SpanMap {
             | ResolveError::BackendLacksCapability { step, .. }
             | ResolveError::BackendCannotDeleteKeys { step, .. }
             | ResolveError::BackendCannotImportKeys { step, .. }
+            | ResolveError::PrivateKeyImportRefused { step, .. }
+            | ResolveError::ContainerOnDevice { step, .. }
+            | ResolveError::ContainerUnwrapOnDevice { step, .. }
+            | ResolveError::UnwrapAlgorithmMissing { step, .. }
             | ResolveError::ReadsDeletedKey { step, .. }
             | ResolveError::ArtifactNamesMaterial { step, .. }
             | ResolveError::InputKindMismatch { step, .. }
@@ -464,6 +468,7 @@ impl SpanMap {
             | ResolveError::InvalidDateFormat { param, .. } => self.params.get(param).copied(),
             ResolveError::UnknownMaterial { material, .. }
             | ResolveError::MaterialUndeclaredBackend { material, .. }
+            | ResolveError::SymmetricHeldKey { material, .. }
             | ResolveError::RequiredMaterialMissing(material)
             | ResolveError::MaterialPathNotFound { material, .. }
             | ResolveError::MaterialSourceMismatch { material, .. } => {

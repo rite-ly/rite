@@ -1,0 +1,49 @@
+version: "0.3"
+name: Open a container sealed to an ML-KEM key
+backends:
+  hsm:
+    provider: pkcs11
+    module: "MODULE"
+    token_label: TOKEN
+credentials:
+  pin:
+    backend: hsm
+    grants: [manage_keys, use_keys]
+    source: on_device
+materials:
+  data:
+    type: bytes
+    path: data.txt
+  reader:
+    type: backend_key
+    backend: hsm
+    id: ml-kem-RUN
+    algorithm: ML-KEM-768
+roles:
+  officer:
+    name: Officer
+sections:
+  main:
+    role: ${role.officer}
+    steps:
+      unlock:
+        action: authenticate
+        backend: hsm
+        reads:
+          credential: ${credential.pin}
+      open:
+        action: decrypt_data
+        backend: hsm
+        reads:
+          encrypted_data: ${artifact.data}
+          decryption_key: ${artifact.reader}
+        creates: opened
+      delete_reader:
+        action: delete_key
+        backend: hsm
+        reads: ${artifact.reader}
+      lock:
+        action: end_session
+        backend: hsm
+        reads:
+          credential: ${credential.pin}

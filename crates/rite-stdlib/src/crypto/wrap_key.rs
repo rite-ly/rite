@@ -2,10 +2,12 @@
 
 use rite_model::{ActionType, ArtifactRef};
 use rite_runtime::{
-    Action, ActionError, ArtifactValue, HandlerContext, Icon, Reporter, StepInfo, StepResult,
-    compute_fingerprint, parse_params, resolve_backend_key,
+    Action, ActionError, ArtifactValue, HandlerContext, Icon, PlannedStep, Reporter, StepInfo,
+    StepResult, compute_fingerprint, parse_params, resolve_backend_key,
 };
-use rite_sdk::{Backend, WrapScheme};
+use rite_sdk::Backend;
+
+use crate::crypto::generate_key::unavailable_here;
 use serde_json::json;
 
 use crate::backend::transport_backend;
@@ -24,6 +26,20 @@ impl Action for WrapKeyAction {
         ActionType::WrapKey
     }
 
+    /// The key wrapped to may be a device's, which this build's library then
+    /// has to seal to.
+    fn unsupported_params(
+        &self,
+        _params: &serde_json::Value,
+        step: &PlannedStep<'_>,
+    ) -> Vec<String> {
+        ["wrapping_key", "recipient"]
+            .into_iter()
+            .filter_map(|input| step.key_algorithm(input))
+            .filter_map(|algorithm| unavailable_here(algorithm, step.provider()))
+            .collect()
+    }
+
     #[allow(clippy::too_many_lines)]
     fn execute(
         &self,
@@ -34,7 +50,7 @@ impl Action for WrapKeyAction {
         backend: Option<&mut dyn Backend>,
     ) -> Result<StepResult, ActionError> {
         let typed: WrapKeyParams = parse_params(params)?;
-        let scheme = typed.scheme.unwrap_or(WrapScheme::CmsAes256Gcm);
+        let scheme = typed.scheme.unwrap_or_default();
 
         reporter.log(Icon::Spinner, format!("Wrapping key using {scheme}..."))?;
 

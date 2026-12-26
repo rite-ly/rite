@@ -1,0 +1,137 @@
+version: "0.3"
+name: Custody
+backends:
+  hsm:
+    provider: pkcs11
+    module: "MODULE"
+    token_label: TOKEN
+  host:
+    provider: openssl
+credentials:
+  pin:
+    backend: hsm
+    grants: [manage_keys, use_keys]
+    source: SOURCE
+materials:
+  data:
+    type: bytes
+    path: data.txt
+roles:
+  officer:
+    name: Officer
+sections:
+  main:
+    role: ${role.officer}
+    steps:
+      unlock:
+        action: authenticate
+        backend: hsm
+        reads:
+          credential: ${credential.pin}
+      make_kek:
+        action: generate_key
+        backend: hsm
+        with:
+          algorithm: AES-256
+          label: kek-RUN
+          policy:
+            persistent: false
+        creates: kek
+      make_signer:
+        action: generate_key
+        backend: hsm
+        with:
+          algorithm: RSA-2048
+          label: signer-RUN
+          policy:
+            persistent: false
+            extractable: true
+        creates: signer
+      export_signer:
+        action: export_public
+        backend: hsm
+        reads: ${artifact.signer}
+        creates: signer_public
+      back_up:
+        action: wrap_key
+        backend: hsm
+        reads:
+          key_to_wrap: ${artifact.signer}
+          wrapping_key: ${artifact.kek}
+        with:
+          scheme: AES-256-KWP
+        creates: backup
+      lose:
+        action: delete_key
+        backend: hsm
+        reads: ${artifact.signer}
+      restore:
+        action: unwrap_key
+        backend: hsm
+        reads:
+          unwrapping_key: ${artifact.kek}
+          wrapped_data: ${artifact.backup}
+        with:
+          label: signer-RUN
+          algorithm: RSA-2048
+          policy:
+            persistent: false
+        creates: restored
+      sign:
+        action: sign_data
+        backend: hsm
+        reads:
+          key: ${artifact.restored}
+          data: ${artifact.data}
+        creates: signature
+      make_reader:
+        action: generate_key
+        backend: hsm
+        with:
+          algorithm: ECDSA-P384
+          label: reader-RUN
+          policy:
+            persistent: false
+            usages: [derive]
+        creates: reader
+      seal:
+        action: encrypt_data
+        backend: host
+        reads:
+          data: ${artifact.data}
+          recipient: ${artifact.reader}
+        creates: sealed
+      open:
+        action: decrypt_data
+        backend: hsm
+        reads:
+          encrypted_data: ${artifact.sealed}
+          decryption_key: ${artifact.reader}
+        creates: opened
+      make_shared:
+        action: generate_key
+        backend: hsm
+        with:
+          algorithm: AES-256
+          label: shared-RUN
+          policy:
+            persistent: false
+            sensitive: false
+            extractable: true
+        creates: shared
+      split:
+        action: split_secret
+        backend: hsm
+        reads:
+          key: ${artifact.shared}
+        with:
+          threshold: 2
+          shares: 3
+        creates: shares
+      seal_share:
+        action: encrypt_data
+        backend: host
+        reads:
+          data: ${artifact.shares.share_2}
+          recipient: ${artifact.reader}
+        creates: sealed_share

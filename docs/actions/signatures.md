@@ -17,8 +17,9 @@
   - OpenSSL supports every algorithm.
   - PIV and YubiKey support `ECDSA-SHA256`, `ECDSA-SHA384`, `RSA-PKCS1-SHA256`, and `RSA-PSS-SHA256`
     only. The card needs its PIN first, except for slot 9E. See [PIV](../backends/piv.md).
-  - A PKCS#11 token supports the same four. It needs a user login first. Rite sends the entire
-    input in one call, and the token may refuse an input that exceeds its limit.
+  - A PKCS#11 token supports every algorithm for which it has a mechanism. It needs a user login
+    first. Rite sends the entire input in one call, and the token may refuse an input that exceeds
+    its limit.
 - **Transcript:** a public `backend_operation` fact recording:
   - The key and data artifacts by name, the key's algorithm, and the signature algorithm.
   - The signature's length and digest.

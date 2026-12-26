@@ -133,6 +133,55 @@ pub fn assert_root_ca(run: &Run, manifest: &[u8], local: bool) {
     );
 }
 
+/// A ceremony that moves keys and secrets through the token, logging in with
+/// a credential from `source`:
+///
+/// - a signing key leaves under a key-encryption key, is destroyed, comes
+///   back, and signs;
+/// - data encrypted off the token to its EC key is decrypted with it;
+/// - a key is split into shares the token drew, and two of them restore it.
+pub fn custody(module: &str, source: &str) -> String {
+    on_token(include_str!("custody.rite.yaml"), module, &fresh()).replace("SOURCE", source)
+}
+
+/// `ceremony` on the test token, its key labels ending in `run`.
+pub fn on_token(ceremony: &str, module: &str, run: &str) -> String {
+    ceremony
+        .replace("MODULE", module)
+        .replace("TOKEN", TOKEN)
+        .replace("RUN", run)
+}
+
+/// Check what [`custody`] left, against OpenSSL where it can be.
+pub fn assert_custody(run: &Run, data: &[u8]) {
+    let public = PKey::public_key_from_der(run.bytes("signer_public")).unwrap();
+    verify_off_token(&public, data, run.bytes("signature"));
+    assert_eq!(run.bytes("opened"), data);
+
+    let generated = run.operations("generate_key");
+    assert_eq!(generated.len(), 4);
+    let kek = &generated[0]["outputs"];
+    assert!(
+        kek["key_check_value"]
+            .as_str()
+            .is_some_and(|kcv| kcv.starts_with("cmac-aes:")),
+        "{kek}"
+    );
+    let wrapped = run.operations("wrap_key");
+    let unwrapped = run.operations("unwrap_key");
+    assert_eq!(unwrapped[0]["inputs"]["scheme"], "AES-256-KWP");
+    assert_eq!(
+        wrapped[0]["outputs"]["wrapped_key_fingerprint"],
+        unwrapped[0]["inputs"]["wrapped_data_fingerprint"],
+        "{wrapped:#?}"
+    );
+    assert_eq!(
+        unwrapped[0]["outputs"]["unwrapped_key_fingerprint"],
+        generated[1]["outputs"]["public_key_fingerprint"]
+    );
+    assert_eq!(run.operations("split_secret").len(), 1);
+}
+
 /// What a run left: the runner, holding its facts and artifacts, and the
 /// step that ended the run early with its error.
 pub struct Run {
@@ -217,6 +266,15 @@ pub fn verify_off_token(key: &PKey<Public>, data: &[u8], signature: &[u8]) {
     verifier.update(data).unwrap();
     assert!(
         verifier.verify(signature).unwrap(),
+        "OpenSSL rejects the token's signature"
+    );
+}
+
+/// [`verify_off_token`] for Ed25519 and ML-DSA, which sign the data itself.
+pub fn verify_oneshot_off_token(key: &PKey<Public>, data: &[u8], signature: &[u8]) {
+    let mut verifier = Verifier::new_without_digest(key).unwrap();
+    assert!(
+        verifier.verify_oneshot(signature, data).unwrap(),
         "OpenSSL rejects the token's signature"
     );
 }

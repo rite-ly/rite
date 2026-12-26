@@ -66,15 +66,16 @@ const MOCK_SLOT_PUBLIC_KEY: &[u8] = include_bytes!("fixtures/mock-slot-key.spki.
 /// The certificate for [`MOCK_SLOT_PUBLIC_KEY`], self-signed and long-dated.
 const MOCK_SLOT_CERTIFICATE: &[u8] = include_bytes!("fixtures/mock-slot-cert.der");
 
-/// The policy of a key standing in for one a device holds: every usage.
+/// The policy of a key of `algorithm` standing in for one a device holds:
+/// every usage such a key can have.
 ///
 /// A PIV slot carries no usage attribute, the slot is its usage, so a slot's
 /// key signs or agrees as the ceremony asks. A stand-in with the default
 /// signing policy would refuse the agreement that opens content sealed to it.
 #[cfg(feature = "openssl")]
-fn slot_policy() -> KeyPolicy {
+fn slot_policy(algorithm: KeyAlgorithm) -> KeyPolicy {
     KeyPolicy {
-        usages: KeyUsages::all(),
+        usages: KeyUsages::possible_for(algorithm),
         ..KeyPolicy::default()
     }
 }
@@ -151,7 +152,7 @@ impl MockBackend {
                 KeySpec {
                     algorithm: KeyAlgorithm::EcdsaP256,
                     label: "mock-piv-slot".to_string(),
-                    policy: slot_policy(),
+                    policy: slot_policy(KeyAlgorithm::EcdsaP256),
                     location_hint: None,
                 },
                 MOCK_SLOT_PRIVATE_KEY,
@@ -255,7 +256,7 @@ impl MockBackend {
                 .generate_key(KeySpec {
                     algorithm,
                     label: format!("mock-stand-in:{key_id}"),
-                    policy: slot_policy(),
+                    policy: slot_policy(algorithm),
                     location_hint: None,
                 })?
                 .key_id
@@ -274,6 +275,10 @@ impl Backend for MockBackend {
     #[allow(clippy::unnecessary_literal_bound)]
     fn provider(&self) -> &str {
         "mock"
+    }
+
+    fn wraps_on_device(&self) -> bool {
+        self.rehearses.is_some_and(Provider::wraps_on_device)
     }
 
     fn fingerprint(&self) -> String {
@@ -718,6 +723,16 @@ mod tests {
                 .is_ok()
         );
         assert!(token.logout().is_ok());
+    }
+
+    /// An installed key gets the same default policy in a rehearsal as on the
+    /// token, so a wrap the token refuses is refused in the rehearsal too.
+    #[test]
+    fn a_rehearsal_wraps_where_the_rehearsed_provider_does() {
+        let mock = || MockBackend::new("hsm".to_string(), "seed".to_string());
+        assert!(!mock().wraps_on_device());
+        assert!(!mock().rehearsing(Provider::Openssl).wraps_on_device());
+        assert!(mock().rehearsing(Provider::Pkcs11).wraps_on_device());
     }
 
     /// The committed fixtures must describe one keypair, or a rehearsal that

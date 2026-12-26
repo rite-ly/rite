@@ -71,8 +71,24 @@ jobs:
     runs-on: ubuntu-26.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Install SoftHSM
-        run: sudo apt-get update && sudo apt-get install -y libssl-dev softhsm2
+      - name: Install the build tools
+        run: sudo apt-get update && sudo apt-get install -y libssl-dev autoconf automake libtool pkgconf
+      # Ubuntu packages 2.6.1, whose CKM_AES_KEY_WRAP_PAD is not RFC 5649: it
+      # pads the key to a multiple of 8 bytes before it wraps. Rite refuses it.
+      - name: Fetch SoftHSM 2.7.0
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: softhsm/SoftHSMv2
+          ref: 13e6e86b83748fef74046dbf0c91f664b7acc1c3 # 2.7.0
+          path: softhsm-src
+          persist-credentials: false
+      - name: Build SoftHSM
+        working-directory: softhsm-src
+        run: |
+          ./autogen.sh
+          ./configure --prefix="$RUNNER_TEMP/softhsm" --with-crypto-backend=openssl --disable-gost
+          make -j"$(nproc)"
+          make install
       - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
@@ -86,18 +102,18 @@ jobs:
           printf 'directories.tokendir = %s\nobjectstore.backend = file\nlog.level = INFO\n' \
             "$RUNNER_TEMP/softhsm/tokens" > "$RUNNER_TEMP/softhsm/softhsm2.conf"
           SOFTHSM2_CONF="$RUNNER_TEMP/softhsm/softhsm2.conf" \
-            softhsm2-util --init-token --slot 0 --label rite-test --so-pin 1234 --pin 1234
+            "$RUNNER_TEMP/softhsm/bin/softhsm2-util" --init-token --slot 0 --label rite-test --so-pin 1234 --pin 1234
       - name: Ask the token
         env:
           SOFTHSM2_CONF: ${{ runner.temp }}/softhsm/softhsm2.conf
-          RITE_TOKEN_MODULE: /usr/lib/softhsm/libsofthsm2.so
+          RITE_TOKEN_MODULE: ${{ runner.temp }}/softhsm/lib/softhsm/libsofthsm2.so
         run: cargo test -p rite-pkcs11 -- --ignored --nocapture --test-threads=1
       # Whole ceremonies on the same token, through the runtime and the
       # actions, as `rite run` would run them.
       - name: Run ceremonies on the token
         env:
           SOFTHSM2_CONF: ${{ runner.temp }}/softhsm/softhsm2.conf
-          RITE_TOKEN_MODULE: /usr/lib/softhsm/libsofthsm2.so
+          RITE_TOKEN_MODULE: ${{ runner.temp }}/softhsm/lib/softhsm/libsofthsm2.so
         run: cargo test -p rite --features pkcs11 --test pkcs11_softhsm -- --ignored --nocapture --test-threads=1
 
   nethsm:

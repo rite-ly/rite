@@ -132,6 +132,8 @@ the tokens Rite is tested on:
 | Split a secret | Yes | Yes | Yes, but not an AES key |
 
 - SoftHSM supports RSA-OAEP only with SHA-1. Rite uses SHA-256.
+- SoftHSM 2.6.1, the version Debian and Ubuntu package, pads a key before it wraps it, which RFC 5649
+  does not allow. Rite refuses `AES-128-KWP` and `AES-256-KWP` on it. Use SoftHSM 2.7.
 - SoftHSM does not report the length of an AES key it unwrapped, so Rite cannot tell AES-128 from
   AES-256. `unwrap_key` deletes the key and fails. An AES key backed up from SoftHSM cannot be
   restored to it.

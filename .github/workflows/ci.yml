@@ -185,15 +185,17 @@ jobs:
             }
           }'
       # The backend tests type the PIN into Rite; the ceremonies enter it on
-      # the pad.
+      # the pad. OpenSSL is the bundled 3.6: the tests seal to the token's
+      # ML-KEM keys, which the runner's 3.5 cannot.
       - name: Run the backend and ceremonies on the token
         env:
           RITE_TOKEN_MODULE: ${{ runner.temp }}/BouncyHsm.Pkcs11Lib.so
           BOUNCY_HSM_CFG_STRING: Server=127.0.0.1; Port=8765;
           RITE_PIN_PAD: 127.0.0.1:8080
-        run: |
-          cargo test -p rite-pkcs11 --test backend -- --ignored --nocapture --test-threads=1
-          cargo test -p rite --features pkcs11 --test pkcs11_bouncyhsm -- --ignored --nocapture --test-threads=1
+        run: >
+          cargo test -p rite-pkcs11 -p rite --features rite/pkcs11,rite/openssl-vendored
+          --test backend --test interop --test pkcs11_bouncyhsm
+          -- --ignored --nocapture --test-threads=1
 
   msrv:
     # Verifies the MSRV floor declared on the library crates that are

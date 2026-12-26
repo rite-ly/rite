@@ -537,6 +537,34 @@ impl KeyAlgorithm {
         self.key_bytes().is_some()
     }
 
+    /// The length of the ciphertext that encapsulates a secret, for a key
+    /// encapsulation mechanism (FIPS 203, table 3). `None` for any other
+    /// algorithm.
+    #[must_use]
+    pub fn kem_ciphertext_len(self) -> Option<usize> {
+        match self {
+            KeyAlgorithm::MlKem512 => Some(768),
+            KeyAlgorithm::MlKem768 => Some(1088),
+            KeyAlgorithm::MlKem1024 => Some(1568),
+            KeyAlgorithm::Rsa2048
+            | KeyAlgorithm::Rsa4096
+            | KeyAlgorithm::EcdsaP256
+            | KeyAlgorithm::EcdsaP384
+            | KeyAlgorithm::Ed25519
+            | KeyAlgorithm::MlDsa44
+            | KeyAlgorithm::MlDsa65
+            | KeyAlgorithm::MlDsa87
+            | KeyAlgorithm::Aes128
+            | KeyAlgorithm::Aes256 => None,
+        }
+    }
+
+    /// Whether this is a key encapsulation mechanism.
+    #[must_use]
+    pub fn is_kem(self) -> bool {
+        self.kem_ciphertext_len().is_some()
+    }
+
     /// The length of the secret, for an algorithm whose key is raw bytes.
     ///
     /// `None` for an asymmetric algorithm, whose key has no single length a
@@ -588,7 +616,7 @@ bitflags::bitflags! {
     /// Key usage flags. Maps to PKCS#11 `CKA_SIGN`, `CKA_VERIFY`, etc.
     ///
     /// PIV ignores these (slot determines usage). PKCS#11 requires them at creation.
-    /// Using bitflags rather than 7 bools: more compact for serialization, makes
+    /// Using bitflags rather than 8 bools: more compact for serialization, makes
     /// set operations natural, and avoids nonsensical bool combinations.
     #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
     pub struct KeyUsages: u8 {
@@ -606,6 +634,8 @@ bitflags::bitflags! {
         const UNWRAP  = 0b0010_0000;
         /// Key may be used to derive other keys.
         const DERIVE  = 0b0100_0000;
+        /// Key may be used to recover the secret a KEM encapsulated to it.
+        const DECAPSULATE = 0b1000_0000;
     }
 }
 
@@ -615,7 +645,7 @@ impl KeyUsages {
     /// The names are PKCS#11 vocabulary. They say what a key is permitted to do
     /// at the token, which is a different question from the `KeyUsage`
     /// extension a certificate carries.
-    pub const NAMED: [(&'static str, KeyUsages); 7] = [
+    pub const NAMED: [(&'static str, KeyUsages); 8] = [
         ("sign", KeyUsages::SIGN),
         ("verify", KeyUsages::VERIFY),
         ("encrypt", KeyUsages::ENCRYPT),
@@ -623,6 +653,7 @@ impl KeyUsages {
         ("wrap", KeyUsages::WRAP),
         ("unwrap", KeyUsages::UNWRAP),
         ("derive", KeyUsages::DERIVE),
+        ("decapsulate", KeyUsages::DECAPSULATE),
     ];
 
     /// Look up a single usage by its ceremony name.
@@ -647,24 +678,38 @@ impl KeyUsages {
             .collect()
     }
 
+    /// The usages a key of `algorithm` can be given.
+    ///
+    /// Only the KEM is told apart: every other combination is left to the
+    /// backend, since devices differ.
+    #[must_use]
+    pub fn possible_for(algorithm: KeyAlgorithm) -> Self {
+        if algorithm.is_kem() {
+            Self::WRAP | Self::DECAPSULATE
+        } else {
+            Self::all().difference(Self::DECAPSULATE)
+        }
+    }
+
     /// The usage a key of `algorithm` needs to open a protected key.
     ///
-    /// P-256 and P-384 keys need [`DERIVE`](Self::DERIVE) for key agreement.
+    /// P-256 and P-384 keys need [`DERIVE`](Self::DERIVE) for key agreement,
+    /// and ML-KEM keys [`DECAPSULATE`](Self::DECAPSULATE).
     /// Every other algorithm maps to [`UNWRAP`](Self::UNWRAP); whether a key of
     /// that algorithm can open a protected key is for the operation to refuse.
     #[must_use]
     pub fn to_open(algorithm: KeyAlgorithm) -> Self {
         match algorithm {
             KeyAlgorithm::EcdsaP256 | KeyAlgorithm::EcdsaP384 => Self::DERIVE,
+            KeyAlgorithm::MlKem512 | KeyAlgorithm::MlKem768 | KeyAlgorithm::MlKem1024 => {
+                Self::DECAPSULATE
+            }
             KeyAlgorithm::Rsa2048
             | KeyAlgorithm::Rsa4096
             | KeyAlgorithm::Ed25519
             | KeyAlgorithm::MlDsa44
             | KeyAlgorithm::MlDsa65
             | KeyAlgorithm::MlDsa87
-            | KeyAlgorithm::MlKem512
-            | KeyAlgorithm::MlKem768
-            | KeyAlgorithm::MlKem1024
             | KeyAlgorithm::Aes128
             | KeyAlgorithm::Aes256 => Self::UNWRAP,
         }
@@ -917,6 +962,24 @@ impl std::fmt::Display for AccessAxis {
 }
 
 impl KeyPolicy {
+    /// Refuse a usage no key of `algorithm` can have. Only an ML-KEM key
+    /// decapsulates, and it does nothing else but be wrapped to. Every backend
+    /// asks before it makes the key.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`BackendError::UnsupportedAlgorithm`] naming the usages.
+    pub fn check_usages(&self, algorithm: KeyAlgorithm) -> Result<(), BackendError> {
+        let impossible = self.usages.difference(KeyUsages::possible_for(algorithm));
+        if impossible.is_empty() {
+            return Ok(());
+        }
+        Err(BackendError::UnsupportedAlgorithm(format!(
+            "an {algorithm} key cannot have the usage {}",
+            impossible.describe()
+        )))
+    }
+
     /// Refuse an operation this policy does not allow.
     ///
     /// The policy is what the ceremony asked for at generation. A token
@@ -1012,18 +1075,24 @@ impl KeyPolicy {
     /// let kek = KeyPolicy::default_for(KeyAlgorithm::Aes256);
     /// assert_eq!(kek.usages, KeyUsages::WRAP | KeyUsages::UNWRAP);
     ///
+    /// let kem = KeyPolicy::default_for(KeyAlgorithm::MlKem768);
+    /// assert_eq!(kem.usages, KeyUsages::DECAPSULATE);
+    ///
     /// // Everything else is the restrictive default either way.
     /// assert!(!kek.extractable);
     /// ```
     #[must_use]
     pub fn default_for(algorithm: KeyAlgorithm) -> Self {
-        if algorithm.is_symmetric() {
-            Self {
-                usages: KeyUsages::WRAP | KeyUsages::UNWRAP,
-                ..Self::default()
-            }
+        let usages = if algorithm.is_symmetric() {
+            KeyUsages::WRAP | KeyUsages::UNWRAP
+        } else if algorithm.is_kem() {
+            KeyUsages::DECAPSULATE
         } else {
-            Self::default()
+            return Self::default();
+        };
+        Self {
+            usages,
+            ..Self::default()
         }
     }
 }
@@ -1428,7 +1497,7 @@ impl WrapDescription {
 ///
 /// A scheme names a container and the parts of it Rite fixes. What varies
 /// with the recipient is recorded in [`WrapDescription`] instead.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(into = "String", try_from = "String")]
 #[non_exhaustive]
 pub enum WrapScheme {
@@ -1446,6 +1515,7 @@ pub enum WrapScheme {
     /// key encryption. Restoring it would take an authenticated construction
     /// around it, which is what the deployments that do use CBC (X9 TR-34,
     /// AD CS key archival) wrap it in.
+    #[default]
     CmsAes256Gcm,
     /// RSAES-OAEP with SHA-256, as raw ciphertext (RFC 8017).
     ///
@@ -2770,11 +2840,31 @@ impl Provider {
 
     /// Whether the backend can import a key from its bytes.
     ///
-    /// The PIV and YubiKey backends do not implement it, and Rite does not
-    /// yet import a key onto a PKCS#11 token. The mock imports, so a rehearsal walks the step.
+    /// The PIV and YubiKey backends do not implement it. A PKCS#11 token
+    /// takes AES keys only: see
+    /// [`imports_private_keys`](Self::imports_private_keys). The mock imports,
+    /// so a rehearsal walks the step.
     #[must_use]
     pub const fn imports_keys(self) -> bool {
+        matches!(self, Provider::Openssl | Provider::Pkcs11 | Provider::Mock)
+    }
+
+    /// Whether the backend can import a private key from its bytes, and not
+    /// only a symmetric one.
+    #[must_use]
+    pub const fn imports_private_keys(self) -> bool {
         matches!(self, Provider::Openssl | Provider::Mock)
+    }
+
+    /// Whether the device itself does the wrapping, on a key it never lets
+    /// out in the clear.
+    ///
+    /// Such a device runs a mechanism, not a container format, so the
+    /// self-describing schemes are not for it. It is also told what type of
+    /// key it unwraps, which the wrapped bytes do not say.
+    #[must_use]
+    pub const fn wraps_on_device(self) -> bool {
+        matches!(self, Provider::Pkcs11)
     }
 
     /// Whether a key generated on the device goes into a slot the ceremony

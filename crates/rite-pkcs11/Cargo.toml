@@ -18,9 +18,11 @@ rite-sdk = { workspace = true }
 cryptoki = { workspace = true }
 base16ct = { workspace = true }
 serde = { workspace = true }
+zeroize = { workspace = true }
 
 [dev-dependencies]
 der = { workspace = true }
+rite-openssl = { workspace = true }
 serde_json = { workspace = true }
 
 [lints]

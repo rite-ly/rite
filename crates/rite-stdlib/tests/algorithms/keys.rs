@@ -274,6 +274,7 @@ impl TestKey {
             | TestKey::BrainpoolP384r1
             | TestKey::X25519
             | TestKey::X448 => &["wrap", "derive"],
+            TestKey::MlKem512 | TestKey::MlKem768 | TestKey::MlKem1024 => &["wrap", "decapsulate"],
             TestKey::PayloadP256 | TestKey::PayloadRsa2048 => &["sign", "verify"],
             TestKey::Rsa1024
             | TestKey::Rsa2048
@@ -286,9 +287,6 @@ impl TestKey {
             | TestKey::MlDsa65
             | TestKey::MlDsa87
             | TestKey::SlhDsaSha2_128s
-            | TestKey::MlKem512
-            | TestKey::MlKem768
-            | TestKey::MlKem1024
             | TestKey::Aes128
             | TestKey::Aes192
             | TestKey::Aes256

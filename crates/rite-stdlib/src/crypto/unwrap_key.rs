@@ -8,7 +8,7 @@ use rite_runtime::{
 use rite_sdk::Backend;
 use serde_json::json;
 
-use crate::backend::transport_backend;
+use crate::backend::{require_declared_key, transport_backend};
 use crate::params::installed_key_default_policy;
 use rite_model::params::UnwrapKeyParams;
 
@@ -82,7 +82,8 @@ impl Action for UnwrapKeyAction {
         let (unwrap_backend, backend_name) =
             transport_backend(backend, unwrapping_key.backend_name, "unwrap a key")?;
 
-        let default_policy = installed_key_default_policy(expected);
+        let default_policy =
+            installed_key_default_policy(expected, unwrap_backend.wraps_on_device());
         let policy = match &typed.policy {
             None => default_policy,
             Some(declared) => declared.resolve_from(&default_policy),
@@ -113,23 +114,13 @@ impl Action for UnwrapKeyAction {
             .clone()
             .or_else(|| key_metadata.check_value.as_ref().map(ToString::to_string));
 
-        if let Some(declared) = &typed.expect_key {
-            match &recovered_identity {
-                Some(recovered) if recovered == declared => {}
-                Some(recovered) => {
-                    return Err(ActionError::Failed(format!(
-                        "Unwrapped key is {recovered}, but the ceremony declares {declared}. \
-                         The wrong key was recovered, so this step will not complete."
-                    )));
-                }
-                None => {
-                    return Err(ActionError::Failed(format!(
-                        "Backend '{backend_name}' names the unwrapped key neither by a public \
-                         key nor by a check value, so the declared {declared} cannot be checked."
-                    )));
-                }
-            }
-        }
+        require_declared_key(
+            unwrap_backend,
+            &key_metadata.key_id,
+            recovered_identity.as_deref(),
+            typed.expect_key.as_deref(),
+            "Unwrapped",
+        )?;
 
         reporter.backend_operation(
 "unwrap_key",

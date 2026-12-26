@@ -22,7 +22,7 @@ reconstructs the secret.
   - `shares`, the number of shares to create.
   - `scheme`, by default and only `rite-sss/v1`.
 - **Creates:** shares.
-- **Backends:** OpenSSL, which supplies the randomness.
+- **Backends:** OpenSSL and PKCS#11. The backend supplies the randomness.
 - **Transcript:**
   - A public `backend_operation` fact recording:
     - The scheme, threshold, and share count.

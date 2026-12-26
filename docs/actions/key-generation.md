@@ -22,8 +22,9 @@ existing key, see [Key wrapping](key-wrapping.md).
   - YubiKey supports the algorithms and default slot listed on
     [YubiKey](../backends/yubikey.md#the-management-key-in-a-ceremony).
   - The `piv` backend cannot generate keys (see [PIV](../backends/piv.md)).
-  - A PKCS#11 token generates `ECDSA-P256`, `ECDSA-P384`, `RSA-2048`, and `RSA-4096` key pairs. It
-    refuses `slot`, a `label` one of its keys already has, and any access policy other than
+  - A PKCS#11 token generates every algorithm it supports itself (see
+    [What a token supports](../backends/overview.md#what-a-token-supports)). It refuses `slot`, a
+    `label` one of its keys already has, and any access policy other than
     `authentication: per_session`. The step needs a session granting `manage_keys` first (see
     [Authentication](authentication.md)). Whether that session is the token's user or its security
     officer depends on the token.
@@ -82,7 +83,8 @@ declares it as an output. An AES key has no public half, so `export_public` refu
 - **Reads:** a key held by the backend, as a lone reference.
 - **Parameters:** none.
 - **Creates:** none.
-- **Backends:** OpenSSL and PKCS#11. A PKCS#11 token destroys the private key and its public half.
+- **Backends:** OpenSSL and PKCS#11. A PKCS#11 token destroys an AES key, or a private key
+  and its public half.
   The step needs a session granting `manage_keys` first (see [Authentication](authentication.md)).
   Rite does not delete keys on PIV or YubiKey, and `rite check` refuses the step on them.
 - **Transcript:** a public `backend_operation` fact recording:
@@ -124,7 +126,7 @@ An AES key has no public half. The transcript identifies it by its check value r
 fingerprint, and it cannot be used as a `recipient`. See
 [Wrapping under a key-encryption key](key-wrapping.md#wrapping-under-a-key-encryption-key).
 
-Generating an ML-KEM key requires OpenSSL 3.6 or later. See
+Generating an ML-KEM key on the OpenSSL backend requires OpenSSL 3.6 or later. See
 [OpenSSL](../backends/openssl.md#openssl-version). On a build against OpenSSL 3.5, `rite check`
 warns and `rite run` refuses before the first step.
 
@@ -136,16 +138,16 @@ omitted field takes the restrictive default:
 | Field | Meaning | Default |
 |---|---|---|
 | `extractable` | The key may leave the backend, wrapped | `false` |
-| `usages` | The operations the key may perform | `[sign]` for a key pair, `[wrap, unwrap]` for an AES key |
+| `usages` | The operations the key may perform | `[sign]` for a key pair, `[decapsulate]` for an ML-KEM key pair, `[wrap, unwrap]` for an AES key |
 | `persistent` | The key remains after the session ends | `true` |
 | `sensitive` | The backend never reveals the key in plaintext | `true` |
 | `wrap_with_trusted_only` | Only a trusted key may wrap the key | `false` |
 | `authentication` | When the device asks for the PIN | the device's default |
 | `presence` | When the device asks for a touch | the device's default |
 
-`usages` takes `sign`, `verify`, `encrypt`, `decrypt`, `wrap`, `unwrap`, and `derive`. To wrap a
-key in a later step, set `extractable: true` on that key. To use a key as `wrapping_key`, set
-`usages: [wrap, unwrap]`:
+`usages` takes `sign`, `verify`, `encrypt`, `decrypt`, `wrap`, `unwrap`, `derive`, and
+`decapsulate`. To wrap a key in a later step, set `extractable: true` on that key. To use a key as
+`wrapping_key`, set `usages: [wrap, unwrap]`:
 
 ```yaml
 make_backup_key:
@@ -160,8 +162,16 @@ make_backup_key:
 ```
 
 `wrap_key` refuses a key whose policy forbids wrapping, with a message naming the step to change.
-To decrypt data or unwrap a key sealed to an EC key pair, set `usages: [derive]`; for an RSA key
-pair, set `usages: [unwrap]`.
+
+To let a key pair decrypt data or unwrap a key addressed to it, set the usage its algorithm needs:
+
+- For an EC key pair, `usages: [derive]`.
+- For an RSA key pair, `usages: [unwrap]`. A NetHSM needs `usages: [sign, decrypt]` instead (see
+  [What a token supports](../backends/overview.md#what-a-token-supports)).
+- For an ML-KEM key pair, `decapsulate`, which is the default. Decapsulation recovers the shared
+  secret that protects the data or the key. To also use the key pair as
+  `wrapping_key`, set `usages: [wrap, decapsulate]`. An ML-KEM key pair accepts no other usage, and
+  no other key accepts `decapsulate`.
 
 These are PKCS#11 attributes. They state what the backend permits and differ from the X.509
 `KeyUsage` extension in a certificate, which comes from `profile` and `extensions` on
@@ -174,7 +184,7 @@ for signing, wrapping, unwrapping, and key agreement. It records `persistent`, `
 
 A PKCS#11 token receives the requested key attributes. Rite reads back the token's reported
 `usages`, `sensitive`, and `extractable` values. If any differ from the request, Rite destroys the
-key pair and the step fails. Rite does not read back `persistent` or `wrap_with_trusted_only`.
+key and the step fails. Rite does not read back `persistent` or `wrap_with_trusted_only`.
 
 A PIV slot has none of these attributes. A key on a YubiKey never leaves the card, the card never
 reveals it, and it stays in its slot. Its slot decides which operations it can perform.

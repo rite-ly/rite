@@ -48,13 +48,14 @@ by any backend. For `verify_signature`, omit `backend` or name an OpenSSL backen
 
 | Operation | `openssl` | `piv` | `yubikey` | `pkcs11` |
 |---|---|---|---|---|
-| Generate a key ([Key generation](../actions/key-generation.md)) | Every algorithm | No | RSA and ECDSA | RSA and ECDSA |
+| Generate a key ([Key generation](../actions/key-generation.md)) | Every algorithm | No | RSA and ECDSA | Every algorithm the token has |
 | Sign | Yes | Yes | Yes | Yes |
 | Verify a signature | Yes | No | No | No |
-| Wrap, unwrap, or import a key ([Key wrapping](../actions/key-wrapping.md)) | Yes | No | No | No |
-| Encrypt data ([Data encryption](../actions/data-encryption.md)) | Yes | No | No | No |
-| Decrypt data | Yes | RSA and EC recipients | RSA and EC recipients | No |
-| Split a secret ([Secret sharing](../actions/secret-sharing.md)) | Yes | No | No | No |
+| Wrap or unwrap a key ([Key wrapping](../actions/key-wrapping.md)) | Yes | No | No | Raw schemes |
+| Import a key | Yes | No | No | AES keys |
+| Encrypt data ([Data encryption](../actions/data-encryption.md)) | Yes | No | No | Yes |
+| Decrypt data | Yes | RSA and EC recipients | RSA and EC recipients | Yes |
+| Split a secret ([Secret sharing](../actions/secret-sharing.md)) | Yes | No | No | Yes |
 | Log in ([Authentication](../actions/authentication.md)) | No | PIN | PIN and management key | User or security officer |
 | End a session | No | No | No | Yes |
 | Read a slot certificate | No | Yes | Yes | No |
@@ -74,8 +75,8 @@ OpenSSL verifies the signature or wraps a key for backup.
 The `pkcs11` provider reaches a token through its vendor's PKCS#11 module, a library loaded at run
 time. It needs a build with the `pkcs11` feature, which no release build includes. `authenticate`
 logs in to the token as its user or its security officer, and `end_session` logs out (see
-[Authentication](../actions/authentication.md)). After login, the token generates, signs with, and
-deletes RSA and ECDSA key pairs. See the
+[Authentication](../actions/authentication.md)). After login, the token makes keys, signs,
+wraps and unwraps keys, and decrypts data. See the
 [SoftHSM root CA example](https://github.com/rite-ly/rite/blob/main/examples/pkcs11/root_ca_softhsm.rite.yaml),
 and the [NetHSM example](https://github.com/rite-ly/rite/blob/main/examples/pkcs11/root_ca_nethsm.rite.yaml),
 where the security officer generates the keys and the user signs.
@@ -106,6 +107,37 @@ itself as hardware, and the module's digest. It does not record the module path.
 When the slot does not report itself as hardware, `rite report` and `rite verify` say so. The module
 makes this claim, and Rite does not check it. A software token such as SoftHSM leaves the claim
 unset, and so do some network HSM clients. The module's digest identifies the library that answered.
+
+### What a token supports
+
+Tokens differ in the operations they offer. `rite check` does not open the token, so it cannot
+check what the token supports. PKCS#11 calls each cryptographic method a mechanism. When a step needs
+a mechanism the token lacks, the step fails and names the mechanism. The table shows what works on
+the tokens Rite is tested on:
+
+| Operation | SoftHSM 2.7 | BouncyHsm 2.4 | NetHSM |
+|---|---|---|---|
+| Generate RSA, ECDSA, and Ed25519 keys | Yes | Yes | Yes |
+| Generate ML-DSA and ML-KEM keys | No | Yes | No |
+| Generate AES keys | Yes | Yes | No |
+| Wrap a key with `AES-256-KWP` | Yes | Yes | No |
+| Unwrap a private key with `AES-256-KWP` | Yes | Yes | No |
+| Unwrap an AES key with `AES-256-KWP` | No | Yes | No |
+| Wrap an AES key with `AES-256-KW` | Yes | No | No |
+| Wrap or unwrap with `RSA-OAEP-SHA256` or `RSA-AES-KEY-WRAP-SHA256` | No | Yes | No |
+| Decrypt data sealed to an EC key | Yes | Yes | No |
+| Decrypt data sealed to an RSA key | No | Yes | Yes |
+| Decrypt data sealed to an ML-KEM key | No | Yes | No |
+| Encrypt or decrypt data under an AES key | Yes | No | No |
+| Split a secret | Yes | Yes | Yes, but not an AES key |
+
+- SoftHSM supports RSA-OAEP only with SHA-1. Rite uses SHA-256.
+- SoftHSM does not report the length of an AES key it unwrapped, so Rite cannot tell AES-128 from
+  AES-256. `unwrap_key` deletes the key and fails. An AES key backed up from SoftHSM cannot be
+  restored to it.
+- NetHSM gives every RSA key both `sign` and `decrypt`. Rite refuses a key whose usages differ from
+  its policy, so declare `usages: [sign, decrypt]`. The token's user can then also decrypt data with
+  the key.
 
 ## Dry runs
 

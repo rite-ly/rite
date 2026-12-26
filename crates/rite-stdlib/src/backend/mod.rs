@@ -20,7 +20,7 @@ use rite_sdk::{
     Provider,
 };
 #[cfg(feature = "crypto")]
-use rite_sdk::{KeyAgreementBackend, KeyDecryptBackend, KeyStoreBackend};
+use rite_sdk::{KemBackend, KeyAgreementBackend, KeyDecryptBackend, KeyStoreBackend};
 
 /// The roots the mock attests under. A dry run, which puts the mock in place
 /// of every backend, hands them to its steps as rehearsal anchors. Their
@@ -92,6 +92,51 @@ pub(crate) fn transport_backend<'a>(
     Ok((transport, name))
 }
 
+/// Hold the key a step has just installed as `key_id` against what the
+/// ceremony said it would be, and delete it when it is not that one: a key the
+/// step does not stand behind must not stay where a later one finds it.
+///
+/// `identity` is the fingerprint of the public half, or the check value of a
+/// symmetric key; its prefix says which. Declaring nothing is allowed, since a
+/// ceremony may learn the identity only afterwards. Declaring something the
+/// backend cannot answer is not: that would report a check as passed when none
+/// ran. `installed` is how the message names the step: "Imported".
+#[cfg(feature = "crypto")]
+pub(crate) fn require_declared_key<B: Backend + ?Sized>(
+    backend: &mut B,
+    key_id: &KeyId,
+    identity: Option<&str>,
+    declared: Option<&str>,
+    installed: &str,
+) -> Result<(), ActionError> {
+    let Some(declared) = declared else {
+        return Ok(());
+    };
+    let error = match identity {
+        Some(found) if found == declared => return Ok(()),
+        Some(found) => format!(
+            "{installed} key is {found}, but the ceremony declares {declared}. This is the wrong \
+             key, so this step will not complete."
+        ),
+        None => format!(
+            "Backend '{}' names the key neither by a public key nor by a check value, so the \
+             declared {declared} cannot be checked.",
+            backend.name()
+        ),
+    };
+    let deleted = backend
+        .as_keystore_mut()
+        .ok_or_else(|| "the backend has no key store".to_string())
+        .and_then(|store| store.delete_key(key_id).map_err(|e| e.to_string()));
+    Err(ActionError::Failed(match deleted {
+        Ok(_) => format!("{error} The key was deleted from the backend."),
+        Err(reason) => format!(
+            "{error} The key could not be deleted ({reason}): '{}' is still on the backend.",
+            key_id.as_str()
+        ),
+    }))
+}
+
 /// [`transport_backend`] for a step that needs the backend's key store.
 ///
 /// # Errors
@@ -131,6 +176,28 @@ pub(crate) fn agreement_backend<'a>(
         .ok_or_else(|| ActionError::Failed(format!("Backend '{name}' cannot {operation}")))?;
     announce_presence(agreement, key_id, reporter)?;
     Ok(agreement)
+}
+
+/// [`transport_backend`] for a step that needs the backend to decapsulate a
+/// secret.
+///
+/// # Errors
+///
+/// As [`agreement_backend`], when the backend has no KEM.
+#[cfg(feature = "crypto")]
+pub(crate) fn kem_backend<'a>(
+    backend: Option<&'a mut dyn Backend>,
+    key_backend: &str,
+    key_id: &KeyId,
+    operation: &str,
+    reporter: &mut rite_runtime::Reporter<'_>,
+) -> Result<&'a mut dyn KemBackend, ActionError> {
+    let (backend, name) = holding_backend(backend, key_backend, operation)?;
+    let kem = backend
+        .as_kem_mut()
+        .ok_or_else(|| ActionError::Failed(format!("Backend '{name}' cannot {operation}")))?;
+    announce_presence(kem, key_id, reporter)?;
+    Ok(kem)
 }
 
 /// [`transport_backend`] for a step that needs the backend to decrypt a key

@@ -59,8 +59,10 @@ pub fn token_attributes_json(attributes: &rite_sdk::KeySecurityAttributes) -> se
 /// The policy a key installed from material the ceremony holds gets when the
 /// step declares none. Shared by `unwrap_key` and `import_key`.
 ///
-/// `extractable` is true because this backend has just held the key in the
-/// clear, so claiming otherwise would be a claim the run cannot support. The
+/// A software backend has just held the key in the clear, so there
+/// `extractable` is true: claiming otherwise would be a claim the run cannot
+/// support. A device that wraps its keys itself (`on_device`) keeps them from
+/// leaving, so there it is false, as at generation. The
 /// usages are the restrictive default, as they are at generation, and they
 /// follow the declared algorithm for the same reason they do there: sign and
 /// verify is right for a keypair and impossible for a symmetric key.
@@ -71,13 +73,14 @@ pub fn token_attributes_json(attributes: &rite_sdk::KeySecurityAttributes) -> se
 #[must_use]
 pub fn installed_key_default_policy(
     algorithm: Option<rite_sdk::KeyAlgorithm>,
+    on_device: bool,
 ) -> rite_sdk::KeyPolicy {
     let usages = algorithm.map_or_else(
         || rite_sdk::KeyPolicy::default().usages,
         |algorithm| rite_sdk::KeyPolicy::default_for(algorithm).usages,
     );
     rite_sdk::KeyPolicy {
-        extractable: true,
+        extractable: !on_device,
         usages,
         ..rite_sdk::KeyPolicy::default()
     }
@@ -94,22 +97,22 @@ mod tests {
     fn the_default_policy_for_a_recovered_key_follows_its_algorithm() {
         use rite_sdk::{KeyAlgorithm, KeyUsages};
 
-        let keypair = installed_key_default_policy(Some(KeyAlgorithm::Rsa4096));
+        let keypair = installed_key_default_policy(Some(KeyAlgorithm::Rsa4096), false);
         assert_eq!(keypair.usages, KeyUsages::SIGN);
 
-        let secret = installed_key_default_policy(Some(KeyAlgorithm::Aes256));
+        let secret = installed_key_default_policy(Some(KeyAlgorithm::Aes256), true);
         assert_eq!(secret.usages, KeyUsages::WRAP | KeyUsages::UNWRAP);
 
         // Undeclared is a keypair: a symmetric key cannot be recovered at all
         // without the declaration.
         assert_eq!(
-            installed_key_default_policy(None).usages,
-            installed_key_default_policy(Some(KeyAlgorithm::Rsa4096)).usages
+            installed_key_default_policy(None, false).usages,
+            installed_key_default_policy(Some(KeyAlgorithm::Rsa4096), false).usages
         );
 
-        // The key was held in the clear here whatever it is, so claiming it
-        // cannot leave would be a claim the run does not support.
-        assert!(secret.extractable && keypair.extractable);
+        // Software held the key in the clear, so claiming it cannot leave
+        // would be a claim the run does not support. A device keeps it.
+        assert!(keypair.extractable && !secret.extractable);
     }
 
     /// A flag the token did not return is left out, not read as false, and

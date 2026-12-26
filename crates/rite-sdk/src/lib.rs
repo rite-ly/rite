@@ -46,7 +46,7 @@ pub use key_material::{
 };
 
 pub use backend::{
-    AttestationBackend, Backend, BackendError, CertStoreBackend, KeyAgreementBackend,
+    AttestationBackend, Backend, BackendError, CertStoreBackend, KemBackend, KeyAgreementBackend,
     KeyDecryptBackend, KeyStoreBackend, KeyTransportBackend, LoginBackend, PivBackend,
     Pkcs11AdminBackend, Pkcs11Backend, RandomBackend, Retriability, SignBackend, TpmBackend,
     VerifyBackend, YubikeyBackend, lock_device,

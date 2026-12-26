@@ -654,7 +654,7 @@ mod tests {
                 &json!({"policy": {"usages": ["sign", "fly"]}})
             ),
             "'with.policy.usages[1]' must be one of: sign, verify, encrypt, decrypt, wrap, \
-             unwrap, derive, found 'fly'"
+             unwrap, derive, decapsulate, found 'fly'"
         );
         assert!(
             sole(

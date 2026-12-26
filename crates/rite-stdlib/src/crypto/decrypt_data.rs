@@ -15,7 +15,7 @@ use secrecy::SecretBox;
 use serde_json::json;
 use zeroize::Zeroizing;
 
-use crate::backend::{agreement_backend, key_decrypt_backend, transport_backend};
+use crate::backend::{agreement_backend, kem_backend, key_decrypt_backend, transport_backend};
 use crate::crypto::content::{self, SealedContent};
 
 /// Open a container `encrypt_data` produced, or one supplied as a material,
@@ -203,6 +203,19 @@ fn open_content_key(
             let secret = agreement.agree(key_id, &ephemeral)?;
             Ok(content::open_key_agreement(agreed, &secret)?)
         }
+        // As for an agreement: the backend recovers the secret, and the host
+        // derives the wrap key from it and unwraps.
+        (cms::RecipientInfo::Kem(kem), KeyName::PublicKey(_)) => {
+            let backend = kem_backend(
+                backend,
+                key_backend,
+                key_id,
+                "decapsulate a key to open a data key",
+                reporter,
+            )?;
+            let secret = backend.decapsulate(key_id, &kem.ciphertext)?;
+            Ok(content::open_kem(kem, &secret)?)
+        }
         // `KeyName::of` takes its form from the recipient, so a key agreement
         // always has a public key to agree under. The remaining forms are the
         // ones this crate does not open.
@@ -283,6 +296,7 @@ impl<'a> KeyName<'a> {
                 cms::X963Kdf::for_recipient(key.algorithm).is_some(),
                 "a P-256 or P-384 key",
             ),
+            RecipientInfoKind::Kemri => (key.algorithm.is_kem(), "an ML-KEM key"),
             other => {
                 return Err(ActionError::Failed(format!(
                     "This container's recipient is a {other}, which decrypt_data does not open"

@@ -2101,9 +2101,11 @@ dependencies = [
  "base16ct",
  "cryptoki",
  "der",
+ "rite-openssl",
  "rite-sdk",
  "serde",
  "serde_json",
+ "zeroize",
 ]
 
 [[package]]

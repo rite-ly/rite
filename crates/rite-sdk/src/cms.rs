@@ -27,6 +27,8 @@ const ENVELOPED_DATA: &str = "1.2.840.113549.1.7.3";
 const AUTH_ENVELOPED_DATA: &str = "1.2.840.113549.1.9.16.1.23";
 /// `id-ori-kem` (RFC 9629 §3), the `OtherRecipientInfo` carrying a KEM.
 const ORI_KEM: &str = "1.2.840.113549.1.9.16.13.3";
+/// `id-alg-hkdf-with-sha256` (RFC 8619), the KDF RFC 9936 requires for ML-KEM.
+const HKDF_WITH_SHA256: &str = "1.2.840.113549.1.9.16.3.28";
 
 /// A CMS artifact could not be read as a wrap.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -849,26 +851,60 @@ fn read_ori(body: &[u8]) -> Result<RecipientFacts, CmsReadError> {
     read_kemri(kemri.expect_tag(TAG_SEQUENCE, "KEMRecipientInfo")?)
 }
 
-/// `KEMRecipientInfo` (RFC 9629 §3): version, rid, kem, kemct, kdf,
-/// kekLength, [0] ukm OPTIONAL, wrap, encryptedKey.
+/// The fields of a `KEMRecipientInfo` (RFC 9629 §3), as written.
+struct Kemri<'a> {
+    version: Tlv<'a>,
+    rid: Tlv<'a>,
+    kem: Tlv<'a>,
+    ciphertext: Tlv<'a>,
+    kdf: Tlv<'a>,
+    kek_length: Tlv<'a>,
+    /// The explicit [0] around the `ukm`.
+    ukm: Option<Tlv<'a>>,
+    wrap: Tlv<'a>,
+    /// Everything after `wrap`: `encryptedKey`, and nothing else when the
+    /// structure is sound.
+    encrypted_key: &'a [u8],
+}
+
+fn read_kemri_fields(body: &[u8]) -> Result<Kemri<'_>, CmsReadError> {
+    let (version, rest) = read_tlv(body)?;
+    let (rid, rest) = read_tlv(rest)?;
+    let (kem, rest) = read_tlv(rest)?;
+    let (ciphertext, rest) = read_tlv(rest)?;
+    let (kdf, rest) = read_tlv(rest)?;
+    let (kek_length, rest) = read_tlv(rest)?;
+    let (next, rest) = read_tlv(rest)?;
+    let (ukm, (wrap, encrypted_key)) = if next.tag == TAG_CONTEXT_0_CONSTRUCTED {
+        (Some(next), read_tlv(rest)?)
+    } else {
+        (None, (next, rest))
+    };
+    Ok(Kemri {
+        version,
+        rid,
+        kem,
+        ciphertext,
+        kdf,
+        kek_length,
+        ukm,
+        wrap,
+        encrypted_key,
+    })
+}
+
+/// What a `KEMRecipientInfo` says of the wrap.
 ///
 /// Unlike the key-agreement form, a KEM names its KDF in a field of its own,
 /// which is what the `kdf_oid` on a description is for.
 fn read_kemri(body: &[u8]) -> Result<RecipientFacts, CmsReadError> {
-    let (_version, after_version) = read_tlv(body)?;
-    let (rid, after_rid) = read_tlv(after_version)?;
-    let (kem, after_kem) = read_tlv(after_rid)?;
-    let (_kemct, after_kemct) = read_tlv(after_kem)?;
-    let (kdf, after_kdf) = read_tlv(after_kemct)?;
-    let (_kek_length, after_kek_length) = read_tlv(after_kdf)?;
-
-    let (next, after_next) = read_tlv(after_kek_length)?;
-    let (wrap, _) = if next.tag == TAG_CONTEXT_0_CONSTRUCTED {
-        read_tlv(after_next)?
-    } else {
-        (next, after_next)
-    };
-
+    let Kemri {
+        rid,
+        kem,
+        kdf,
+        wrap,
+        ..
+    } = read_kemri_fields(body)?;
     let description = WrapDescription::new(
         RecipientInfoKind::Kemri,
         algorithm_oid(&kem, "KEMRecipientInfo.kem")?,
@@ -1092,6 +1128,8 @@ pub enum RecipientInfo {
     },
     /// A `KeyAgreeRecipientInfo` under one-pass ECDH, for an EC public key.
     KeyAgreement(KeyAgreeRecipient),
+    /// A `KEMRecipientInfo`, for an ML-KEM public key.
+    Kem(KemRecipient),
 }
 
 impl RecipientInfo {
@@ -1103,6 +1141,7 @@ impl RecipientInfo {
                 key_identifier
             }
             Self::KeyAgreement(agreed) => &agreed.key_identifier,
+            Self::Kem(kem) => &kem.key_identifier,
         }
     }
 
@@ -1113,6 +1152,7 @@ impl RecipientInfo {
             Self::Kek { .. } => RecipientInfoKind::Kekri,
             Self::KeyTransport { .. } => RecipientInfoKind::Ktri,
             Self::KeyAgreement(_) => RecipientInfoKind::Kari,
+            Self::Kem(_) => RecipientInfoKind::Kemri,
         }
     }
 }
@@ -1166,7 +1206,7 @@ impl KeyAgreeRecipient {
         let bits = u32::try_from(AGREED_KEK_LEN * 8).unwrap_or(u32::MAX);
         let mut fields = vec![der::sequence(&[encoded_oid(oid::AES_256_WRAP)?])];
         if let Some(ukm) = &self.ukm {
-            fields.push(der::tlv(TAG_CONTEXT_0_CONSTRUCTED, &der::octet_string(ukm)));
+            fields.push(explicit_ukm(ukm));
         }
         fields.push(der::tlv(
             TAG_CONTEXT_2_CONSTRUCTED,
@@ -1200,6 +1240,61 @@ impl KeyAgreeRecipient {
         PublicKeyDer::new(spki).map_err(|e| err(format!("the ephemeral key: {e}")))
     }
 }
+
+/// A content-encryption key protected with ML-KEM in a CMS `KEMRecipientInfo`
+/// (RFC 9629, RFC 9936).
+///
+/// The sender encapsulates a secret to the recipient's public key. HKDF with
+/// SHA-256 uses the secret and [`other_info`](Self::other_info) to derive a
+/// 256-bit key-encryption key, and AES Key Wrap protects the
+/// content-encryption key with that key.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct KemRecipient {
+    /// The `subjectKeyIdentifier` rid.
+    pub key_identifier: RecipientIdentifier,
+    /// The ML-KEM parameter set the secret was encapsulated with.
+    pub algorithm: KeyAlgorithm,
+    /// The KEM ciphertext, `kemct`.
+    pub ciphertext: Vec<u8>,
+    /// The user keying material, when the sender supplied some.
+    pub ukm: Option<Vec<u8>>,
+    /// The CEK under AES-256 Key Wrap.
+    pub wrapped_key: Vec<u8>,
+}
+
+impl KemRecipient {
+    /// The `CMSORIforKEMOtherInfo` the KDF takes (RFC 9629 §5): the wrap
+    /// algorithm, the length of the derived key in bytes, and the `ukm` when
+    /// present.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`CmsReadError`] if this module's wrap identifier fails to
+    /// encode, which is unreachable.
+    pub fn other_info(&self) -> Result<Vec<u8>, CmsReadError> {
+        let mut fields = vec![
+            der::sequence(&[encoded_oid(oid::AES_256_WRAP)?]),
+            der::small_integer(KEM_KEK_LENGTH),
+        ];
+        fields.extend(self.ukm.as_deref().map(explicit_ukm));
+        Ok(der::sequence(&fields))
+    }
+}
+
+/// `kekLength` for AES-256 Key Wrap: [`AGREED_KEK_LEN`].
+const KEM_KEK_LENGTH: u8 = 32;
+
+/// The `ukm` field of a KEM recipient and of its KDF input, an explicit [0].
+fn explicit_ukm(ukm: &[u8]) -> Vec<u8> {
+    der::tlv(TAG_CONTEXT_0_CONSTRUCTED, &der::octet_string(ukm))
+}
+
+/// The NIST identifiers of the ML-KEM parameter sets.
+const ML_KEM_OIDS: [(&str, KeyAlgorithm); 3] = [
+    ("2.16.840.1.101.3.4.4.1", KeyAlgorithm::MlKem512),
+    ("2.16.840.1.101.3.4.4.2", KeyAlgorithm::MlKem768),
+    ("2.16.840.1.101.3.4.4.3", KeyAlgorithm::MlKem1024),
+];
 
 /// The curve identifier and the KDF of a key agreement with a key of
 /// `algorithm`, if it is one this module writes for.
@@ -1396,7 +1491,32 @@ fn recipient_info(envelope: &Envelope) -> Result<Vec<u8>, CmsReadError> {
             der::octet_string(encrypted_key),
         ])),
         RecipientInfo::KeyAgreement(agreed) => key_agree_recipient_info(agreed),
+        RecipientInfo::Kem(kem) => kem_recipient_info(kem),
     }
+}
+
+/// A `KEMRecipientInfo` (RFC 9629 §3) in the `OtherRecipientInfo` that
+/// carries it, tagged [4] in the `RecipientInfo` CHOICE.
+fn kem_recipient_info(kem: &KemRecipient) -> Result<Vec<u8>, CmsReadError> {
+    let (algorithm, _) = ML_KEM_OIDS
+        .iter()
+        .find(|(_, algorithm)| *algorithm == kem.algorithm)
+        .ok_or_else(|| err(format!("{} is not a KEM", kem.algorithm)))?;
+    let mut fields = vec![
+        der::small_integer(0),
+        der::tlv(TAG_CONTEXT_0_PRIMITIVE, kem.key_identifier.as_bytes()),
+        der::sequence(&[encoded_oid(algorithm)?]),
+        der::octet_string(&kem.ciphertext),
+        der::sequence(&[encoded_oid(HKDF_WITH_SHA256)?]),
+        der::small_integer(KEM_KEK_LENGTH),
+    ];
+    fields.extend(kem.ukm.as_deref().map(explicit_ukm));
+    fields.push(der::sequence(&[encoded_oid(oid::AES_256_WRAP)?]));
+    fields.push(der::octet_string(&kem.wrapped_key));
+    Ok(der::tlv(
+        TAG_CONTEXT_4_CONSTRUCTED,
+        &[encoded_oid(ORI_KEM)?, der::sequence(&fields)].concat(),
+    ))
 }
 
 /// A `KeyAgreeRecipientInfo`, tagged [1] in the `RecipientInfo` CHOICE, as
@@ -1618,12 +1738,99 @@ fn openable_recipient(recipient: &Tlv<'_>) -> Result<RecipientInfo, CmsReadError
                 wrapped_key: kari.encrypted_key.to_vec(),
             }))
         }
-        TAG_CONTEXT_4_CONSTRUCTED => Err(err(
-            "the recipient is an OtherRecipientInfo, which this reader does not open",
-        )),
+        TAG_CONTEXT_4_CONSTRUCTED => openable_kem(recipient.value).map(RecipientInfo::Kem),
         other => Err(err(format!(
             "RecipientInfo tag 0x{other:02x} is not a recipient this reader opens"
         ))),
+    }
+}
+
+/// A `KEMRecipientInfo` this crate can open, read to its end.
+fn openable_kem(body: &[u8]) -> Result<KemRecipient, CmsReadError> {
+    let (ori_type, after_type) = read_tlv(body)?;
+    let ori_type = oid_of(&ori_type, "OtherRecipientInfo.oriType")?;
+    if ori_type.as_str() != ORI_KEM {
+        return Err(err(format!(
+            "the recipient is an OtherRecipientInfo of type {ori_type}, which this reader does \
+             not open"
+        )));
+    }
+    let kemri = sole_element(after_type, "OtherRecipientInfo")?
+        .expect_tag(TAG_SEQUENCE, "KEMRecipientInfo")?;
+
+    let kemri = read_kemri_fields(kemri)?;
+    if kemri
+        .version
+        .expect_tag(TAG_INTEGER, "KEMRecipientInfo.version")?
+        != [0]
+    {
+        return Err(err("a KEMRecipientInfo must be version 0"));
+    }
+    if kemri.rid.tag == TAG_SEQUENCE {
+        return Err(err(
+            "the recipient is named by issuer and serial number, which identifies a certificate \
+             rather than a key",
+        ));
+    }
+    let key_identifier = kemri
+        .rid
+        .expect_tag(TAG_CONTEXT_0_PRIMITIVE, "rid.subjectKeyIdentifier")?;
+
+    let kem = plain_algorithm(&kemri.kem, "KEMRecipientInfo.kem")?;
+    let (_, algorithm) = ML_KEM_OIDS
+        .iter()
+        .find(|(oid, _)| *oid == kem.as_str())
+        .ok_or_else(|| {
+            err(format!(
+                "KEM algorithm {kem} is not an ML-KEM parameter set"
+            ))
+        })?;
+    let kdf = plain_algorithm(&kemri.kdf, "KEMRecipientInfo.kdf")?;
+    if kdf.as_str() != HKDF_WITH_SHA256 {
+        return Err(err(format!(
+            "key derivation algorithm {kdf} is not HKDF with SHA-256"
+        )));
+    }
+    if kemri
+        .kek_length
+        .expect_tag(TAG_INTEGER, "KEMRecipientInfo.kekLength")?
+        != [KEM_KEK_LENGTH]
+    {
+        return Err(err(
+            "the key encryption key is not 32 bytes, which id-aes256-wrap takes",
+        ));
+    }
+    let ukm = match kemri.ukm {
+        Some(ukm) => Some(sole_element(ukm.value, "ukm")?.expect_tag(TAG_OCTET_STRING, "ukm")?),
+        None => None,
+    };
+    let wrap = plain_algorithm(&kemri.wrap, "KEMRecipientInfo.wrap")?;
+    if wrap.as_str() != oid::AES_256_WRAP {
+        return Err(err(format!(
+            "key wrap algorithm {wrap} is not id-aes256-wrap"
+        )));
+    }
+    let wrapped_key = sole_element(kemri.encrypted_key, "KEMRecipientInfo")?
+        .expect_tag(TAG_OCTET_STRING, "encryptedKey")?;
+
+    Ok(KemRecipient {
+        key_identifier: RecipientIdentifier(key_identifier.to_vec()),
+        algorithm: *algorithm,
+        ciphertext: kemri
+            .ciphertext
+            .expect_tag(TAG_OCTET_STRING, "KEMRecipientInfo.kemct")?
+            .to_vec(),
+        ukm: ukm.map(<[u8]>::to_vec),
+        wrapped_key: wrapped_key.to_vec(),
+    })
+}
+
+/// The identifier of an algorithm that takes no parameters, as every one a
+/// KEM recipient names must have none (RFC 9629, RFC 9936).
+fn plain_algorithm(algorithm: &Tlv<'_>, field: &str) -> Result<Oid, CmsReadError> {
+    match exact_algorithm_parts(algorithm, field)? {
+        (oid, None) => Ok(oid),
+        (oid, Some(_)) => Err(err(format!("{field} {oid} carries parameters"))),
     }
 }
 
@@ -2468,7 +2675,7 @@ mod tests {
             ephemeral_point: generator.to_vec(),
             ..match key_agreement_envelope().recipient {
                 RecipientInfo::KeyAgreement(agreed) => agreed,
-                RecipientInfo::Kek { .. } | RecipientInfo::KeyTransport { .. } => unreachable!(),
+                _ => unreachable!(),
             }
         };
         let recipient = agreed.ephemeral_key(&p256_public_key(&generator)).unwrap();
@@ -2613,6 +2820,54 @@ mod tests {
             facts.recipient_key_identifier.is_some(),
             "the blob names its recipient by key id"
         );
+
+        // Written back, the recipient OpenSSL wrote is the same bytes.
+        let envelope = read_auth_enveloped(der).unwrap();
+        let RecipientInfo::Kem(kem) = &envelope.recipient else {
+            panic!("a KEM recipient, and not {:?}", envelope.recipient.kind());
+        };
+        assert_eq!(kem.algorithm, KeyAlgorithm::MlKem768);
+        assert_eq!(kem.ciphertext.len(), 1088);
+        assert_eq!(kem.wrapped_key.len(), 40);
+        let written = kem_recipient_info(kem).unwrap();
+        assert!(der.windows(written.len()).any(|bytes| bytes == written));
+    }
+
+    /// The `ukm` reaches the KDF input, and a field the reader does not
+    /// support is refused by name.
+    #[test]
+    fn a_kem_recipient_is_read_to_its_end() {
+        let kem = KemRecipient {
+            key_identifier: RecipientIdentifier(vec![1; 20]),
+            algorithm: KeyAlgorithm::MlKem512,
+            ciphertext: vec![2; 768],
+            ukm: Some(vec![3; 4]),
+            wrapped_key: vec![4; 40],
+        };
+        let written = kem_recipient_info(&kem).unwrap();
+        let (tlv, _) = read_tlv(&written).unwrap();
+        assert_eq!(openable_kem(tlv.value).unwrap(), kem);
+        let without = KemRecipient {
+            ukm: None,
+            ..kem.clone()
+        };
+        assert_ne!(kem.other_info().unwrap(), without.other_info().unwrap());
+
+        let altered = |from: &[u8], to: &[u8]| {
+            let mut body = tlv.value.to_vec();
+            let at = body.windows(from.len()).position(|w| w == from).unwrap();
+            body.splice(at..at + from.len(), to.iter().copied());
+            openable_kem(&body).unwrap_err().to_string()
+        };
+        let wrap = encoded_oid(oid::AES_256_WRAP).unwrap();
+        let mut other_wrap = wrap.clone();
+        *other_wrap.last_mut().unwrap() = 5;
+        assert!(altered(&wrap, &other_wrap).contains("id-aes256-wrap"));
+        let kdf = encoded_oid(HKDF_WITH_SHA256).unwrap();
+        let mut other_kdf = kdf.clone();
+        *other_kdf.last_mut().unwrap() = 29;
+        assert!(altered(&kdf, &other_kdf).contains("HKDF with SHA-256"));
+        assert!(altered(&[TAG_INTEGER, 1, 32], &[TAG_INTEGER, 1, 16]).contains("32 bytes"));
     }
 
     /// A blob carrying `authAttrs` is refused, by name.

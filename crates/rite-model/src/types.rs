@@ -927,13 +927,14 @@ const ENCRYPT: &[BackendNeed] = &[
     BackendNeed::when_reads("encryption_key", &[Capability::KeyTransport]),
     BackendNeed::when_reads("recipient", &[Capability::Random]),
 ];
-/// One of the three ways a backend opens a content key, which the key's
+/// One of the four ways a backend opens a content key, which the key's
 /// algorithm decides: unwrap under a symmetric key, decrypt under RSA, agree
-/// under EC.
+/// under EC, decapsulate under ML-KEM.
 const DECRYPT: &[BackendNeed] = &[BackendNeed::always(&[
     Capability::KeyTransport,
     Capability::KeyDecrypt,
     Capability::KeyAgreement,
+    Capability::KeyDecapsulation,
 ])];
 /// The polynomial's coefficients are drawn from the backend, and a key it
 /// holds is exported from it to be split.

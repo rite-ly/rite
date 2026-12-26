@@ -1893,6 +1893,17 @@ sections:
                     "{found:?}"
                 );
             }
+            // A token takes an AES key's bytes, and no private key's.
+            let on_token = |algorithm: &str| messages(&on("pkcs11").replace("AES-256", algorithm));
+            let refusal = "imports only AES keys";
+            let found = on_token("ECDSA-P256");
+            assert!(found.iter().any(|e| e.contains(refusal)), "{found:?}");
+            let found = on_token("AES-128");
+            assert!(!found.iter().any(|e| e.contains(refusal)), "{found:?}");
+            assert!(
+                found.iter().any(|e| e.contains("without 'label'")),
+                "{found:?}"
+            );
         }
 
         /// A step that uses a key after the step deleting it is refused, a
@@ -3059,6 +3070,116 @@ sections:
                     .any(|e| e.contains("'make_again'") && e.contains("step 'make'")),
                 "{found:?}"
             );
+        }
+
+        /// Rite reads the key pairs a token holds, and no symmetric key yet.
+        #[test]
+        fn a_held_key_is_a_key_pair() {
+            let symmetric =
+                on_token(ON_TOKEN).replacen("algorithm: ECDSA-P256", "algorithm: AES-256", 1);
+            let found = messages(&symmetric);
+            assert!(
+                found.iter().any(|e| e.contains("only key pairs")),
+                "{found:?}"
+            );
+        }
+
+        /// A token wraps its keys itself: no container, an unwrap that says
+        /// what comes out, a label for each key that arrives, and an import
+        /// of AES keys only.
+        #[test]
+        fn a_token_wraps_and_takes_in_keys_its_own_way() {
+            let with = |step: &str| {
+                messages(&replaced(
+                    &generating_on_token(
+                        ", label: root-2026, policy: { extractable: true, usages: [sign, wrap, unwrap] }",
+                    ),
+                    "      sign:\n",
+                    &format!("{step}      sign:\n"),
+                ))
+            };
+            let wrap = |scheme: &str| {
+                with(&format!(
+                    "      wrap:\n        action: wrap_key\n        backend: token\n        \
+                     reads: {{ key_to_wrap: \"${{artifact.ca_key}}\", wrapping_key: \
+                     \"${{artifact.ca_key}}\" }}\n        with: {{ {scheme} }}\n        \
+                     creates: wrapped\n"
+                ))
+            };
+            assert_eq!(
+                wrap("scheme: RSA-AES-KEY-WRAP-SHA256"),
+                Vec::<String>::new()
+            );
+            for scheme in ["", "scheme: CMS-AES-256-GCM"] {
+                let found = wrap(scheme);
+                assert!(
+                    found
+                        .iter()
+                        .any(|e| e.contains("'wrap'") && e.contains("AES-256-KWP")),
+                    "{found:?}"
+                );
+            }
+
+            let unwrap = |parameters: &str| {
+                with(&format!(
+                    "      wrap:\n        action: wrap_key\n        backend: token\n        \
+                     reads: {{ key_to_wrap: \"${{artifact.ca_key}}\", wrapping_key: \
+                     \"${{artifact.ca_key}}\" }}\n        with: {{ scheme: \
+                     RSA-AES-KEY-WRAP-SHA256 }}\n        creates: wrapped\n      \
+                     restore:\n        action: unwrap_key\n        backend: token\n        \
+                     reads: {{ unwrapping_key: \"${{artifact.ca_key}}\", wrapped_data: \
+                     \"${{artifact.wrapped}}\" }}\n        with: {{ {parameters} }}\n        \
+                     creates: restored\n"
+                ))
+            };
+            assert_eq!(
+                unwrap("algorithm: ECDSA-P256, label: back"),
+                Vec::<String>::new()
+            );
+            // A key deleted frees its label, as in a recovery drill.
+            let drill = |delete: &str| {
+                with(&format!(
+                    "      wrap:\n        action: wrap_key\n        backend: token\n        \
+                     reads: {{ key_to_wrap: \"${{artifact.ca_key}}\", wrapping_key: \
+                     \"${{artifact.ca_key}}\" }}\n        with: {{ scheme: \
+                     RSA-AES-KEY-WRAP-SHA256 }}\n        creates: wrapped\n{delete}      \
+                     import:\n        action: import_key\n        backend: token\n        \
+                     reads: {{ key_material: \"${{artifact.wrapped}}\" }}\n        with: {{ \
+                     algorithm: AES-256, label: root-2026 }}\n"
+                ))
+            };
+            let taken = |found: &[String]| found.iter().any(|e| e.contains("already uses it"));
+            assert!(taken(&drill("")));
+            let found = drill(
+                "      delete:\n        action: delete_key\n        backend: token\n        \
+                 reads: \"${artifact.ca_key}\"\n",
+            );
+            assert!(!taken(&found), "{found:?}");
+
+            // What a step sealed in a container does not open on the token.
+            let container = with(
+                "      wrap:\n        action: wrap_key\n        backend: token\n        reads: { \
+                 key_to_wrap: \"${artifact.ca_key}\", wrapping_key: \"${artifact.ca_key}\" \
+                 }\n        creates: wrapped\n      restore:\n        action: unwrap_key\n        \
+                 backend: token\n        reads: { unwrapping_key: \"${artifact.ca_key}\", \
+                 wrapped_data: \"${artifact.wrapped}\" }\n        with: { algorithm: \
+                 ECDSA-P256, label: back }\n        creates: restored\n",
+            );
+            assert!(
+                container
+                    .iter()
+                    .any(|e| e.contains("'restore'") && e.contains("CMS container")),
+                "{container:?}"
+            );
+
+            for (parameters, expected) in [
+                ("label: back", "without 'algorithm'"),
+                ("algorithm: ECDSA-P256", "without 'label'"),
+                ("algorithm: ECDSA-P256, label: root-2026", "step 'make'"),
+            ] {
+                let found = unwrap(parameters);
+                assert!(found.iter().any(|e| e.contains(expected)), "{found:?}");
+            }
         }
 
         /// A token's user login covers every use of its keys in the run:

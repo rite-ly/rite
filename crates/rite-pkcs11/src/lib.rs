@@ -4,8 +4,9 @@
 //!
 //! A session against a vendor module: it reports what the token is, what
 //! mechanisms it offers, and what a key it holds is permitted to do; it logs
-//! in as the token's user, generates and destroys EC and RSA key pairs, and
-//! signs with them.
+//! in as the token's user, generates, imports and destroys keys, signs, and
+//! moves keys and data keys in and out under other keys. The token does the
+//! cryptography: this crate implements none.
 //!
 //! The reason to build it in this order is that the wrapping model rests on
 //! claims about PKCS#11 that nothing in this workspace could test: that
@@ -26,6 +27,8 @@ mod backend;
 mod config;
 mod error;
 mod keys;
+mod objects;
+mod transport;
 
 pub use backend::Pkcs11TokenBackend;
 pub use config::Pkcs11Config;

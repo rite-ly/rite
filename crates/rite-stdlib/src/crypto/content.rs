@@ -76,3 +76,16 @@ pub fn open_key_agreement(
 ) -> Result<Zeroizing<Vec<u8>>, BackendError> {
     rite_openssl::open_key_agreement(agreed, secret)
 }
+
+/// Recover the content-encryption key a KEM recipient carries, from the secret
+/// the recipient's key decapsulated.
+///
+/// # Errors
+///
+/// As [`open_key_agreement`].
+pub fn open_kem(
+    kem: &cms::KemRecipient,
+    secret: &AgreedSecret,
+) -> Result<Zeroizing<Vec<u8>>, BackendError> {
+    rite_openssl::open_kem(kem, secret)
+}

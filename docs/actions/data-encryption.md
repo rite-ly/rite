@@ -18,7 +18,10 @@ Encrypted data says only that the bytes are unreadable without the key they are 
 - **Parameters:** `scheme`, the container, whose only value and default is `CMS-AES-256-GCM`;
   `expect_recipient`, the recipient's `sha256:` fingerprint, with `recipient` only.
 - **Creates:** encrypted data.
-- **Backends:** OpenSSL.
+- **Backends:** OpenSSL and PKCS#11. To encrypt under `encryption_key`, a PKCS#11 token needs the
+  `CKM_AES_KEY_WRAP` mechanism (see
+  [What a token supports](../backends/overview.md#what-a-token-supports)). When the step encrypts to
+  a `recipient`, the token only supplies random bytes.
 - **Transcript:**
   - A public `backend_operation` fact recording the scheme, the data artifact by name (and which
     share, for a share), the encryption key by name and check value, the encrypted artifact's
@@ -38,6 +41,10 @@ seal_runbook:
 `data` can be a material brought into the room, a document an earlier step produced, or the
 output of another decrypt. `scheme` takes one value. Write it in a ceremony only when the choice
 should be visible in the printed script.
+
+`encrypt_data` does not accept an ML-KEM `recipient`. Instead, generate an AES-256 key with
+`extractable: true` on the OpenSSL backend and encrypt the data with it as `encryption_key`. Then
+wrap that key to the ML-KEM key with [`wrap_key`](key-wrapping.md#wrap_key).
 
 ### Envelope encryption
 
@@ -126,8 +133,9 @@ The holder decrypts the result with `decrypt_data` and the private key in a back
   `decryption_key`, a key held by the backend.
 - **Parameters:** none.
 - **Creates:** a secret, the decrypted data.
-- **Backends:** OpenSSL for every container form; PIV and YubiKey for a public-key recipient (see
-  [Decrypting CMS files from other tools](#decrypting-cms-files-from-other-tools)).
+- **Backends:** OpenSSL and PKCS#11; PIV and YubiKey for a public-key recipient. For the container
+  forms each one opens, see
+  [Decrypting CMS files from other tools](#decrypting-cms-files-from-other-tools).
 - **Transcript:** a public `backend_operation` fact recording:
   - The scheme.
   - The encrypted artifact by name and digest.
@@ -199,7 +207,7 @@ steps:
 ```
 
 The file must be an `AuthEnvelopedData` container with AES-256-GCM content and one recipient, in
-one of three forms:
+one of four forms:
 
 - a `KEKRecipientInfo` under `id-aes256-wrap`, for a 256-bit key held by the backend and named by
   its check value
@@ -207,8 +215,17 @@ one of three forms:
   RSA-2048 or RSA-4096 key held by the backend with the `unwrap` usage
 - a `KeyAgreeRecipientInfo` under ECDH with the X9.63 KDF and `id-aes256-wrap`, for a P-256 or
   P-384 key held by the backend with the `derive` usage
+- a `KEMRecipientInfo` under ML-KEM, HKDF with SHA-256 and `id-aes256-wrap`, for an ML-KEM key held
+  by a PKCS#11 token with the `decapsulate` usage
 
-The `openssl` backend decrypts all three forms. A PIV card (`piv` or `yubikey`) decrypts
+The `openssl` backend decrypts the first three forms. It opens a key sealed to an ML-KEM key with
+[`unwrap_key`](key-wrapping.md#unwrap_key), and does not decrypt data sealed to one.
+
+A PKCS#11 token decrypts each form it has the mechanism for: `CKM_AES_KEY_WRAP`,
+`CKM_RSA_PKCS_OAEP` with SHA-256, `CKM_ECDH1_DERIVE`, or `CKM_ML_KEM`. On a token that has no
+`unwrap` usage for RSA keys, such as a NetHSM, the RSA key needs `decrypt` instead.
+
+A PIV card (`piv` or `yubikey`) decrypts
 `KeyTransRecipientInfo` and `KeyAgreeRecipientInfo` with a key in slot 9D or a retired
 key-management slot (`82`..`95`), declared as a held key in the ceremony. An RSA key on a card is
 RSA-2048, or RSA-4096 on a YubiKey with firmware 5.7 or later. A card holds no symmetric key, so

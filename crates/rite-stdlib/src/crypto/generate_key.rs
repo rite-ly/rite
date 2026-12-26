@@ -2,12 +2,12 @@
 
 use rite_model::ActionType;
 use rite_runtime::{
-    Action, ActionError, ArtifactValue, HandlerContext, Icon, Reporter, StepInfo, StepResult,
-    parse_params,
+    Action, ActionError, ArtifactValue, HandlerContext, Icon, PlannedStep, Reporter, StepInfo,
+    StepResult, parse_params,
 };
 use rite_sdk::{
     AccessAxis, AccessPolicy, Backend, KeyAlgorithm, KeyId, KeyMetadata, KeyPolicy,
-    KeySecurityAttributes, KeySpec,
+    KeySecurityAttributes, KeySpec, Provider,
 };
 use serde_json::json;
 
@@ -23,13 +23,19 @@ impl Action for GenerateKeyAction {
         ActionType::GenerateKey
     }
 
-    fn unsupported_params(&self, params: &serde_json::Value, _step: &StepInfo) -> Vec<String> {
+    fn unsupported_params(
+        &self,
+        params: &serde_json::Value,
+        step: &PlannedStep<'_>,
+    ) -> Vec<String> {
         // Whether the name is a key algorithm at all is settled during
         // resolution. What is left is whether this build can generate one.
         let Ok(typed) = parse_params::<GenerateKeyParams>(params) else {
             return Vec::new();
         };
-        unavailable_here(typed.algorithm).into_iter().collect()
+        unavailable_here(typed.algorithm, step.provider())
+            .into_iter()
+            .collect()
     }
 
     fn execute(
@@ -238,20 +244,31 @@ fn refuse_unkept_access(declared: AccessPolicy, reported: AccessPolicy) -> Resul
     Ok(())
 }
 
-/// Whether this build can generate keys of this algorithm at all.
+/// Why this build cannot make or wrap to a key of `algorithm` on `provider`,
+/// if it cannot. A device answers for itself, so only what the library this
+/// build links would do is limited.
 ///
 /// Saying so at check time is worth more than the mid-run failure it replaces,
 /// and it is build-relative rather than a defect in the ceremony: another
 /// machine's build may run the same document.
 #[cfg(feature = "openssl")]
-fn unavailable_here(algorithm: KeyAlgorithm) -> Option<String> {
+pub(crate) fn unavailable_here(
+    algorithm: KeyAlgorithm,
+    provider: Option<Provider>,
+) -> Option<String> {
+    if !matches!(provider, Some(Provider::Openssl | Provider::Mock)) {
+        return None;
+    }
     rite_openssl::build_limitation(algorithm)
         .map(|reason| format!("key algorithm '{algorithm}' {reason}"))
 }
 
 /// With no software backend compiled in, there is no library to ask.
 #[cfg(not(feature = "openssl"))]
-fn unavailable_here(_algorithm: KeyAlgorithm) -> Option<String> {
+pub(crate) fn unavailable_here(
+    _algorithm: KeyAlgorithm,
+    _provider: Option<Provider>,
+) -> Option<String> {
     None
 }
 
@@ -265,6 +282,20 @@ mod tests {
     use rite_runtime::test_support::ReporterHarness;
     use rite_sdk::AccessWhen;
     use std::collections::HashMap;
+
+    /// The library this build links limits the keys it makes itself, and not
+    /// those a device makes.
+    #[cfg(feature = "openssl")]
+    #[test]
+    fn a_build_limit_is_of_the_software_that_makes_the_key() {
+        let limits = |provider| {
+            usize::from(unavailable_here(KeyAlgorithm::MlKem768, Some(provider)).is_some())
+        };
+        let here = usize::from(rite_openssl::build_limitation(KeyAlgorithm::MlKem768).is_some());
+        assert_eq!(limits(Provider::Openssl), here);
+        assert_eq!(limits(Provider::Mock), here);
+        assert_eq!(limits(Provider::Pkcs11), 0);
+    }
 
     /// Generate a P-256 key in slot 9C on `backend` with `policy`, and
     /// return the run's error or its `generate_key` record.

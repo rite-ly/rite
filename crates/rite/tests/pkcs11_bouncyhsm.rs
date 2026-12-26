@@ -27,11 +27,21 @@ use std::net::TcpStream;
 use std::thread::JoinHandle;
 use std::time::Duration;
 
+use openssl::pkey::PKey;
+use rite_openssl::OpenSslBackend;
 use rite_runtime::Response;
+use rite_sdk::cms::Recipient;
+use rite_sdk::{
+    KeyAlgorithm, KeyPolicy, KeySpec, KeyStoreBackend, KeyTransportBackend, PublicKeyDer,
+    WrapScheme,
+};
 use serde_json::{Value, json};
 use tungstenite::{Message, WebSocket};
 
-use pkcs11::{TOKEN, USER_CLEANUP, assert_root_ca, root_ca_example, run, setting, token};
+use pkcs11::{
+    TOKEN, USER_CLEANUP, assert_custody, assert_root_ca, custody, fresh, on_token, root_ca_example,
+    run, setting, token, verify_oneshot_off_token,
+};
 
 /// What the person at the pad does when the token asks for a PIN.
 enum Press {
@@ -187,4 +197,70 @@ fn a_login_refused_on_the_pad_is_retried_there() {
         ]
     );
     assert_eq!(run.operations("authenticate").len(), 1);
+}
+
+/// Keys and secrets move through the token: see [`custody`].
+#[test]
+#[ignore = "needs a BouncyHsm token; see the module documentation"]
+fn keys_and_secrets_move_through_the_token() {
+    let (_turn, module) = token();
+    let data = b"custody\n";
+    let _pad = PinPad::attend(vec![Press::Pin("1234")]);
+    let run = run(&custody(&module, "on_device"), data, vec![]);
+    run.completed();
+    assert_custody(&run, data);
+}
+
+/// Post-quantum keys. One ceremony makes an ML-KEM key on the token and signs
+/// with an ML-DSA key. A secret is then sealed to the ML-KEM key outside Rite's
+/// ceremonies, and a second one opens it with the key the token holds.
+#[test]
+#[ignore = "needs a BouncyHsm token; see the module documentation"]
+fn post_quantum_keys_sign_and_open() {
+    let (_turn, module) = token();
+    let label = fresh();
+    let data = b"post-quantum\n";
+    let _pad = PinPad::attend(vec![Press::Pin("1234")]);
+    let first = run(
+        &on_token(include_str!("pkcs11/ml_kem_key.rite.yaml"), &module, &label),
+        data,
+        vec![],
+    );
+    first.completed();
+    let signer = PKey::public_key_from_der(first.bytes("signer_public")).unwrap();
+    verify_oneshot_off_token(&signer, data, first.bytes("signature"));
+
+    let reader = PublicKeyDer::new(first.bytes("reader_public").to_vec()).unwrap();
+    let mut host = OpenSslBackend::try_new("host").unwrap();
+    let secret = [7; 32];
+    let spec = KeySpec {
+        algorithm: KeyAlgorithm::Aes256,
+        label: "secret".to_string(),
+        policy: KeyPolicy {
+            extractable: true,
+            ..KeyPolicy::default_for(KeyAlgorithm::Aes256)
+        },
+        location_hint: None,
+    };
+    let secret_key = host.import_key(spec, &secret, None).unwrap();
+    let sealed = host
+        .wrap_to_public(
+            &secret_key.key_id,
+            &Recipient::key(reader).unwrap(),
+            WrapScheme::CmsAes256Gcm,
+        )
+        .unwrap();
+
+    let _pad = PinPad::attend(vec![Press::Pin("1234")]);
+    let second = run(
+        &on_token(
+            include_str!("pkcs11/ml_kem_open.rite.yaml"),
+            &module,
+            &label,
+        ),
+        sealed.data(),
+        vec![],
+    );
+    second.completed();
+    assert_eq!(second.bytes("opened"), secret);
 }

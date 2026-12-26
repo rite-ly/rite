@@ -1,0 +1,126 @@
+version: "0.3"
+name: Operator
+backends:
+  hsm:
+    provider: pkcs11
+    module: "MODULE"
+    token_label: TOKEN
+  host:
+    provider: openssl
+credentials:
+  admin:
+    backend: hsm
+    grants: [manage_keys]
+    login: so
+    source: entered
+  operator:
+    backend: hsm
+    grants: [use_keys]
+    source: entered
+materials:
+  data:
+    type: bytes
+    path: data.txt
+roles:
+  officer:
+    name: Officer
+sections:
+  main:
+    role: ${role.officer}
+    steps:
+      admin_login:
+        action: authenticate
+        backend: hsm
+        reads:
+          credential: ${credential.admin}
+      make_signer:
+        action: generate_key
+        backend: hsm
+        with:
+          algorithm: Ed25519
+          label: ed-RUN
+        creates: signer
+      make_reader:
+        action: generate_key
+        backend: hsm
+        with:
+          algorithm: RSA-2048
+          label: rsa-RUN
+          policy:
+            usages: [sign, decrypt]
+        creates: reader
+      export_signer:
+        action: export_public
+        backend: hsm
+        reads: ${artifact.signer}
+        creates: signer_public
+      admin_logout:
+        action: end_session
+        backend: hsm
+        reads:
+          credential: ${credential.admin}
+      operator_login:
+        action: authenticate
+        backend: hsm
+        reads:
+          credential: ${credential.operator}
+      sign:
+        action: sign_data
+        backend: hsm
+        reads:
+          key: ${artifact.signer}
+          data: ${artifact.data}
+        creates: signature
+      seal:
+        action: encrypt_data
+        backend: host
+        reads:
+          data: ${artifact.data}
+          recipient: ${artifact.reader}
+        creates: sealed
+      open:
+        action: decrypt_data
+        backend: hsm
+        reads:
+          encrypted_data: ${artifact.sealed}
+          decryption_key: ${artifact.reader}
+        creates: opened
+      split:
+        action: split_secret
+        backend: hsm
+        reads:
+          secret: ${artifact.opened}
+        with:
+          threshold: 2
+          shares: 3
+        creates: shares
+      seal_share:
+        action: encrypt_data
+        backend: host
+        reads:
+          data: ${artifact.shares.share_1}
+          recipient: ${artifact.reader}
+        creates: sealed_share
+      operator_logout:
+        action: end_session
+        backend: hsm
+        reads:
+          credential: ${credential.operator}
+      admin_login_again:
+        action: authenticate
+        backend: hsm
+        reads:
+          credential: ${credential.admin}
+      delete_signer:
+        action: delete_key
+        backend: hsm
+        reads: ${artifact.signer}
+      delete_reader:
+        action: delete_key
+        backend: hsm
+        reads: ${artifact.reader}
+      admin_logout_again:
+        action: end_session
+        backend: hsm
+        reads:
+          credential: ${credential.admin}

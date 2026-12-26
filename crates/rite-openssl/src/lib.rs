@@ -36,7 +36,9 @@ mod backend;
 mod chain;
 mod content;
 
-pub use backend::{OpenSslBackend, open_key_agreement, recipient_info_for, verify_signature};
+pub use backend::{
+    OpenSslBackend, open_kem, open_key_agreement, recipient_info_for, verify_signature,
+};
 pub use chain::{ChainOutcome, VerifiedChain, chain_verifier, verify_certificate_chain};
 pub use content::{SealedContent, open_content, seal_content};
 
@@ -66,12 +68,7 @@ pub const ML_KEM_AVAILABLE: bool = cfg!(ossl360);
 /// because another machine's build may run the same document.
 #[must_use]
 pub fn build_limitation(algorithm: rite_sdk::KeyAlgorithm) -> Option<&'static str> {
-    use rite_sdk::KeyAlgorithm;
-    if matches!(
-        algorithm,
-        KeyAlgorithm::MlKem512 | KeyAlgorithm::MlKem768 | KeyAlgorithm::MlKem1024
-    ) && !ML_KEM_AVAILABLE
-    {
+    if algorithm.is_kem() && !ML_KEM_AVAILABLE {
         return Some("needs a build linked against OpenSSL 3.6 or later, and this one is not");
     }
     None

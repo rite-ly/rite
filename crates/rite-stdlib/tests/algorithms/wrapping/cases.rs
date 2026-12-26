@@ -728,7 +728,8 @@ pub const FIXTURES: &[Fixture] = &[
         decrypt_data: read_fails(Unsupported, Check, NO_SUCH_ALGORITHM),
     },
     // A KEM. `unwrap_key` opens it through OpenSSL, since the command line
-    // names the key as Rite now does; `decrypt_data` has no opening for it.
+    // names the key as Rite now does; `decrypt_data` needs a backend that
+    // decapsulates, and the software one does not.
     Fixture {
         name: "kemri-ml-kem-768",
         content: GCM,
@@ -741,7 +742,7 @@ pub const FIXTURES: &[Fixture] = &[
         decrypt_data: read_fails(
             Unsupported,
             Step,
-            "OtherRecipientInfo, which this reader does not open",
+            "cannot decapsulate a key to open a data key",
         ),
     },
     // A password. OpenSSL derives the key-encryption key under the content

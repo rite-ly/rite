@@ -54,7 +54,7 @@ impl Action for EncryptDataAction {
         backend: Option<&mut dyn Backend>,
     ) -> Result<StepResult, ActionError> {
         let typed: EncryptDataParams = parse_params(params)?;
-        let scheme = typed.scheme.unwrap_or(WrapScheme::CmsAes256Gcm);
+        let scheme = typed.scheme.unwrap_or_default();
         if !scheme.carries_content() {
             return Err(ActionError::Failed(format!(
                 "encrypt_data writes a container that carries content, and {scheme} carries \

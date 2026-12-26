@@ -19,7 +19,8 @@ are not a key, see [Data encryption](data-encryption.md).
 - **Parameters:** `scheme`, the container, by default `CMS-AES-256-GCM`; `expect_recipient`, the
   recipient's `sha256:` fingerprint, with `recipient` only.
 - **Creates:** a wrapped key.
-- **Backends:** OpenSSL. PIV and YubiKey cannot wrap because the card never releases a key.
+- **Backends:** OpenSSL, and PKCS#11 with a raw scheme (see [On a PKCS#11
+  token](#on-a-pkcs11-token)). PIV and YubiKey cannot wrap because the card never releases a key.
 - **Transcript:**
   - A public `backend_operation` fact recording the scheme, key and wrapping key by name, the path
     taken, the input key's fingerprint or check value, the wrapped artifact's digest, and the
@@ -59,11 +60,47 @@ escrow_to_custodian:
 Name exactly one of these inputs. `rite check` rejects a step that names neither or both because
 the path would be undetermined.
 
-Both paths ask the backend for the key in DER before encrypting it. The OpenSSL backend therefore
-holds the plaintext private key in process memory. This suits software keys. A key generated
-inside a hardware boundary and marked non-extractable cannot be wrapped this way. Moving such a
-key requires the vendor's own cloning or backup procedure. A ceremony can wrap a key it generated
-only if the key's policy allows it; see [Key policy](#key-policy).
+The OpenSSL backend encrypts the key's DER, so it holds the plaintext private key in process
+memory. This suits software keys. A PKCS#11 token wraps inside the token, and the key never reaches
+the host. Neither wraps a key made as non-extractable: moving such a key requires the vendor's own
+cloning or backup procedure. A ceremony can wrap a key it generated only if the key's policy allows
+it; see [Key policy](#key-policy).
+
+### On a PKCS#11 token
+
+Set `scheme` to a raw scheme, one whose output is raw bytes (see
+[Choosing a scheme](#choosing-a-scheme)). `rite check` refuses the default, a CMS container, because
+Rite could write it only with the key in plaintext on the host.
+
+- `AES-128-KWP`, `AES-256-KWP`, `AES-128-KW`, and `AES-256-KW` wrap under an AES key held by the
+  token. The `KW` schemes wrap only AES keys.
+- `RSA-AES-KEY-WRAP-SHA256` and `RSA-OAEP-SHA256` wrap to an RSA key held by the token or to a
+  `recipient`. On a token, `RSA-OAEP-SHA256` wraps only AES keys.
+
+```yaml
+back_up_signing_key:
+  action: wrap_key
+  backend: hsm
+  reads:
+    key_to_wrap: ${artifact.signing_key}
+    wrapping_key: ${artifact.kek}
+  with:
+    scheme: AES-256-KWP
+  creates: signing_key_backup
+```
+
+`rite check` refuses two uses of a token:
+
+- Unwrapping a `wrapped_key` material. Rite reads the file as a CMS container, which a token does not
+  open. A token unwraps only a key that a step of the same ceremony wrapped with a raw scheme.
+- Using an AES key that the token held before the ceremony. A `backend_key` material declares only a
+  key pair (see [Materials](../writing/artifacts-and-credentials.md#materials)).
+
+The `KWP` schemes need the PKCS#11 mechanism `CKM_AES_KEY_WRAP_PAD`. Some tokens pad as RFC 5649
+requires under that name, and others use an older, incompatible padding. Before it uses the mechanism,
+Rite checks the token against a test vector of RFC 5649. The step fails if the output differs. Not
+every token supports every raw scheme; see
+[What a token supports](../backends/overview.md#what-a-token-supports).
 
 ### Recipient pinning
 
@@ -156,12 +193,15 @@ example](https://github.com/rite-ly/rite/blob/main/examples/pki/root_ca_post_qua
 Not every key type can receive a wrap. Ed25519 and ML-DSA sign but do not encapsulate. The step
 rejects either key with a message that explains why, rather than an error from inside OpenSSL.
 
-Generating an ML-KEM key or wrapping to one requires OpenSSL 3.6 or later. See
+Wrapping to an ML-KEM key requires OpenSSL 3.6 or later, even when a token holds the key. See
 [OpenSSL](../backends/openssl.md#openssl-version). CMS carries an ML-KEM recipient in a
-`KEMRecipientInfo` (RFC 9629), which OpenSSL 3.5 does not implement. When the ceremony generates
-the key, `rite check` warns and `rite run` refuses before the ceremony starts on a build against
-OpenSSL 3.5. When the recipient is an external public key, its algorithm is unknown until the step
-runs. A build against OpenSSL 3.5 therefore refuses it at that point instead.
+`KEMRecipientInfo` (RFC 9629), which OpenSSL 3.5 does not implement. A build against OpenSSL 3.5
+refuses the wrap:
+
+- When a step of the ceremony generates the ML-KEM key, `rite check` warns and `rite run` refuses
+  before the first step.
+- When the recipient is an external public key, its algorithm is unknown until the step runs. The
+  step then fails.
 
 ## `unwrap_key`
 
@@ -169,12 +209,13 @@ runs. A build against OpenSSL 3.5 therefore refuses it at that point instead.
 
 - **Reads:** `unwrapping_key`, a key held by the backend; `wrapped_data`, a wrapped key.
 - **Parameters:**
-  - `algorithm`, the recovered key's algorithm, required for a symmetric key.
+  - `algorithm`, the recovered key's algorithm, required for a symmetric key or an ML-KEM
+    key, and on a PKCS#11 token.
   - `expect_key`, its `sha256:` fingerprint or `cmac-aes:` check value.
-  - `label`, by default `unwrapped-key`.
+  - `label`, by default `unwrapped-key`. A PKCS#11 token requires it.
   - `policy`, what the recovered key may do (see [Key policy](#key-policy)).
 - **Creates:** a key held by the backend.
-- **Backends:** OpenSSL. PIV and YubiKey cannot import a key.
+- **Backends:** OpenSSL and PKCS#11. PIV and YubiKey cannot import a key.
 - **Transcript:** a public `backend_operation` fact recording:
   - The scheme, unwrapping key and wrapped artifact by name, the wrapped artifact's digest, and the
     label.
@@ -195,11 +236,17 @@ restore_kek:
   creates: kek
 ```
 
-A wrapped key carries no description of what it is. A 32-byte secret and any other 32 bytes are
-the same bytes. The receiving ceremony therefore declares what it restores, as well as its
-`policy`. A key pair identifies itself once its DER parses, so `algorithm` is optional for a key
-pair. When supplied, the step checks the algorithm against the recovered key. A mismatch fails
-the step instead of importing a key the ceremony did not mean to restore.
+A wrapped key carries no description of what it is. A 32-byte secret and any other 32 bytes are the
+same bytes. The receiving ceremony therefore declares what it restores, as well as its `policy`.
+
+On OpenSSL, a key pair identifies itself once its DER parses. `algorithm` is therefore optional for
+a key pair, except an ML-KEM one, whose default usages differ. On a PKCS#11 token, `algorithm` is
+always required. When supplied, the step checks the algorithm against the recovered key. A mismatch
+fails the step instead of importing a key the ceremony did not mean to restore.
+
+A PKCS#11 token unwraps the key inside the token. It then reports the public key of an RSA key, but
+usually not of another key pair. Without the public key, the transcript names the key only by its
+label, and Rite cannot check `expect_key`. The step fails if `expect_key` is set.
 
 `expect_key` identifies the key as the transcript does: a `sha256:` fingerprint for a key pair or
 a `cmac-aes:` check value for a symmetric key. This is usually the value recorded by the origin
@@ -232,10 +279,10 @@ without the decryption.
 - **Parameters:**
   - `algorithm`, required.
   - `expect_key`, as for `unwrap_key`.
-  - `label`, by default `imported-key`.
+  - `label`, by default `imported-key`. A PKCS#11 token requires it.
   - `policy`, as for `unwrap_key`.
 - **Creates:** a key held by the backend.
-- **Backends:** OpenSSL. PIV and YubiKey cannot import a key.
+- **Backends:** OpenSSL, and PKCS#11 for an AES key. PIV and YubiKey cannot import a key.
 - **Transcript:** a public `backend_operation` fact recording:
   - The material and passphrase artifacts by name.
   - The declared algorithm, label, `expect_key`, and policy.
@@ -293,9 +340,11 @@ fails before wrapping and names the step whose policy must change. See
 `unwrap_key` and `import_key` take the same `policy` block for the key they install, except for
 `authentication` and `presence`. A wrapped key and plain key bytes carry no policy information.
 Declare the key's policy in the receiving ceremony. The algorithm selects the default `usages`,
-as it does for `generate_key`: sign and verify for a key pair, and wrap and unwrap for an AES key.
-`extractable` defaults to `true` because the backend has just held the key in plaintext. The run
-cannot support a claim that the key is non-extractable.
+as it does for `generate_key`: `sign` for a key pair, `decapsulate` for an ML-KEM key pair, and
+`wrap` and `unwrap` for an AES key.
+On OpenSSL, `extractable` defaults to `true` because the backend has just held the key in plaintext.
+The run cannot support a claim that the key is non-extractable. On a PKCS#11 token, `extractable`
+defaults to `false`, as it does for `generate_key`. Set it to `true` to wrap the key again.
 
 ## What the transcript records
 

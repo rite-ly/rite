@@ -39,7 +39,7 @@ use rite_model::{
     ActId, ActionType, ArtifactId, Ceremony, EventTime, FileKind, HeldKey, Level, MaterialId,
     MaterialKind, MaterialSource, OutputId, ParamId, RoleId, Step, TranscriptHeader,
 };
-use rite_sdk::{Backend, BackendError, Retriability};
+use rite_sdk::{Backend, BackendError, KeyAlgorithm, Provider, Retriability};
 use thiserror::Error;
 
 use crate::actions::ArtifactValue;
@@ -213,7 +213,13 @@ pub trait Action: Send + Sync {
     /// [`literal_expr_value`](rite_model::expression::literal_expr_value): a
     /// field whose value is an unevaluated expression is absent, because its
     /// value belongs to run time. Never report a field as missing.
-    fn unsupported_params(&self, _params: &serde_json::Value, _step: &StepInfo) -> Vec<String> {
+    ///
+    /// `step` says where the step runs and what keys it reads.
+    fn unsupported_params(
+        &self,
+        _params: &serde_json::Value,
+        _step: &PlannedStep<'_>,
+    ) -> Vec<String> {
         Vec::new()
     }
 
@@ -301,10 +307,18 @@ impl ActionRegistry {
     /// already reports it, and there is nobody to ask. A step whose whole
     /// `with:` block is an expression is skipped too, since none of it is
     /// known yet.
+    ///
+    /// A dry run carries every step out on the mock, so there the limits are
+    /// the mock's, whatever the ceremony declares.
     #[must_use]
-    pub fn unsupported_step_params(&self, steps: &[rite_model::Step]) -> Vec<StepUnsupportedParam> {
+    pub fn unsupported_step_params(
+        &self,
+        ceremony: &Ceremony,
+        dry_run: bool,
+    ) -> Vec<StepUnsupportedParam> {
+        let algorithms = planned_algorithms(ceremony);
         let mut found = Vec::new();
-        for step in steps {
+        for step in &ceremony.execution_plan {
             let Some(handler) = self.actions.get(&step.action) else {
                 continue;
             };
@@ -313,9 +327,24 @@ impl ActionRegistry {
             };
             let step_info = crate::executor::step_info_from(step);
             handler.apply_defaults(&mut params, &step_info);
+            let provider = if dry_run {
+                Some(Provider::Mock)
+            } else {
+                step.backend
+                    .as_ref()
+                    .and_then(|name| ceremony.backends.get(name.as_str()))
+                    .map(|config| config.provider)
+            };
             found.extend(
                 handler
-                    .unsupported_params(&params, &step_info)
+                    .unsupported_params(
+                        &params,
+                        &PlannedStep {
+                            info: &step_info,
+                            provider,
+                            algorithms: &algorithms,
+                        },
+                    )
                     .into_iter()
                     .map(|message| StepUnsupportedParam {
                         step: step.id.clone(),
@@ -325,6 +354,77 @@ impl ActionRegistry {
         }
         found
     }
+}
+
+/// A step as the plan describes it, before anything runs.
+#[derive(Debug, Clone, Copy)]
+pub struct PlannedStep<'a> {
+    info: &'a StepInfo,
+    provider: Option<Provider>,
+    algorithms: &'a HashMap<ArtifactId, KeyAlgorithm>,
+}
+
+impl<'a> PlannedStep<'a> {
+    /// A step that runs on `provider`, in a plan whose keys have `algorithms`.
+    #[must_use]
+    pub fn new(
+        info: &'a StepInfo,
+        provider: Option<Provider>,
+        algorithms: &'a HashMap<ArtifactId, KeyAlgorithm>,
+    ) -> Self {
+        Self {
+            info,
+            provider,
+            algorithms,
+        }
+    }
+
+    /// What the step's backend runs on: a library this build links limits
+    /// only the steps that library carries out.
+    #[must_use]
+    pub fn provider(&self) -> Option<Provider> {
+        self.provider
+    }
+
+    /// The algorithm of the key the step reads as `input`, when the plan says
+    /// it. A key in a file has none here.
+    #[must_use]
+    pub fn key_algorithm(&self, input: &str) -> Option<KeyAlgorithm> {
+        let key = self.info.named_input(input)?;
+        self.algorithms.get(&key.artifact_id()).copied()
+    }
+}
+
+/// The algorithm of each key the plan names one for: held by a backend, made
+/// by a step, or the public half exported of either.
+fn planned_algorithms(ceremony: &Ceremony) -> HashMap<ArtifactId, KeyAlgorithm> {
+    let mut algorithms: HashMap<ArtifactId, KeyAlgorithm> = ceremony
+        .materials
+        .iter()
+        .filter_map(|(id, material)| match &material.kind {
+            MaterialKind::BackendKey(key) => Some((ArtifactId::new(id.as_str()), key.algorithm)),
+            _ => None,
+        })
+        .collect();
+    for step in &ceremony.execution_plan {
+        let Some(created) = &step.creates else {
+            continue;
+        };
+        let algorithm = match step.action {
+            ActionType::GenerateKey | ActionType::ImportKey | ActionType::UnwrapKey => step
+                .with
+                .get("algorithm")
+                .and_then(|value| value.as_literal_string())
+                .and_then(|name| name.parse().ok()),
+            ActionType::ExportPublic => step
+                .reads
+                .first()
+                .and_then(|key| algorithms.get(&key.artifact_id()).copied()),
+            _ => None,
+        };
+        algorithms.extend(algorithm.map(|algorithm| (created.clone(), algorithm)));
+    }
+    algorithms
 }
 
 /// Summary returned by [`Executor::run`] on a successful completion.
@@ -1429,7 +1529,11 @@ sections:
             ActionType::Attest
         }
 
-        fn unsupported_params(&self, params: &serde_json::Value, _step: &StepInfo) -> Vec<String> {
+        fn unsupported_params(
+            &self,
+            params: &serde_json::Value,
+            _step: &PlannedStep<'_>,
+        ) -> Vec<String> {
             match params.get("statement").and_then(serde_json::Value::as_str) {
                 Some("puce") => vec!["this build has no puce".to_string()],
                 _ => Vec::new(),
@@ -1477,12 +1581,55 @@ sections:
         let mut registry = ActionRegistry::new();
         registry.register(Arc::new(PickyAction));
 
-        let found = registry.unsupported_step_params(&ceremony.execution_plan);
+        let found = registry.unsupported_step_params(&ceremony, false);
         let [issue] = found.as_slice() else {
             panic!("expected exactly one finding, got {found:?}");
         };
         assert_eq!(issue.step.as_str(), "ping");
         assert_eq!(issue.message, "this build has no puce");
+    }
+
+    /// The algorithm of a generated key is known to the steps that read it,
+    /// through its exported public key too.
+    #[test]
+    fn the_plan_says_what_a_step_wraps_to() {
+        let ceremony = rite_resolver::resolve(
+            r#"
+version: "0.3"
+name: "Test"
+roles:
+  officer:
+    person: "Alice"
+backends:
+  keys:
+    provider: openssl
+sections:
+  main:
+    role: ${role.officer}
+    steps:
+      make:
+        action: generate_key
+        backend: keys
+        with: { algorithm: ML-KEM-768 }
+        creates: reader
+      export:
+        action: export_public
+        backend: keys
+        reads: ${artifact.reader}
+        creates: reader_public
+"#,
+            None,
+        )
+        .into_result()
+        .expect("resolve");
+        let algorithms = planned_algorithms(&ceremony);
+        for key in ["reader", "reader_public"] {
+            assert_eq!(
+                algorithms.get(&ArtifactId::new(key)),
+                Some(&KeyAlgorithm::MlKem768),
+                "{key}"
+            );
+        }
     }
 
     #[test]
@@ -1493,7 +1640,7 @@ sections:
 
         assert!(
             registry
-                .unsupported_step_params(&ceremony.execution_plan)
+                .unsupported_step_params(&ceremony, false)
                 .is_empty()
         );
     }
@@ -1507,7 +1654,7 @@ sections:
 
         assert!(
             registry
-                .unsupported_step_params(&ceremony.execution_plan)
+                .unsupported_step_params(&ceremony, false)
                 .is_empty()
         );
     }

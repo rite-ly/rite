@@ -335,7 +335,7 @@ fn refuse_what_this_build_cannot_run(resolved: &rite_model::Ceremony, dry_run: b
         std::process::exit(1);
     }
 
-    let unsupported = crate::common::unsupported_step_params(resolved);
+    let unsupported = crate::common::unsupported_step_params(resolved, dry_run);
     if !unsupported.is_empty() {
         eoutln!(
             "This build cannot carry out {} step parameter(s):",

@@ -135,6 +135,13 @@ pub trait Backend: Send + Sync {
     /// - PKCS#11: `"pkcs11-token=root-ca+serial=6a3f0c2e9b1d4f80+firmware=2.7+hardware-slot=true+module=sha256:3f2a..."`
     fn fingerprint(&self) -> String;
 
+    /// Whether the device wraps its keys itself and never lets them out in the
+    /// clear, as [`Provider::wraps_on_device`](crate::Provider::wraps_on_device)
+    /// says of its provider. A rehearsal answers as the provider it stands for.
+    fn wraps_on_device(&self) -> bool {
+        false
+    }
+
     /// Not supported by this backend, always returns `None`.
     fn as_keystore_mut(&mut self) -> Option<&mut dyn KeyStoreBackend> {
         None
@@ -182,6 +189,11 @@ pub trait Backend: Send + Sync {
 
     /// Not supported by this backend, always returns `None`.
     fn as_key_decrypt_mut(&mut self) -> Option<&mut dyn KeyDecryptBackend> {
+        None
+    }
+
+    /// Not supported by this backend, always returns `None`.
+    fn as_kem_mut(&mut self) -> Option<&mut dyn KemBackend> {
         None
     }
 
@@ -531,8 +543,8 @@ pub trait KeyTransportBackend: Backend {
 /// sensitive. A token in FIPS mode may refuse those attributes; such a token
 /// cannot implement this trait.
 ///
-/// KEM decapsulation is a separate operation. It takes a ciphertext rather
-/// than a peer public key.
+/// KEM decapsulation is a separate operation, [`KemBackend`]. It takes a
+/// ciphertext rather than a peer public key.
 ///
 /// This is a separate trait from [`KeyTransportBackend`] because a device may
 /// support key agreement without supporting key transport.
@@ -559,6 +571,44 @@ pub trait KeyAgreementBackend: Backend {
     /// - a peer that is invalid or on a different curve from the private key,
     ///   with [`BackendError::InvalidData`].
     fn agree(&mut self, key_id: &KeyId, peer: &PublicKeyDer) -> Result<AgreedSecret, BackendError>;
+}
+
+/// Backends implementing this trait recover the secret a KEM encapsulated to
+/// a public key whose private half they hold.
+///
+/// This is the device step of opening a CMS KEM recipient (RFC 9629). As for
+/// [`KeyAgreementBackend`], the caller runs the KDF and unwraps the content
+/// key. Encapsulation uses only the public key, so it is not a backend
+/// operation.
+///
+/// | Device | Operation | Gated by |
+/// |---|---|---|
+/// | PKCS#11 3.2 | `C_DecapsulateKey` with `CKM_ML_KEM` | `CKA_DECAPSULATE` |
+/// | AWS KMS, Google Cloud KMS | decapsulation | the key's purpose |
+///
+/// The policy usage is [`KeyUsages::DECAPSULATE`](crate::KeyUsages::DECAPSULATE).
+pub trait KemBackend: Backend {
+    /// Recovers the secret `ciphertext` carries for `key_id`.
+    ///
+    /// ML-KEM does not detect a ciphertext made for another key, or a damaged
+    /// one: it gives a secret that is wrong (FIPS 203, implicit rejection).
+    /// The unwrap under the derived key is what fails.
+    ///
+    /// # Errors
+    ///
+    /// A backend refuses:
+    /// - a key whose policy does not permit
+    ///   [`KeyUsages::DECAPSULATE`](crate::KeyUsages::DECAPSULATE), with
+    ///   [`BackendError::OperationNotPermitted`];
+    /// - a key that is not a KEM key, with
+    ///   [`BackendError::UnsupportedAlgorithm`];
+    /// - a ciphertext that is not the length the algorithm gives, with
+    ///   [`BackendError::InvalidData`].
+    fn decapsulate(
+        &mut self,
+        key_id: &KeyId,
+        ciphertext: &[u8],
+    ) -> Result<AgreedSecret, BackendError>;
 }
 
 /// Backends implementing this trait decrypt a key that was encrypted to a

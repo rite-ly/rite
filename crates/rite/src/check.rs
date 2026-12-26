@@ -32,7 +32,7 @@ pub fn run(args: &Args) {
 
     // A value wrong in any build already failed resolution above. What is
     // left is what this binary in particular cannot carry out.
-    let unsupported_params = unsupported_step_params(&resolved);
+    let unsupported_params = unsupported_step_params(&resolved, false);
 
     outln!("Valid ceremony: {}", resolved.metadata.name);
     outln!("  Roles: {}", resolved.roles.len());

@@ -197,6 +197,20 @@ pub enum ResolveError {
         backend: String,
     },
 
+    /// A symmetric key declared as one a backend holds.
+    #[error(
+        "Material '{material}' is an {algorithm} key held by backend '{backend}', and Rite reads \
+         only key pairs a backend already holds; make or import the symmetric key in this ceremony"
+    )]
+    SymmetricHeldKey {
+        /// The material.
+        material: MaterialId,
+        /// The backend it names.
+        backend: String,
+        /// The algorithm it declares.
+        algorithm: rite_sdk::KeyAlgorithm,
+    },
+
     /// A credential names a backend the ceremony does not declare.
     #[error("Credential '{credential}' belongs to undeclared backend '{backend}'")]
     CredentialUndeclaredBackend {
@@ -476,9 +490,9 @@ pub enum ResolveError {
         provider: rite_sdk::Provider,
     },
 
-    /// No `label` for a key generated on a device that names keys by it.
+    /// No `label` for a key put on a device that names keys by it.
     #[error(
-        "Step '{step}' generates a key on backend '{backend}' without 'label': add a 'label' so a \
+        "Step '{step}' puts a key on backend '{backend}' without 'label': add a 'label' so a \
          later ceremony can find the key"
     )]
     LabelMissing {
@@ -488,7 +502,7 @@ pub enum ResolveError {
         backend: String,
     },
 
-    /// A key generated on a PKCS#11 token under a label the token will
+    /// A key put on a PKCS#11 token under a label the token will
     /// already hold.
     #[error(
         "Step '{step}' cannot use label '{label}' on backend '{backend}': {by} already uses it; \
@@ -599,6 +613,74 @@ pub enum ResolveError {
          cannot import keys"
     )]
     BackendCannotImportKeys {
+        /// The step.
+        step: StepId,
+        /// The backend it names.
+        backend: String,
+        /// The backend's provider.
+        provider: rite_sdk::Provider,
+    },
+
+    /// An `import_key` step brings a private key to a backend that imports
+    /// only symmetric keys.
+    #[error(
+        "Step '{step}' imports an {algorithm} key on backend '{backend}', and provider \
+         '{provider}' imports only AES keys; bring a private key in with 'unwrap_key'"
+    )]
+    PrivateKeyImportRefused {
+        /// The step.
+        step: StepId,
+        /// The backend it names.
+        backend: String,
+        /// The backend's provider.
+        provider: rite_sdk::Provider,
+        /// What the step says the key is.
+        algorithm: rite_sdk::KeyAlgorithm,
+    },
+
+    /// A container scheme on a device that wraps its keys itself.
+    #[error(
+        "Step '{step}' wraps a key of backend '{backend}' in {scheme}, a container Rite would \
+         need the key in the clear to write, and provider '{provider}' keeps it on the device; \
+         set 'scheme' to one the device runs: 'AES-256-KWP' under an AES key, or \
+         'RSA-AES-KEY-WRAP-SHA256' under an RSA key"
+    )]
+    ContainerOnDevice {
+        /// The step.
+        step: StepId,
+        /// The backend it names.
+        backend: String,
+        /// The backend's provider.
+        provider: rite_sdk::Provider,
+        /// The scheme, given or by default.
+        scheme: rite_sdk::WrapScheme,
+    },
+
+    /// An `unwrap_key` step that reads a container on a device that unwraps
+    /// only what its mechanisms wrote.
+    #[error(
+        "Step '{step}' unwraps '{input}' on backend '{backend}', and provider '{provider}' does \
+         not open the CMS container it is; unwrap a key that a step of this ceremony wrapped with \
+         a raw scheme, such as 'AES-256-KWP'"
+    )]
+    ContainerUnwrapOnDevice {
+        /// The step.
+        step: StepId,
+        /// The backend it names.
+        backend: String,
+        /// The backend's provider.
+        provider: rite_sdk::Provider,
+        /// The material or artifact it reads.
+        input: String,
+    },
+
+    /// An `unwrap_key` step that does not say what it restores, on a device
+    /// that is told.
+    #[error(
+        "Step '{step}' unwraps a key on backend '{backend}' without 'algorithm': provider \
+         '{provider}' unwraps a key only as a type it is told; add 'algorithm'"
+    )]
+    UnwrapAlgorithmMissing {
         /// The step.
         step: StepId,
         /// The backend it names.

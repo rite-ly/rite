@@ -9,6 +9,7 @@ use rite_sdk::{Backend, KeyAlgorithm, KeySpec};
 use secrecy::ExposeSecret;
 use serde_json::json;
 
+use crate::backend::require_declared_key;
 use crate::params::installed_key_default_policy;
 use rite_model::params::ImportKeyParams;
 
@@ -75,6 +76,7 @@ impl Action for ImportKeyAction {
         let backend = backend
             .ok_or_else(|| ActionError::Failed("Backend required to import a key".to_string()))?;
         let backend_name = backend.name().to_string();
+        let on_device = backend.wraps_on_device();
 
         let keystore = backend.as_keystore_mut().ok_or_else(|| {
             ActionError::Failed(format!(
@@ -82,7 +84,7 @@ impl Action for ImportKeyAction {
             ))
         })?;
 
-        let policy = declared_policy(&typed, algorithm);
+        let policy = declared_policy(&typed, algorithm, on_device);
 
         let spec = KeySpec {
             algorithm,
@@ -104,10 +106,12 @@ impl Action for ImportKeyAction {
             .clone()
             .or_else(|| metadata.check_value.as_ref().map(ToString::to_string));
 
-        check_declared_identity(
-            typed.expect_key.as_deref(),
+        require_declared_key(
+            keystore,
+            &metadata.key_id,
             imported_identity.as_deref(),
-            &backend_name,
+            typed.expect_key.as_deref(),
+            "Imported",
         )?;
 
         reporter.backend_operation(
@@ -150,8 +154,12 @@ impl Action for ImportKeyAction {
 
 /// What an imported key may do, which is the ceremony's claim exactly as at
 /// unwrap: nothing travels with raw material saying what it is for.
-fn declared_policy(typed: &ImportKeyParams, algorithm: KeyAlgorithm) -> rite_sdk::KeyPolicy {
-    let defaults = installed_key_default_policy(Some(algorithm));
+fn declared_policy(
+    typed: &ImportKeyParams,
+    algorithm: KeyAlgorithm,
+    on_device: bool,
+) -> rite_sdk::KeyPolicy {
+    let defaults = installed_key_default_policy(Some(algorithm), on_device);
     match &typed.policy {
         None => defaults,
         Some(declared) => declared.resolve_from(&defaults),
@@ -269,30 +277,4 @@ fn produced(
         "imported_key_fingerprint": imported_fingerprint,
         "imported_key_check_value": metadata.check_value.as_ref().map(ToString::to_string),
     })
-}
-
-/// Hold the imported key against what the ceremony said it would be.
-///
-/// Declaring nothing is allowed, since a ceremony may be lifting material whose
-/// identity it learns only afterwards. Declaring something the backend cannot
-/// answer is not: that would report a check as passed when none ran.
-fn check_declared_identity(
-    declared: Option<&str>,
-    imported: Option<&str>,
-    backend_name: &str,
-) -> Result<(), ActionError> {
-    let Some(declared) = declared else {
-        return Ok(());
-    };
-    match imported {
-        Some(imported) if imported == declared => Ok(()),
-        Some(imported) => Err(ActionError::Failed(format!(
-            "Imported key is {imported}, but the ceremony declares {declared}. \
-             The wrong material was lifted, so this step will not complete."
-        ))),
-        None => Err(ActionError::Failed(format!(
-            "Backend '{backend_name}' names the imported key neither by a public key nor by a \
-             check value, so the declared {declared} cannot be checked."
-        ))),
-    }
 }

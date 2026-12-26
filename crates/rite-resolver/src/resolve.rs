@@ -57,7 +57,7 @@ pub(crate) fn resolve_ceremony(
     ctx.register_sections(&ceremony.sections);
     ctx.register_parameters(&ceremony.parameters);
     ctx.register_materials(&ceremony.materials);
-    ctx.validate_held_key_backends(&ceremony.backends);
+    ctx.validate_held_keys(&ceremony.backends);
     ctx.check_backend_serials(&ceremony.backends);
     ctx.register_credentials(&ceremony.credentials, &ceremony.backends);
     ctx.register_outputs(&ceremony.output);
@@ -327,15 +327,24 @@ impl ResolveContext {
         }
     }
 
-    /// A key a backend holds names a backend the ceremony declares.
-    fn validate_held_key_backends<V>(&mut self, backends: &HashMap<String, V>) {
+    /// A key a backend holds is a key pair, and names a backend the ceremony
+    /// declares.
+    fn validate_held_keys<V>(&mut self, backends: &HashMap<String, V>) {
         for (id, material) in self.materials.iter() {
-            if let MaterialKind::BackendKey(key) = &material.kind
-                && !backends.contains_key(&key.backend)
-            {
+            let MaterialKind::BackendKey(key) = &material.kind else {
+                continue;
+            };
+            if !backends.contains_key(&key.backend) {
                 self.errors.push(ResolveError::MaterialUndeclaredBackend {
                     material: id.clone(),
                     backend: key.backend.clone(),
+                });
+            }
+            if key.algorithm.is_symmetric() {
+                self.errors.push(ResolveError::SymmetricHeldKey {
+                    material: id.clone(),
+                    backend: key.backend.clone(),
+                    algorithm: key.algorithm,
                 });
             }
         }
@@ -1437,9 +1446,9 @@ impl ResolveContext {
         })
     }
 
-    /// Where a generated key goes, as its backend names keys: a `slot` only
-    /// on a device with slots, a `label` only on one that keeps it, and
-    /// always there. A token refuses a label it already holds, from an
+    /// Where a new key goes, as its backend names keys: a `slot` only on a
+    /// device with slots, a `label` always on one that keeps it, and for a
+    /// generated key only there. A token refuses a label it already holds, from an
     /// earlier step or a key the ceremony says it holds. Labels given by an
     /// expression are left to the token.
     fn check_key_names(
@@ -1449,20 +1458,31 @@ impl ResolveContext {
     ) {
         // Labels taken on each backend that keeps them, with what took them.
         let mut taken: HashMap<(String, String), String> = HashMap::new();
+        // The label of each key, to free it when a step deletes the key.
+        let mut labels: HashMap<ArtifactId, (String, String)> = HashMap::new();
         for (id, material) in self.materials.iter() {
             if let MaterialKind::BackendKey(key) = &material.kind
                 && backends
                     .get(&key.backend)
                     .is_some_and(|config| config.provider.takes_label())
             {
-                taken.insert(
-                    (key.backend.clone(), key.key_id.as_str().to_string()),
-                    format!("material '{id}'"),
-                );
+                let name = (key.backend.clone(), key.key_id.as_str().to_string());
+                labels.insert(ArtifactId::new(id.as_str()), name.clone());
+                taken.insert(name, format!("material '{id}'"));
             }
         }
         for step in execution_plan {
-            if step.action != ActionType::GenerateKey {
+            if step.action == ActionType::DeleteKey {
+                for (_, key, _) in read_inputs(step, &step.action.spec().reads) {
+                    if let Some(name) = labels.remove(&key.artifact_id()) {
+                        taken.remove(&name);
+                    }
+                }
+            }
+            if !matches!(
+                step.action,
+                ActionType::GenerateKey | ActionType::ImportKey | ActionType::UnwrapKey
+            ) {
                 continue;
             }
             let Some(backend) = step.backend.as_deref() else {
@@ -1488,11 +1508,13 @@ impl ResolveContext {
                 continue;
             };
             if !provider.takes_label() {
-                self.errors.push(ResolveError::LabelRefused {
-                    step: step.id.clone(),
-                    backend: backend.to_string(),
-                    provider,
-                });
+                if step.action == ActionType::GenerateKey {
+                    self.errors.push(ResolveError::LabelRefused {
+                        step: step.id.clone(),
+                        backend: backend.to_string(),
+                        provider,
+                    });
+                }
                 continue;
             }
             let Some(label) = label.as_literal_string() else {
@@ -1504,6 +1526,9 @@ impl ResolveContext {
                     backend: backend.to_string(),
                     length: label.len(),
                 });
+            }
+            if let Some(created) = &step.creates {
+                labels.insert(created.clone(), (backend.to_string(), label.to_string()));
             }
             let by = format!("step '{}'", step.id);
             if let Some(earlier) = taken.insert((backend.to_string(), label.to_string()), by) {
@@ -1547,8 +1572,9 @@ impl ResolveContext {
 
     /// Refuse a step whose backend's provider lacks a capability its action
     /// needs, as `attest_key` on a backend that does not attest, and a
-    /// `delete_key` or `import_key` on a provider whose key store cannot
-    /// delete or import.
+    /// step its key store cannot run: `delete_key` or `import_key` where it
+    /// does not delete or import, a container around a key that stays on the
+    /// device, or an unwrap that does not say what comes out.
     ///
     /// The provider answers without a device, so this holds for every build;
     /// whether the device itself offers a capability is asked when it is
@@ -1597,6 +1623,51 @@ impl ResolveContext {
                         backend: backend.to_string(),
                         provider,
                     });
+                }
+                ActionType::ImportKey if !provider.imports_private_keys() => {
+                    if let Some(algorithm) = literal_algorithm(step)
+                        && !algorithm.is_symmetric()
+                    {
+                        self.errors.push(ResolveError::PrivateKeyImportRefused {
+                            step: step.id.clone(),
+                            backend: backend.to_string(),
+                            provider,
+                            algorithm,
+                        });
+                    }
+                }
+                ActionType::WrapKey if provider.wraps_on_device() => {
+                    if let Some(scheme) = container_scheme(step) {
+                        self.errors.push(ResolveError::ContainerOnDevice {
+                            step: step.id.clone(),
+                            backend: backend.to_string(),
+                            provider,
+                            scheme,
+                        });
+                    }
+                }
+                ActionType::UnwrapKey if provider.wraps_on_device() => {
+                    if step.with.get("algorithm").is_none() {
+                        self.errors.push(ResolveError::UnwrapAlgorithmMissing {
+                            step: step.id.clone(),
+                            backend: backend.to_string(),
+                            provider,
+                        });
+                    }
+                    let container = read_inputs(step, &step.action.spec().reads)
+                        .into_iter()
+                        .find(|(name, reference, _)| {
+                            *name == Some("wrapped_data")
+                                && is_wrapped_container(reference, execution_plan)
+                        });
+                    if let Some((_, reference, _)) = container {
+                        self.errors.push(ResolveError::ContainerUnwrapOnDevice {
+                            step: step.id.clone(),
+                            backend: backend.to_string(),
+                            provider,
+                            input: reference.artifact_id().to_string(),
+                        });
+                    }
                 }
                 _ => {}
             }
@@ -2620,6 +2691,30 @@ fn read_inputs<'s>(
             })
             .collect(),
     }
+}
+
+/// The scheme of a `wrap_key` step, when it is a container's. A scheme given
+/// by an expression is left to the run.
+fn container_scheme(step: &Step) -> Option<rite_sdk::WrapScheme> {
+    match step.with.get("scheme") {
+        None => Some(rite_sdk::WrapScheme::default()),
+        Some(value) => value.as_literal_string()?.parse().ok(),
+    }
+    .filter(|scheme: &rite_sdk::WrapScheme| scheme.is_self_describing())
+}
+
+/// Whether `reference` is a wrapped key in a container: a file, always read as
+/// one, or what a step wrapped into one.
+fn is_wrapped_container(reference: &ArtifactRef, execution_plan: &[Step]) -> bool {
+    if matches!(reference, ArtifactRef::Material { .. }) {
+        return true;
+    }
+    let id = reference.artifact_id();
+    execution_plan.iter().any(|step| {
+        step.action == ActionType::WrapKey
+            && step.creates.as_ref().is_some_and(|created| *created == id)
+            && container_scheme(step).is_some()
+    })
 }
 
 /// The algorithm a step that makes a backend key names, when it is written

@@ -394,8 +394,11 @@ fn registry() -> &'static rite_runtime::ActionRegistry {
 /// back here is build-relative, the same footing [`unsupported_action_names`]
 /// rests on.
 #[must_use]
-pub fn unsupported_step_params(resolved: &Ceremony) -> Vec<rite_runtime::StepUnsupportedParam> {
-    registry().unsupported_step_params(&resolved.execution_plan)
+pub fn unsupported_step_params(
+    resolved: &Ceremony,
+    dry_run: bool,
+) -> Vec<rite_runtime::StepUnsupportedParam> {
+    registry().unsupported_step_params(resolved, dry_run)
 }
 
 /// Prompt the user for any required parameters that have no value yet.

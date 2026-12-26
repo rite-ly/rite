@@ -34,7 +34,7 @@ jobs:
       # As in ci.yml: the checksum comes from the action's manifest, with no
       # source build and no token.
       - name: Install mdBook
-        uses: taiki-e/install-action@6b1983e84476c97f6b18dcdbcd440e2c7b9cb579 # v2.91.0
+        uses: taiki-e/install-action@22bcfa50df7492e061fabef284e558f934ac863e # v2.91.9
         with:
           tool: mdbook
           fallback: none
@@ -53,7 +53,7 @@ jobs:
             --no-progress
             target/book
       - name: Upload book
-        uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
+        uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
         with:
           path: target/book
 

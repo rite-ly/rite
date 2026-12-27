@@ -13,8 +13,9 @@ use crate::serde_utils;
 use indexmap::IndexMap;
 use rite_model::{
     ActionType, BackendConfig, CredentialGrant, CredentialSource, DutyType, FileKind, KeyAlgorithm,
-    KeyFingerprint, ParameterType, Sha256Digest,
+    ParameterType, Sha256Digest,
 };
+use rite_sdk::{KeyIdentity, WrapScheme};
 use schemars::{JsonSchema, Schema, SchemaGenerator, json_schema};
 use serde::{Deserialize, Serialize};
 use std::borrow::Cow;
@@ -355,6 +356,8 @@ pub(crate) enum Material {
     File {
         /// What the file holds.
         kind: FileKind,
+        /// The scheme that wrapped the key, for a `wrapped_key` file only.
+        scheme: Option<WrapScheme>,
         /// Optional display title.
         title: Option<String>,
         /// Optional description.
@@ -385,8 +388,8 @@ pub(crate) enum Material {
         id: String,
         /// The algorithm the key must have.
         algorithm: KeyAlgorithm,
-        /// The public key the backend must hold, when the ceremony pins it.
-        fingerprint: Option<KeyFingerprint>,
+        /// What must name the key the backend holds, when the ceremony pins it.
+        expect_key: Option<KeyIdentity>,
     },
 }
 
@@ -453,7 +456,9 @@ pub(crate) struct MaterialDeclaration {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     algorithm: Option<KeyAlgorithm>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    fingerprint: Option<KeyFingerprint>,
+    expect_key: Option<KeyIdentity>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    scheme: Option<WrapScheme>,
 }
 
 /// A material's `type:`: `physical`, `backend_key`, or the kind of file it
@@ -485,6 +490,11 @@ impl MaterialType {
         }
     }
 }
+
+/// Why a wrapped key declares its scheme: the editor schema's message and the
+/// reader's.
+pub(crate) const WRAPPED_KEY_SCHEME_RULE: &str = "a 'wrapped_key' material needs 'scheme', the \
+    scheme that wrapped the key, such as 'CMS-AES-256-GCM' or 'AES-256-KWP'";
 
 /// The rule a material's `type:` follows, naming what replaces `digital`:
 /// the editor schema's message and the reader's.
@@ -545,6 +555,18 @@ impl<'de> Deserialize<'de> for MaterialType {
     }
 }
 
+/// A wrapped key declares its scheme, and nothing else has one.
+fn check_scheme(declared: MaterialType, scheme: Option<WrapScheme>) -> Result<(), String> {
+    match (declared, scheme) {
+        (MaterialType::File(FileKind::WrappedKey), None) => Err(WRAPPED_KEY_SCHEME_RULE.into()),
+        (MaterialType::File(FileKind::WrappedKey), Some(_)) | (_, None) => Ok(()),
+        (other, Some(_)) => Err(format!(
+            "a '{}' material has no 'scheme': it is for a 'wrapped_key' one",
+            other.as_str()
+        )),
+    }
+}
+
 impl TryFrom<MaterialDeclaration> for Material {
     type Error = String;
 
@@ -559,10 +581,12 @@ impl TryFrom<MaterialDeclaration> for Material {
             backend,
             id,
             algorithm,
-            fingerprint,
+            expect_key,
+            scheme,
         } = declared;
         let names_a_held_key =
-            backend.is_some() || id.is_some() || algorithm.is_some() || fingerprint.is_some();
+            backend.is_some() || id.is_some() || algorithm.is_some() || expect_key.is_some();
+        check_scheme(declared, scheme)?;
         match declared {
             MaterialType::File(kind) => {
                 if identifier.is_some() || quantity.is_some() {
@@ -575,12 +599,13 @@ impl TryFrom<MaterialDeclaration> for Material {
                 if names_a_held_key {
                     return Err(format!(
                         "a '{}' material is a file: 'backend', 'id', 'algorithm' and \
-                         'fingerprint' are for a 'backend_key' one",
+                         'expect_key' are for a 'backend_key' one",
                         kind.as_str()
                     ));
                 }
                 Ok(Material::File {
                     kind,
+                    scheme,
                     title,
                     description,
                     path,
@@ -595,7 +620,7 @@ impl TryFrom<MaterialDeclaration> for Material {
                 if names_a_held_key {
                     return Err(
                         "a physical material has no 'backend', 'id', 'algorithm' or \
-                                'fingerprint': declare a key a backend holds as 'backend_key'"
+                                'expect_key': declare a key a backend holds as 'backend_key'"
                             .into(),
                     );
                 }
@@ -629,7 +654,7 @@ impl TryFrom<MaterialDeclaration> for Material {
                         backend,
                         id,
                         algorithm,
-                        fingerprint,
+                        expect_key,
                     }),
                     _ => Err(format!(
                         "a 'backend_key' material needs '{}': the backend that holds the key, \
@@ -647,6 +672,7 @@ impl From<Material> for MaterialDeclaration {
         match material {
             Material::File {
                 kind,
+                scheme,
                 title,
                 description,
                 path,
@@ -660,7 +686,8 @@ impl From<Material> for MaterialDeclaration {
                 backend: None,
                 id: None,
                 algorithm: None,
-                fingerprint: None,
+                expect_key: None,
+                scheme,
             },
             Material::Physical {
                 title,
@@ -677,7 +704,8 @@ impl From<Material> for MaterialDeclaration {
                 backend: None,
                 id: None,
                 algorithm: None,
-                fingerprint: None,
+                expect_key: None,
+                scheme: None,
             },
             Material::BackendKey {
                 title,
@@ -685,7 +713,7 @@ impl From<Material> for MaterialDeclaration {
                 backend,
                 id,
                 algorithm,
-                fingerprint,
+                expect_key,
             } => MaterialDeclaration {
                 declared: MaterialType::BackendKey,
                 title,
@@ -696,7 +724,8 @@ impl From<Material> for MaterialDeclaration {
                 backend: Some(backend),
                 id: Some(id),
                 algorithm: Some(algorithm),
-                fingerprint,
+                expect_key,
+                scheme: None,
             },
         }
     }

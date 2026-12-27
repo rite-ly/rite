@@ -1,0 +1,58 @@
+version: "0.3"
+name: Backup
+backends:
+  hsm:
+    provider: pkcs11
+    module: "MODULE"
+    token_label: TOKEN
+credentials:
+  pin:
+    backend: hsm
+    grants: [manage_keys, use_keys]
+    source: SOURCE
+roles:
+  officer:
+    name: Officer
+sections:
+  main:
+    role: ${role.officer}
+    steps:
+      unlock:
+        action: authenticate
+        backend: hsm
+        reads:
+          credential: ${credential.pin}
+      make_kek:
+        action: generate_key
+        backend: hsm
+        with:
+          algorithm: AES-256
+          label: kek-RUN
+        creates: kek
+      make_ca:
+        action: generate_key
+        backend: hsm
+        with:
+          algorithm: ECDSA-P256
+          label: ca-RUN
+          policy:
+            extractable: true
+        creates: ca
+      export_ca:
+        action: export_public
+        backend: hsm
+        reads: ${artifact.ca}
+        creates: ca_public
+      back_up:
+        action: wrap_key
+        backend: hsm
+        reads:
+          key_to_wrap: ${artifact.ca}
+          wrapping_key: ${artifact.kek}
+        with:
+          scheme: AES-256-KWP
+        creates: ca_backup
+      lose:
+        action: delete_key
+        backend: hsm
+        reads: ${artifact.ca}

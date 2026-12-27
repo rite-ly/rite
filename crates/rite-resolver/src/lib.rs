@@ -2869,10 +2869,7 @@ sections:
         #[test]
         fn resolves_to_the_key_its_backend_holds() {
             let yaml = ceremony(
-                &format!(
-                    "{DECLARED}\n    fingerprint: \"sha256:{}\"",
-                    "ab".repeat(32)
-                ),
+                &format!("{DECLARED}\n    expect_key: \"sha256:{}\"", "ab".repeat(32)),
                 "        backend: token",
             );
             let result = resolve(&yaml, None);
@@ -2886,7 +2883,7 @@ sections:
                 backend,
                 key_id,
                 algorithm,
-                fingerprint,
+                expect_key,
             }) = &key.kind
             else {
                 panic!("{:?}", key.kind);
@@ -2895,7 +2892,7 @@ sections:
             assert_eq!(key_id.as_str(), "piv:9c");
             assert_eq!(*algorithm, KeyAlgorithm::EcdsaP256);
             assert_eq!(
-                fingerprint.map(|f| f.to_string()),
+                expect_key.as_ref().map(ToString::to_string),
                 Some(format!("sha256:{}", "ab".repeat(32)))
             );
             assert_eq!(key.kind.type_name(), "backend_key");
@@ -3212,16 +3209,219 @@ sections:
             );
         }
 
-        /// Rite reads the key pairs a token holds, and no symmetric key yet.
+        /// The run has a held key from the first step that reads it, and
+        /// evaluates `with` before that.
         #[test]
-        fn a_held_key_is_a_key_pair() {
-            let symmetric =
-                on_token(ON_TOKEN).replacen("algorithm: ECDSA-P256", "algorithm: AES-256", 1);
-            let found = messages(&symmetric);
+        fn a_with_value_uses_a_held_key_only_after_a_step_reads_it() {
+            let ceremony = |steps: &str| {
+                messages(&format!(
+                    r#"
+version: "0.3"
+name: "Held key"
+roles: {{}}
+backends:
+  token:
+    provider: mock
+materials:
+  signing_key:
+    type: backend_key
+    backend: token
+    id: "piv:9c"
+    algorithm: ECDSA-P256
+  manifest:
+    type: bytes
+    path: "manifest.txt"
+sections:
+  main:
+    steps:
+{steps}"#
+                ))
+            };
+            let sign = r#"      sign:
+        action: sign_data
+        backend: token
+        reads:
+          key: "${artifact.signing_key}"
+          data: "${artifact.manifest}"
+        creates: signature
+"#;
+            let show = r#"      show:
+        action: confirm
+        with:
+          message: "Key ${artifact.signing_key.public | sha256 | hex}"
+"#;
+            assert_eq!(ceremony(&format!("{sign}{show}")), Vec::<String>::new());
+            let refused = ceremony(&format!("{show}{sign}"));
+            assert_eq!(refused.len(), 1, "{refused:?}");
             assert!(
-                found.iter().any(|e| e.contains("only key pairs")),
-                "{found:?}"
+                refused
+                    .iter()
+                    .all(|m| m.contains("'show' uses 'signing_key' in 'with'")),
+                "{refused:?}"
             );
+        }
+
+        /// A token holds symmetric keys, and a card only key pairs. What
+        /// pins a held key is what names its kind.
+        #[test]
+        fn a_held_symmetric_key_is_on_a_token_and_pinned_by_its_check_value() {
+            let recovery = |provider: &str, algorithm: &str, pin: &str| {
+                messages(&format!(
+                    r#"
+version: "0.3"
+name: "Recovery"
+roles: {{}}
+backends:
+  token:
+    provider: {provider}
+materials:
+  kek:
+    type: backend_key
+    backend: token
+    id: "piv:9d"
+    algorithm: {algorithm}
+    expect_key: "{pin}"
+sections:
+  main:
+    steps:
+      ready:
+        action: confirm
+        with:
+          message: "Ready?"
+"#
+                ))
+            };
+            let fingerprint = format!("sha256:{}", "ab".repeat(32));
+            assert_eq!(
+                recovery("mock", "AES-256", "cmac-aes:763cbc"),
+                Vec::<String>::new()
+            );
+            assert_eq!(
+                recovery("mock", "RSA-2048", &fingerprint),
+                Vec::<String>::new()
+            );
+            for (provider, algorithm, pin, expected) in [
+                (
+                    "openssl",
+                    "AES-256",
+                    "cmac-aes:763cbc",
+                    "holds no symmetric key before",
+                ),
+                (
+                    "yubikey",
+                    "AES-256",
+                    "cmac-aes:763cbc",
+                    "holds no symmetric key before",
+                ),
+                (
+                    "mock",
+                    "AES-256",
+                    fingerprint.as_str(),
+                    "cannot name an AES-256 key",
+                ),
+                (
+                    "mock",
+                    "RSA-2048",
+                    "cmac-aes:763cbc",
+                    "cannot name an RSA-2048 key",
+                ),
+                (
+                    "mock",
+                    "AES-256",
+                    "763cbc",
+                    "'expect_key' must name the key",
+                ),
+            ] {
+                let found = recovery(provider, algorithm, pin);
+                assert!(
+                    matches!(found.as_slice(), [one] if one.contains(expected)),
+                    "{provider} {algorithm} {pin}: {found:?}"
+                );
+            }
+        }
+
+        /// A wrapped key brought as a file says which scheme wrapped it, and
+        /// the check holds the unwrapping key and the token to it.
+        #[test]
+        fn a_wrapped_key_file_declares_its_scheme() {
+            let restore = |material: &str, kek: &str| {
+                messages(&format!(
+                    r#"
+version: "0.3"
+name: "Recovery"
+roles: {{}}
+backends:
+  token:
+    provider: pkcs11
+    module: "/usr/lib/softhsm/libsofthsm2.so"
+credentials:
+  pin:
+    backend: token
+    grants: [manage_keys, use_keys]
+    source: entered
+materials:
+  kek:
+    type: backend_key
+    backend: token
+    id: kek
+    algorithm: {kek}
+  backup:
+{material}
+sections:
+  main:
+    steps:
+      unlock:
+        action: authenticate
+        backend: token
+        reads:
+          credential: "${{credential.pin}}"
+      restore:
+        action: unwrap_key
+        backend: token
+        reads:
+          unwrapping_key: "${{artifact.kek}}"
+          wrapped_data: "${{artifact.backup}}"
+        with:
+          algorithm: ECDSA-P256
+          label: restored
+        creates: restored
+"#
+                ))
+            };
+            let wrapped = |scheme: &str| {
+                format!("    type: wrapped_key\n    scheme: {scheme}\n    path: backup.bin")
+            };
+            assert_eq!(
+                restore(&wrapped("AES-256-KWP"), "AES-256"),
+                Vec::<String>::new()
+            );
+            assert_eq!(
+                restore(&wrapped("RSA-AES-KEY-WRAP-SHA256"), "RSA-2048"),
+                Vec::<String>::new()
+            );
+            for (material, kek, expected) in [
+                (
+                    "    type: wrapped_key\n    path: backup.bin".to_string(),
+                    "AES-256",
+                    "scheme",
+                ),
+                (wrapped("AES-512-KWP"), "AES-256", "needs 'scheme'"),
+                (
+                    "    type: private_key\n    scheme: AES-256-KWP\n    path: backup.bin"
+                        .to_string(),
+                    "AES-256",
+                    "scheme",
+                ),
+                (wrapped("AES-256-KWP"), "AES-128", "does not run under one"),
+                (wrapped("AES-256-KWP"), "RSA-2048", "does not run under one"),
+                (wrapped("CMS-AES-256-GCM"), "AES-256", "CMS container"),
+            ] {
+                let found = restore(&material, kek);
+                assert!(
+                    found.iter().any(|e| e.contains(expected)),
+                    "{material} {kek}: {found:?}"
+                );
+            }
         }
 
         /// A token wraps its keys itself: no container, an unwrap that says
@@ -3231,8 +3431,12 @@ sections:
         fn a_token_wraps_and_takes_in_keys_its_own_way() {
             let with = |step: &str| {
                 messages(&replaced(
-                    &generating_on_token(
-                        ", label: root-2026, policy: { extractable: true, usages: [sign, wrap, unwrap] }",
+                    &replaced(
+                        &generating_on_token(
+                            ", label: root-2026, policy: { extractable: true, usages: [sign, wrap, unwrap] }",
+                        ),
+                        "with: { algorithm: ECDSA-P256",
+                        "with: { algorithm: RSA-2048",
                     ),
                     "      sign:\n",
                     &format!("{step}      sign:\n"),

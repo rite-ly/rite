@@ -39,8 +39,8 @@ use serde_json::{Value, json};
 use tungstenite::{Message, WebSocket};
 
 use pkcs11::{
-    TOKEN, USER_CLEANUP, assert_custody, assert_root_ca, custody, fresh, on_token, root_ca_example,
-    run, setting, token, verify_oneshot_off_token,
+    TOKEN, USER_CLEANUP, assert_custody, assert_recovery, assert_root_ca, custody, fresh, on_token,
+    root_ca_example, run, setting, token, verify_oneshot_off_token,
 };
 
 /// What the person at the pad does when the token asks for a PIN.
@@ -209,6 +209,21 @@ fn keys_and_secrets_move_through_the_token() {
     let run = run(&custody(&module, "on_device"), data, vec![]);
     run.completed();
     assert_custody(&run, data);
+}
+
+/// A backup is restored in a later ceremony: see [`assert_recovery`].
+#[test]
+#[ignore = "needs a BouncyHsm token; see the module documentation"]
+fn a_backup_is_restored_in_a_later_ceremony() {
+    let (_turn, module) = token();
+    let mut pads = Vec::new();
+    assert_recovery(&module, "on_device", || {
+        pads.push(PinPad::attend(vec![Press::Pin("1234")]));
+        vec![]
+    });
+    for pad in pads {
+        assert_eq!(pad.shown().len(), 1);
+    }
 }
 
 /// Post-quantum keys. One ceremony makes an ML-KEM key on the token and signs

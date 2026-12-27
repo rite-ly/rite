@@ -15,6 +15,9 @@ A file material's `type` names the kind of file it contains. Supported kinds are
 - `attestation`, `signature`, `wrapped_key`, and `encrypted_data`
 - `secret`, `bytes`, and `text`
 
+A `wrapped_key` material also sets `scheme`, the scheme that wrapped the key. See
+[Keys wrapped before the ceremony](../actions/key-wrapping.md#keys-wrapped-before-the-ceremony).
+
 Set `path` to a file path relative to the ceremony definition. If a file material has no `path`,
 provide it at run time. Set `title` and `description` to describe the material.
 
@@ -25,11 +28,20 @@ is the `identifier`, the `title`, or the material ID. Supply a run-specific iden
 fact records it.
 
 A `backend_key` material identifies a key already held by a backend. Set `backend`, `id`, and
-`algorithm`; `fingerprint` is optional. Rite binds this material at the first step that names it in
-`reads`, not when the run starts. The `id` is how the backend names the key:
+`algorithm`; `expect_key` is optional. Rite binds this material at the first step that names it in
+`reads`, not when the run starts. A `with` value can use its `.public` or `.kcv` only in a later
+step. The `id` is how the backend names the key:
 
 - On a PIV card or YubiKey, `piv:` and the slot, such as `piv:9c`.
 - On a PKCS#11 token, the key's label, such as `root-ca-2026`.
+
+`expect_key` pins the exact key. The step fails when the backend holds another one. A key pair is
+named by the `sha256:` fingerprint of its public key, and an AES key by its `cmac-aes:` check value.
+This is usually the value that an earlier ceremony's `generate_key` step recorded.
+
+A PKCS#11 token can hold an AES key. A PIV card or YubiKey holds only key pairs. Some tokens do not
+compute a check value. A pinned AES key fails there, and without a pin the transcript names the key
+only by its label.
 
 For PIV key materials, see [PIV](../backends/piv.md#keys-placed-before-the-ceremony).
 
@@ -38,7 +50,8 @@ For PIV key materials, see [PIV](../backends/piv.md#keys-placed-before-the-cerem
 Rite loads every file material before step 1. A missing file or a kind mismatch stops the run before
 that step. Rite checks file bytes when the kind can be identified from them: certificates, public
 keys, and CSRs must parse; text must be UTF-8; a PEM private key must be labeled as one, on an
-undamaged `-----BEGIN` line; and wrapped keys and encrypted data must be CMS containers.
+undamaged `-----BEGIN` line; encrypted data must be a CMS container; and a wrapped key must be what
+its `scheme` writes, as far as the bytes show it.
 
 The `path` in the definition is relative to that definition. On the command line, provide a file
 material as `--material name=@path`, where `path` is relative to the current directory. For a file

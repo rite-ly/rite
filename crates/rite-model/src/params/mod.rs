@@ -30,9 +30,9 @@ pub use attestation::{
     AttestKeyParams, AttestParams, AttestationRequirements, VerifyAttestationParams,
 };
 pub use crypto::{
-    EncryptDataParams, GenerateKeyParams, GenerateKeyPolicyParams, ImportKeyParams,
-    KeyPolicyParams, KeyUsage, SignDataParams, UnwrapKeyParams, VerifySignatureParams,
-    WrapKeyParams,
+    EXPECT_KEY_MESSAGE, EncryptDataParams, GenerateKeyParams, GenerateKeyPolicyParams,
+    ImportKeyParams, KEY_IDENTITY, KeyPolicyParams, KeyUsage, SignDataParams, UnwrapKeyParams,
+    VerifySignatureParams, WrapKeyParams,
 };
 pub use entropy::{DEFAULT_ENTROPY_INSTRUCTION, GatherEntropyParams};
 pub use entry::EntryParams;

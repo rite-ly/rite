@@ -143,8 +143,9 @@ material's name and the digest of its content, are separate facts. Fact types in
 - `backend_bound` records a backend's identity the first time the backend is used.
 - `key_bound` records a key a backend already holds, defined by a `backend_key` material, in the
   first step that reads it. Before recording, the runtime checks that the key has the declared
-  algorithm and, when a fingerprint is pinned, that fingerprint. The fact records the key's name,
-  backend, ID, algorithm, fingerprint, and whether the fingerprint was pinned. It names the key,
+  algorithm and, when `expect_key` pins the key, that it is that key. The fact records the key's name,
+  backend, ID, algorithm, fingerprint or check value, and whether the key was pinned. An AES key
+  whose backend computes no check value is recorded without one. The fact names the key,
   never the device, so it is public; the device is recorded by `backend_bound`. A key that is not
   the declared key fails the step's attempt, which the operator can retry with the right device.
 - `key_attested` records the attestation format and digest, attested key fingerprint, built chain

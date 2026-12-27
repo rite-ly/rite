@@ -8,7 +8,7 @@ use rite_model::{
     Sha256Digest, Step, StepId,
 };
 use rite_sdk::{
-    Attestation, BackendError, CertificateDer, EncryptedData, PublicKeyDer, WrappedKey,
+    Attestation, BackendError, CertificateDer, EncryptedData, PublicKeyDer, WrapScheme, WrappedKey,
     csr_from_file,
 };
 use secrecy::{ExposeSecret, SecretBox};
@@ -149,7 +149,11 @@ pub(crate) fn load_material_artifact(
                 .to_string();
             Ok(unhashed(ArtifactValue::Text(text)))
         }
-        MaterialKind::File { kind, source } => {
+        MaterialKind::File {
+            kind,
+            scheme,
+            source,
+        } => {
             let source = source
                 .as_ref()
                 .ok_or_else(|| ExecutionError::MaterialLoadFailed {
@@ -163,7 +167,7 @@ pub(crate) fn load_material_artifact(
                         reason: e.to_string(),
                     })?;
                     let digest = (!kind.is_secret()).then(|| Sha256Digest::of(&bytes));
-                    let value = file_material(*kind, bytes).map_err(|reason| {
+                    let value = file_material(*kind, *scheme, bytes).map_err(|reason| {
                         ExecutionError::MaterialLoadFailed {
                             name: name.to_string(),
                             reason: format!("declared as '{kind}', but {reason}"),
@@ -190,22 +194,31 @@ pub(crate) fn load_material_artifact(
 /// `material_digest` records. A step that needs a key or a certificate
 /// parses the bytes again.
 ///
-/// A wrapped key and encrypted content are read as the CMS containers they
-/// claim to be and held as those, so the claim travels with the value: a
-/// step that installs keys is never handed content, whatever the check let
-/// through, and a file that is no container is refused before step 1. A
-/// signature is the author's claim, held as its bytes. A secret's bytes go
+/// A wrapped key is read as what `scheme` writes, and encrypted content as a
+/// CMS container. Each is held as that, so the claim travels with the value:
+/// a step that installs keys is never handed content, whatever the check let
+/// through, and a file that cannot be what it claims is refused before the
+/// first step. `scheme` says nothing about any other kind. A signature is the
+/// author's claim, held as its bytes. A secret's bytes go
 /// straight into the box that wipes them, before anything can fail.
 ///
 /// # Errors
 ///
 /// Returns why the bytes are not the declared kind.
-pub fn file_material(kind: FileKind, bytes: Vec<u8>) -> Result<ArtifactValue, String> {
+pub fn file_material(
+    kind: FileKind,
+    scheme: Option<WrapScheme>,
+    bytes: Vec<u8>,
+) -> Result<ArtifactValue, String> {
     let secret = |bytes: Vec<u8>| SecretBox::new(Box::new(bytes));
     Ok(match kind {
         FileKind::Bytes => ArtifactValue::Bytes(bytes),
         FileKind::WrappedKey => {
-            ArtifactValue::WrappedKey(WrappedKey::from_cms(bytes).map_err(|e| e.to_string())?)
+            let scheme =
+                scheme.ok_or("a wrapped key does not say which scheme wrapped it".to_string())?;
+            ArtifactValue::WrappedKey(
+                WrappedKey::from_file(scheme, bytes).map_err(|e| e.to_string())?,
+            )
         }
         FileKind::EncryptedData => {
             ArtifactValue::EncryptedData(EncryptedData::from_cms(bytes).map_err(|e| e.to_string())?)
@@ -384,6 +397,7 @@ mod tests {
             id: MaterialId::new("m"),
             kind: MaterialKind::File {
                 kind,
+                scheme: (kind == FileKind::WrappedKey).then_some(WrapScheme::CmsAes256Gcm),
                 source: Some(MaterialSource::File {
                     file: example(path),
                 }),
@@ -449,7 +463,23 @@ mod tests {
             assert!(reason.contains("CMS artifact is not readable"), "{reason}");
         }
 
-        assert!(file_material(FileKind::Text, vec![0xff, 0xfe]).is_err());
+        assert!(file_material(FileKind::Text, None, vec![0xff, 0xfe]).is_err());
+    }
+
+    /// A raw file says nothing of itself: its length is checked, and a
+    /// container declared as one is refused.
+    #[test]
+    fn a_wrapped_key_is_read_as_its_scheme_writes() {
+        let load = |scheme, bytes| file_material(FileKind::WrappedKey, scheme, bytes);
+        let raw = load(Some(WrapScheme::Aes256Kwp), vec![7; 40]).expect("loads");
+        let ArtifactValue::WrappedKey(raw) = raw else {
+            panic!("loaded as {}", raw.kind());
+        };
+        assert_eq!(raw.scheme(), WrapScheme::Aes256Kwp);
+        assert_eq!(raw.data(), [7; 40]);
+        let reason = load(Some(WrapScheme::Aes256Kwp), vec![7; 41]).unwrap_err();
+        assert!(reason.contains("41 bytes"), "{reason}");
+        assert!(load(None, vec![7; 40]).is_err());
     }
 
     /// A private key's label is all that is read of it, and DER passes.

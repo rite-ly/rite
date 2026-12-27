@@ -23,9 +23,9 @@ use zeroize::Zeroize;
 use crate::backend::{KeyClass, Pkcs11TokenBackend, find_key, object_id, public_object};
 use crate::error::backend_error;
 use crate::objects::{
-    Made, authentication, check_value, destroy_private, destroy_public, key_algorithm, key_type,
-    label_of, new_object_id, parameters, public_key, public_key_info, refuse_taken_label, template,
-    the_key, the_private_key, value_len,
+    Made, authentication, check_value, destroy_private, destroy_public, held_check_value,
+    key_algorithm, key_type, label_of, new_object_id, parameters, public_key, public_key_info,
+    refuse_taken_label, template, the_key, the_private_key, value_len,
 };
 
 /// The public exponent of every RSA key generated: 65537.
@@ -163,6 +163,26 @@ impl KeyStoreBackend for Pkcs11TokenBackend {
                 }),
             (None, None) => Err(BackendError::KeyNotFound(key_id.as_str().to_string())),
         }
+    }
+
+    /// The secret key under the label. A token hides its secret keys until a
+    /// login, so a missing key says so.
+    fn symmetric_key(&self, key_id: &KeyId) -> Result<KeyMetadata, BackendError> {
+        let session = self.session()?;
+        let key = find_key(&session, key_id, KeyClass::Secret, None)?.ok_or_else(|| {
+            BackendError::KeyNotFound(format!(
+                "the token shows no symmetric key labelled '{}'; most tokens show one only after \
+                 a login",
+                key_id.as_str()
+            ))
+        })?;
+        Ok(KeyMetadata {
+            key_id: key_id.clone(),
+            algorithm: key_algorithm(&session, key)?,
+            label: key_id.as_str().to_string(),
+            public_key: None,
+            check_value: held_check_value(&session, key)?,
+        })
     }
 
     fn list_keys(&self) -> Result<Vec<KeyMetadata>, BackendError> {

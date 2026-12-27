@@ -2105,7 +2105,6 @@
                   "csr",
                   "attestation",
                   "signature",
-                  "wrapped_key",
                   "encrypted_data",
                   "secret",
                   "bytes",
@@ -2146,6 +2145,66 @@
               "type": true
             },
             "additionalProperties": false
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "wrapped_key"
+              }
+            },
+            "required": [
+              "type"
+            ]
+          },
+          "then": {
+            "properties": {
+              "description": {
+                "description": "A description of the material, shown in the script.",
+                "type": [
+                  "string",
+                  "number",
+                  "boolean"
+                ]
+              },
+              "path": {
+                "description": "The default file path, relative to the ceremony definition.",
+                "type": [
+                  "string",
+                  "number",
+                  "boolean"
+                ]
+              },
+              "scheme": {
+                "description": "The scheme that wrapped the key, as `wrap_key` names it. Rite checks the file against it as far as the bytes allow: a CMS container is read, and the output of any other scheme is checked for its length.",
+                "type": "string",
+                "enum": [
+                  "CMS-AES-256-GCM",
+                  "RSA-OAEP-SHA256",
+                  "RSA-AES-KEY-WRAP-SHA256",
+                  "AES-128-KW",
+                  "AES-256-KW",
+                  "AES-128-KWP",
+                  "AES-256-KWP"
+                ],
+                "errorMessage": "a 'wrapped_key' material needs 'scheme', the scheme that wrapped the key, such as 'CMS-AES-256-GCM' or 'AES-256-KWP'",
+                "x-message": "a 'wrapped_key' material needs 'scheme', the scheme that wrapped the key, such as 'CMS-AES-256-GCM' or 'AES-256-KWP'"
+              },
+              "title": {
+                "description": "The name shown for this material in the script.",
+                "type": [
+                  "string",
+                  "number",
+                  "boolean"
+                ]
+              },
+              "type": true
+            },
+            "additionalProperties": false,
+            "required": [
+              "scheme"
+            ]
           }
         },
         {
@@ -2251,10 +2310,13 @@
                   "boolean"
                 ]
               },
-              "fingerprint": {
-                "description": "The SHA-256 fingerprint of the public key the backend must hold, `sha256:` and 64 hex digits. Optional: a template cannot know it.",
+              "expect_key": {
+                "description": "The key the backend must hold: `sha256:` and 64 hex digits, the fingerprint of a key pair's public key, or `cmac-aes:` and 6, the check value of an AES key. Optional: a template cannot know it.",
                 "type": "string",
-                "pattern": "^sha256:[0-9a-f]{64}$"
+                "errorMessage": "'expect_key' must name the key either as 'sha256:<64 lowercase hex digits>', the fingerprint of a public key, or as 'cmac-aes:<6 lowercase hex digits>', the check value of a symmetric key",
+                "pattern": "^(sha256:[0-9a-f]{64}|cmac-aes:[0-9a-f]{6})$",
+                "patternErrorMessage": "'expect_key' must name the key either as 'sha256:<64 lowercase hex digits>', the fingerprint of a public key, or as 'cmac-aes:<6 lowercase hex digits>', the check value of a symmetric key",
+                "x-message": "'expect_key' must name the key either as 'sha256:<64 lowercase hex digits>', the fingerprint of a public key, or as 'cmac-aes:<6 lowercase hex digits>', the check value of a symmetric key"
               },
               "id": {
                 "description": "The reference the backend answers to, such as `piv:9d` for PIV slot 9D.",

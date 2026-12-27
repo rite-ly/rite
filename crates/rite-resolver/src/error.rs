@@ -133,6 +133,20 @@ pub enum ResolveError {
         step: StepId,
     },
 
+    /// A `with` value takes something from a held key that no earlier step
+    /// reads, so the run does not have it yet.
+    #[error(
+        "Step '{step}' uses '{key}' in 'with', but no earlier step reads that key. Rite reads a \
+         key a backend holds at the first step that has it in 'reads'. To check which key it is, \
+         set 'expect_key' on the material"
+    )]
+    HeldKeyNotYetRead {
+        /// The step that has the reference.
+        step: StepId,
+        /// The held key.
+        key: MaterialId,
+    },
+
     /// Required parameter is missing and has no default.
     #[error("Required parameter '{0}' is missing and has no default")]
     RequiredParamMissing(ParamId),
@@ -197,17 +211,53 @@ pub enum ResolveError {
         backend: String,
     },
 
-    /// A symmetric key declared as one a backend holds.
+    /// A symmetric key declared on a backend that holds none before the run.
     #[error(
-        "Material '{material}' is an {algorithm} key held by backend '{backend}', and Rite reads \
-         only key pairs a backend already holds; make or import the symmetric key in this ceremony"
+        "Material '{material}' is an {algorithm} key held by backend '{backend}', and provider \
+         '{provider}' holds no symmetric key before the ceremony"
     )]
     SymmetricHeldKey {
         /// The material.
         material: MaterialId,
         /// The backend it names.
         backend: String,
+        /// The backend's provider.
+        provider: rite_sdk::Provider,
         /// The algorithm it declares.
+        algorithm: rite_sdk::KeyAlgorithm,
+    },
+
+    /// A held key pinned by what names the other kind of key.
+    #[error(
+        "Material '{material}' expects the key '{expected}', which cannot name an {algorithm} \
+         key: a key pair is named by its 'sha256:' fingerprint, and an AES key by its \
+         'cmac-aes:' check value"
+    )]
+    HeldKeyIdentity {
+        /// The material.
+        material: MaterialId,
+        /// The identity it declares.
+        expected: rite_sdk::KeyIdentity,
+        /// The algorithm it declares.
+        algorithm: rite_sdk::KeyAlgorithm,
+    },
+
+    /// An `unwrap_key` step whose key the wrapped key's scheme does not run
+    /// under.
+    #[error(
+        "Step '{step}' unwraps '{input}' with '{key}', an {algorithm} key, and '{input}' is \
+         wrapped with {scheme}, which does not run under one"
+    )]
+    UnwrappingKeyMismatch {
+        /// The step.
+        step: StepId,
+        /// The wrapped key.
+        input: String,
+        /// Its scheme.
+        scheme: rite_sdk::WrapScheme,
+        /// The unwrapping key.
+        key: String,
+        /// That key's algorithm.
         algorithm: rite_sdk::KeyAlgorithm,
     },
 
@@ -712,8 +762,8 @@ pub enum ResolveError {
     /// only what its mechanisms wrote.
     #[error(
         "Step '{step}' unwraps '{input}' on backend '{backend}', and provider '{provider}' does \
-         not open the CMS container it is; unwrap a key that a step of this ceremony wrapped with \
-         a raw scheme, such as 'AES-256-KWP'"
+         not open the CMS container it is; unwrap a key wrapped with a raw scheme, such as \
+         'AES-256-KWP'"
     )]
     ContainerUnwrapOnDevice {
         /// The step.

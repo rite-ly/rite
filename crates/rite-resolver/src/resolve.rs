@@ -77,6 +77,7 @@ pub(crate) fn resolve_ceremony(
 
     // Phase 4: Validate artifact ordering
     ctx.validate_artifact_ordering(&execution_plan, &ceremony.materials);
+    ctx.check_held_keys_in_with(&execution_plan);
     for error in crate::sizes::check_sizes(&mut execution_plan) {
         ctx.add_error(ResolveError::InvalidWithValue {
             step: error.step,
@@ -286,12 +287,15 @@ impl ResolveContext {
         for (name, material) in materials {
             let id = MaterialId::new(name);
             let kind = match material {
-                schema::Material::File { kind, path, .. } => {
+                schema::Material::File {
+                    kind, scheme, path, ..
+                } => {
                     let source = path
                         .as_ref()
                         .map(|p| MaterialSource::File { file: p.clone() });
                     MaterialKind::File {
                         kind: *kind,
+                        scheme: *scheme,
                         source,
                     }
                 }
@@ -307,13 +311,13 @@ impl ResolveContext {
                     backend,
                     id: key_id,
                     algorithm,
-                    fingerprint,
+                    expect_key,
                     ..
                 } => MaterialKind::BackendKey(rite_model::HeldKey {
                     backend: backend.clone(),
                     key_id: rite_model::KeyId::new(key_id),
                     algorithm: *algorithm,
-                    fingerprint: *fingerprint,
+                    expect_key: expect_key.clone(),
                 }),
             };
             let resolved = Material {
@@ -328,9 +332,9 @@ impl ResolveContext {
         }
     }
 
-    /// A key a backend holds is a key pair, and names a backend the ceremony
-    /// declares.
-    fn validate_held_keys<V>(&mut self, backends: &HashMap<String, V>) {
+    /// A key a backend holds names a backend the ceremony declares, which can
+    /// hold a key of its algorithm, and is pinned by what names such a key.
+    fn validate_held_keys(&mut self, backends: &HashMap<String, rite_sdk::BackendConfig>) {
         for (id, material) in self.materials.iter() {
             let MaterialKind::BackendKey(key) = &material.kind else {
                 continue;
@@ -341,10 +345,23 @@ impl ResolveContext {
                     backend: key.backend.clone(),
                 });
             }
-            if key.algorithm.is_symmetric() {
+            if key.algorithm.is_symmetric()
+                && let Some(config) = backends.get(&key.backend)
+                && !config.provider.holds_symmetric_keys()
+            {
                 self.errors.push(ResolveError::SymmetricHeldKey {
                     material: id.clone(),
                     backend: key.backend.clone(),
+                    provider: config.provider,
+                    algorithm: key.algorithm,
+                });
+            }
+            if let Some(expected) = &key.expect_key
+                && !expected.names_a(key.algorithm)
+            {
+                self.errors.push(ResolveError::HeldKeyIdentity {
+                    material: id.clone(),
+                    expected: expected.clone(),
                     algorithm: key.algorithm,
                 });
             }
@@ -1650,6 +1667,9 @@ impl ResolveContext {
                 continue;
             };
             let provider = config.provider;
+            if step.action == ActionType::UnwrapKey {
+                self.check_unwrapping_key(step, execution_plan);
+            }
             for needs in step.backend_needs() {
                 if !needs.iter().any(|&need| provider.can(need)) {
                     self.errors.push(ResolveError::BackendLacksCapability {
@@ -1712,13 +1732,11 @@ impl ResolveContext {
                             provider,
                         });
                     }
-                    let container = read_inputs(step, &step.action.spec().reads)
-                        .into_iter()
-                        .find(|(name, reference, _)| {
-                            *name == Some("wrapped_data")
-                                && is_wrapped_container(reference, execution_plan)
-                        });
-                    if let Some((_, reference, _)) = container {
+                    if let Some(reference) = named_input(step, "wrapped_data")
+                        && self
+                            .wrapped_scheme(reference, execution_plan)
+                            .is_some_and(rite_sdk::WrapScheme::is_self_describing)
+                    {
                         self.errors.push(ResolveError::ContainerUnwrapOnDevice {
                             step: step.id.clone(),
                             backend: backend.to_string(),
@@ -1747,19 +1765,10 @@ impl ResolveContext {
         else {
             return;
         };
-        let key = read_inputs(step, &step.action.spec().reads)
-            .into_iter()
-            .find(|(name, _, _)| *name == Some("key_to_wrap"));
-        let Some((_, reference, _)) = key else {
+        let Some(reference) = named_input(step, "key_to_wrap") else {
             return;
         };
-        let algorithm = match reference {
-            ArtifactRef::Produced { id, .. } => execution_plan
-                .iter()
-                .find(|made| made.creates.as_ref() == Some(id))
-                .and_then(literal_algorithm),
-            _ => self.key_algorithm(reference, &HashMap::new()),
-        };
+        let algorithm = self.planned_algorithm(reference, execution_plan);
         if let Some(algorithm) = algorithm.filter(|algorithm| !algorithm.is_symmetric()) {
             self.errors.push(ResolveError::SchemeForSymmetricKeys {
                 step: step.id.clone(),
@@ -1770,6 +1779,71 @@ impl ResolveContext {
                 provider,
                 instead,
             });
+        }
+    }
+
+    /// Refuse an `unwrap_key` step whose key is not one the wrapped key's
+    /// scheme runs under. A scheme or an algorithm the file does not give is
+    /// left to the run.
+    fn check_unwrapping_key(&mut self, step: &Step, execution_plan: &[Step]) {
+        let (Some(wrapped), Some(key)) = (
+            named_input(step, "wrapped_data"),
+            named_input(step, "unwrapping_key"),
+        ) else {
+            return;
+        };
+        let (Some(scheme), Some(algorithm)) = (
+            self.wrapped_scheme(wrapped, execution_plan),
+            self.planned_algorithm(key, execution_plan),
+        ) else {
+            return;
+        };
+        if !scheme.unwraps_under(algorithm) {
+            self.errors.push(ResolveError::UnwrappingKeyMismatch {
+                step: step.id.clone(),
+                input: wrapped.artifact_id().to_string(),
+                scheme,
+                key: key.artifact_id().to_string(),
+                algorithm,
+            });
+        }
+    }
+
+    /// The algorithm of the key a reference names, as its material or the
+    /// step that makes it declares.
+    fn planned_algorithm(
+        &self,
+        reference: &ArtifactRef,
+        execution_plan: &[Step],
+    ) -> Option<KeyAlgorithm> {
+        match reference {
+            ArtifactRef::Produced { id, .. } => execution_plan
+                .iter()
+                .find(|made| made.creates.as_ref() == Some(id))
+                .and_then(literal_algorithm),
+            _ => self.key_algorithm(reference, &HashMap::new()),
+        }
+    }
+
+    /// The scheme of a wrapped key: what its material declares, or what the
+    /// step that wrapped it names.
+    fn wrapped_scheme(
+        &self,
+        reference: &ArtifactRef,
+        execution_plan: &[Step],
+    ) -> Option<rite_sdk::WrapScheme> {
+        match reference {
+            ArtifactRef::Material { id, .. } => match &self.materials.get(id)?.kind {
+                MaterialKind::File { scheme, .. } => *scheme,
+                _ => None,
+            },
+            ArtifactRef::Produced { id, .. } => execution_plan
+                .iter()
+                .find(|made| {
+                    made.action == ActionType::WrapKey && made.creates.as_ref() == Some(id)
+                })
+                .and_then(wrap_scheme),
+            ArtifactRef::Credential { .. } => None,
         }
     }
 
@@ -2236,6 +2310,39 @@ impl ResolveContext {
         }
     }
 
+    /// Refuse a `with` value that takes something from a held key no earlier
+    /// step reads. The run reads the key from its backend at the first step
+    /// that has it in `reads`, after that step's `with` is evaluated.
+    fn check_held_keys_in_with(&mut self, execution_plan: &[Step]) {
+        let mut bound: HashSet<&MaterialId> = HashSet::new();
+        for step in execution_plan {
+            let mut unbound: Vec<MaterialId> = Vec::new();
+            for_each_reference(&step.with, &mut |reference| {
+                let id = MaterialId::new(&reference.name);
+                if reference.ref_type == RefType::Artifact
+                    && self
+                        .materials
+                        .get(&id)
+                        .is_some_and(|m| matches!(m.kind, MaterialKind::BackendKey(_)))
+                    && !bound.contains(&id)
+                    && !unbound.contains(&id)
+                {
+                    unbound.push(id);
+                }
+            });
+            for key in unbound {
+                self.errors.push(ResolveError::HeldKeyNotYetRead {
+                    step: step.id.clone(),
+                    key,
+                });
+            }
+            bound.extend(step.reads.iter().filter_map(|input| match input {
+                ArtifactRef::Material { id, .. } => Some(id),
+                ArtifactRef::Produced { .. } | ArtifactRef::Credential { .. } => None,
+            }));
+        }
+    }
+
     // Phase 5: Duty Resolution
     fn resolve_duties(
         &mut self,
@@ -2286,20 +2393,23 @@ impl ResolveContext {
 
 /// Collect every non-`Param` reference type occurring inside `value`.
 fn collect_non_param_refs(value: &ExprValue, out: &mut Vec<RefType>) {
-    fn from_expr(expr: &Expression, out: &mut Vec<RefType>) {
+    for_each_reference(value, &mut |reference| {
+        if reference.ref_type != RefType::Param && !out.contains(&reference.ref_type) {
+            out.push(reference.ref_type);
+        }
+    });
+}
+
+/// Call `visit` with every reference inside `value`.
+fn for_each_reference<'a>(value: &'a ExprValue, visit: &mut dyn FnMut(&'a Reference)) {
+    fn from_expr<'a>(expr: &'a Expression, visit: &mut dyn FnMut(&'a Reference)) {
         match expr {
-            Expression::Reference(reference) => {
-                if reference.ref_type != RefType::Param && !out.contains(&reference.ref_type) {
-                    out.push(reference.ref_type);
-                }
-            }
+            Expression::Reference(reference) => visit(reference),
             Expression::Literal(_) => {}
             Expression::Pipeline { source, stages } => {
-                from_expr(source, out);
-                for stage in stages {
-                    for arg in &stage.args {
-                        from_expr(arg, out);
-                    }
+                from_expr(source, visit);
+                for arg in stages.iter().flat_map(|stage| &stage.args) {
+                    from_expr(arg, visit);
                 }
             }
         }
@@ -2307,22 +2417,22 @@ fn collect_non_param_refs(value: &ExprValue, out: &mut Vec<RefType>) {
 
     match value {
         ExprValue::Literal(_) => {}
-        ExprValue::Expr(expr) => from_expr(expr, out),
+        ExprValue::Expr(expr) => from_expr(expr, visit),
         ExprValue::Interpolated(parts) => {
             for part in parts {
                 if let rite_model::expression::StringPart::Expr(expr) = part {
-                    from_expr(expr, out);
+                    from_expr(expr, visit);
                 }
             }
         }
         ExprValue::Array(items) => {
             for item in items {
-                collect_non_param_refs(item, out);
+                for_each_reference(item, visit);
             }
         }
         ExprValue::Object(map) => {
             for item in map.values() {
-                collect_non_param_refs(item, out);
+                for_each_reference(item, visit);
             }
         }
     }
@@ -2840,18 +2950,12 @@ fn container_scheme(step: &Step) -> Option<rite_sdk::WrapScheme> {
     wrap_scheme(step).filter(|scheme| scheme.is_self_describing())
 }
 
-/// Whether `reference` is a wrapped key in a container: a file, always read as
-/// one, or what a step wrapped into one.
-fn is_wrapped_container(reference: &ArtifactRef, execution_plan: &[Step]) -> bool {
-    if matches!(reference, ArtifactRef::Material { .. }) {
-        return true;
-    }
-    let id = reference.artifact_id();
-    execution_plan.iter().any(|step| {
-        step.action == ActionType::WrapKey
-            && step.creates.as_ref().is_some_and(|created| *created == id)
-            && container_scheme(step).is_some()
-    })
+/// The reference a step reads as the input `name`.
+fn named_input<'a>(step: &'a Step, name: &str) -> Option<&'a ArtifactRef> {
+    read_inputs(step, &step.action.spec().reads)
+        .into_iter()
+        .find(|(input, _, _)| *input == Some(name))
+        .map(|(_, reference, _)| reference)
 }
 
 /// The algorithm a step that makes a backend key names, when it is written

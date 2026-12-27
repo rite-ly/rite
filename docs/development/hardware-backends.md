@@ -213,11 +213,11 @@ materials:
     backend: token
     id: "piv:9d"
     algorithm: ECDSA-P256
-    fingerprint: "sha256:..."   # optional
+    expect_key: "sha256:..."    # optional
 ```
 
 `id` and `algorithm` are required: there is no default slot, and the
-algorithm is a claim checked against the card. `fingerprint` pins the public
+algorithm is a claim checked against the card. `expect_key` pins the public
 key and is optional, since a template cannot know it. The material is an
 artifact like a generated key, so `sign_data`, `decrypt_data` and every other
 action that reads a key take it unchanged.

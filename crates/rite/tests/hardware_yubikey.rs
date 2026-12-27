@@ -156,7 +156,7 @@ fn pin_tries(card: &Card) -> u32 {
 }
 
 /// A ceremony on the card with `steps`. It declares the six provisioned
-/// keys, with `pin` as the 9D key's optional `fingerprint:` line.
+/// keys, with `pin` as the 9D key's optional `expect_key` line.
 fn ceremony(card: &Card, pin: &str, steps: &str) -> String {
     format!(
         r#"version: "0.3"
@@ -373,10 +373,11 @@ fn run(yaml: &str, responses: Vec<Response>) -> Run {
             // a run loads it; any other file is the manifest.
             MaterialKind::File {
                 kind,
+                scheme,
                 source: Some(MaterialSource::File { file }),
             } if file.exists() => runner.add_material(
                 artifact,
-                rite_runtime::file_material(*kind, std::fs::read(file).unwrap()).unwrap(),
+                rite_runtime::file_material(*kind, *scheme, std::fs::read(file).unwrap()).unwrap(),
             ),
             _ => runner.add_material(artifact, ArtifactValue::Bytes(MANIFEST.to_vec())),
         }
@@ -699,13 +700,13 @@ fn a_pinned_fingerprint_is_checked_against_the_card() {
         .to_string();
 
     let pinned = run(
-        &ceremony(card, &format!("    fingerprint: \"{found}\""), &steps),
+        &ceremony(card, &format!("    expect_key: \"{found}\""), &steps),
         vec![pin()],
     );
     pinned.completed();
     assert_eq!(pinned.facts_of("key_bound")[0]["pinned"], true);
 
-    let other = format!("    fingerprint: \"sha256:{}\"", "00".repeat(32));
+    let other = format!("    expect_key: \"sha256:{}\"", "00".repeat(32));
     let mismatch = run(
         &ceremony(card, &other, &steps),
         vec![pin(), Response::Bool(false)],

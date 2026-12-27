@@ -1,0 +1,72 @@
+version: "0.3"
+name: Recovery
+backends:
+  hsm:
+    provider: pkcs11
+    module: "MODULE"
+    token_label: TOKEN
+credentials:
+  pin:
+    backend: hsm
+    grants: [manage_keys, use_keys]
+    source: SOURCE
+materials:
+  kek:
+    type: backend_key
+    backend: hsm
+    id: kek-RUN
+    algorithm: AES-256
+    expect_key: "CHECK_VALUE"
+  ca_backup:
+    type: wrapped_key
+    scheme: AES-256-KWP
+    path: ca-backup.bin
+  ca_public:
+    type: public_key
+    path: ca.pem
+  challenge:
+    type: bytes
+    path: challenge.bin
+roles:
+  officer:
+    name: Officer
+sections:
+  main:
+    role: ${role.officer}
+    steps:
+      unlock:
+        action: authenticate
+        backend: hsm
+        reads:
+          credential: ${credential.pin}
+      restore:
+        action: unwrap_key
+        backend: hsm
+        reads:
+          unwrapping_key: ${artifact.kek}
+          wrapped_data: ${artifact.ca_backup}
+        with:
+          algorithm: ECDSA-P256
+          label: ca-RUN
+        creates: ca
+      sign_challenge:
+        action: sign_data
+        backend: hsm
+        reads:
+          key: ${artifact.ca}
+          data: ${artifact.challenge}
+        creates: signature
+      prove_ca:
+        action: verify_signature
+        reads:
+          key: ${artifact.ca_public}
+          data: ${artifact.challenge}
+          signature: ${artifact.signature}
+      delete_ca:
+        action: delete_key
+        backend: hsm
+        reads: ${artifact.ca}
+      delete_kek:
+        action: delete_key
+        backend: hsm
+        reads: ${artifact.kek}

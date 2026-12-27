@@ -1356,9 +1356,23 @@
               "description": "The backend holding the key.",
               "type": "string"
             },
+            "check_value": {
+              "description": "The check value of the symmetric key found, `cmac-aes:` and 6 hex digits. Absent for a key pair, and when the backend does not compute it: the record then names the key by its reference only.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
             "fingerprint": {
-              "description": "The digest of the public key found, as DER-encoded SubjectPublicKeyInfo.",
-              "$ref": "#/$defs/Sha256Digest"
+              "description": "The digest of the public key found, as DER-encoded SubjectPublicKeyInfo. Absent for a symmetric key, which has no public key.",
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Sha256Digest"
+                },
+                {
+                  "type": "null"
+                }
+              ]
             },
             "key_id": {
               "description": "The reference the backend answers to, such as piv:9d.",
@@ -1369,7 +1383,7 @@
               "type": "string"
             },
             "pinned": {
-              "description": "Whether the ceremony named this fingerprint in advance. When it did, the key found was checked against it; otherwise the fingerprint records the key the backend held.",
+              "description": "Whether the ceremony named the key's fingerprint or check value in advance. When it did, the key found was checked against it; otherwise the fact records the key the backend held.",
               "type": "boolean"
             },
             "type": {
@@ -1383,7 +1397,6 @@
             "backend",
             "key_id",
             "algorithm",
-            "fingerprint",
             "pinned"
           ]
         },

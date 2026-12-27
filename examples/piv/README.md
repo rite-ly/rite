@@ -55,7 +55,7 @@ publication before a real ceremony.
 
 Slot 9C clears the PIN after each signature, so a ceremony signing twice with
 it puts an `authenticate` step before each. To bind the ceremony to one card, add
-the key's `fingerprint:` to the material once it is known: a run shows it in
+the key's `expect_key` to the material once it is known: a run shows it in
 the `key_bound` fact.
 
 [Preparing a YubiKey](../../docs/backends/yubikey.md) covers setting up a card for real

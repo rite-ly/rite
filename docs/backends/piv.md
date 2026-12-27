@@ -89,7 +89,7 @@ requires no PIN, so anyone holding the card can use its key.
 
 Declare a key already in a slot as a material of type `backend_key`, as in the example above. Set
 `id` to `piv:` followed by the slot, such as `piv:9d` or `piv:82`. `algorithm` is required and
-checked against the card. `fingerprint`, the public key's `sha256:` fingerprint, is optional and
+checked against the card. `expect_key`, the public key's `sha256:` fingerprint, is optional and
 pins the exact key.
 
 Rite does not read the card when the run starts. Insert it before the first step that names the key

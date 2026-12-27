@@ -56,7 +56,7 @@ pub const READ_BACK: &[Limit<WriteCase>] = &[
 /// What `unwrap_key` refuses of the containers written elsewhere.
 #[rustfmt::skip]
 pub const UNWRAPS: &[Limit<Fixture>] = &[
-    limit(&[NetHsm], |f| f.unwrap_key.default.runs(), (Unsupported, Import, NO_IMPORT)),
+    limit(&[NetHsm], |f| f.unwrap_key.default.runs() || f.opened_with == TestKey::Aes128, (Unsupported, Import, NO_IMPORT)),
     limit(&[SoftHsm], |f| f.opened_with.is_post_quantum(), (Unsupported, Import, UNKNOWN_KEY_TYPE)),
     limit(&[SoftHsm, BouncyHsm], |f| f.unwrap_key.default.runs(), (Refused, Check, "does not open the CMS container it is")),
 ];

@@ -12,7 +12,7 @@ use cryptoki::object::{
     Attribute, AttributeType, KeyType, MlDsaParameterSetType, MlKemParameterSetType, ObjectHandle,
     ParameterSetType,
 };
-use cryptoki::session::Session;
+use cryptoki::session::{Session, SessionState};
 use rite_sdk::{
     AccessWhen, BackendError, EcCurve, KeyAlgorithm, KeyCheckValue, KeyId, KeyMetadata, KeySpec,
     KeyUsages, PublicKeyDer, Sha256Digest, rsa_algorithm_of_modulus,
@@ -374,31 +374,77 @@ pub(crate) fn destroy_public(session: &Session, public: ObjectHandle) -> Result<
         .map_err(|e| backend_error("destroy the public key", &e))
 }
 
-/// The check value of the symmetric key `key`: AES-CMAC over a block of
-/// zeros, computed on the token. `None` when the token will not compute it.
+/// The check value of the symmetric key `key`, or `None` when the token will
+/// not compute it, for a security officer included.
+pub(crate) fn check_value(
+    session: &Session,
+    key: ObjectHandle,
+) -> Result<Option<KeyCheckValue>, BackendError> {
+    match compute_check_value(session, key) {
+        Ok(value) => Ok(Some(value)),
+        Err(BackendError::TokenNotPresent) => Err(BackendError::TokenNotPresent),
+        Err(_) => Ok(None),
+    }
+}
+
+/// The check value of a key the token held before the run, or `None` when the
+/// token's answer is that it will not compute one.
+///
+/// Unlike [`check_value`], any other failure is an error: a device fault may
+/// pass, and a token that refuses because nobody is logged in would compute
+/// the value after a login. Taking either for a key without a check value
+/// would end a ceremony that pins the key.
+pub(crate) fn held_check_value(
+    session: &Session,
+    key: ObjectHandle,
+) -> Result<Option<KeyCheckValue>, BackendError> {
+    let error = match compute_check_value(session, key) {
+        Ok(value) => return Ok(Some(value)),
+        Err(error) => error,
+    };
+    let state = session
+        .get_session_info()
+        .map_err(|e| backend_error("read the session", &e))?
+        .session_state();
+    if matches!(state, SessionState::RoPublic | SessionState::RwPublic) {
+        return Err(BackendError::PinRequired);
+    }
+    if is_refusal(&error) {
+        Ok(None)
+    } else {
+        Err(error)
+    }
+}
+
+/// Whether `error` is the token's answer that it does not do what it was
+/// asked, however often it is asked.
+fn is_refusal(error: &BackendError) -> bool {
+    matches!(
+        error,
+        BackendError::OperationNotPermitted(_)
+            | BackendError::UnsupportedAlgorithm(_)
+            | BackendError::UnsupportedOperation(_)
+            | BackendError::InvalidData(_)
+    )
+}
+
+/// AES-CMAC over a block of zeros under `key`, computed on the token.
 ///
 /// Computing a CMAC takes the `sign` usage, which a wrapping key does not
 /// have. The usage goes on a copy that lives for this one call, so the key
 /// itself is never given it. PKCS#11's own `CKA_CHECK_VALUE` is another
 /// construction, AES-ECB over the same block, and would not match the check
 /// value another backend computes for the key.
-pub(crate) fn check_value(
+fn compute_check_value(
     session: &Session,
     key: ObjectHandle,
-) -> Result<Option<KeyCheckValue>, BackendError> {
+) -> Result<KeyCheckValue, BackendError> {
     let mac = session
         .copy_object(key, &[Attribute::Token(false), Attribute::Sign(true)])
         .map(|copy| Temporary::new(session, copy))
-        .and_then(|copy| session.sign(&Mechanism::AesCMac, copy.handle, &[0; 16]));
-    match mac {
-        Ok(mac) => KeyCheckValue::from_cmac(&mac)
-            .map(Some)
-            .map_err(|e| BackendError::InvalidData(e.to_string())),
-        Err(error) => match backend_error("compute the check value", &error) {
-            BackendError::TokenNotPresent => Err(BackendError::TokenNotPresent),
-            _ => Ok(None),
-        },
-    }
+        .and_then(|copy| session.sign(&Mechanism::AesCMac, copy.handle, &[0; 16]))
+        .map_err(|e| backend_error("compute the check value", &e))?;
+    KeyCheckValue::from_cmac(&mac).map_err(|e| BackendError::InvalidData(e.to_string()))
 }
 
 /// The value of a key object the token lets out.
@@ -740,6 +786,21 @@ pub(crate) fn pick<'a, T>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A fault may pass, so it never stands for "no check value".
+    #[test]
+    fn only_a_refusal_means_the_token_has_no_check_value() {
+        let refusal = |rv| {
+            let error = Error::Pkcs11(rv, cryptoki::context::Function::Sign);
+            is_refusal(&backend_error("test", &error))
+        };
+        assert!(refusal(RvError::MechanismInvalid));
+        assert!(refusal(RvError::FunctionNotSupported));
+        assert!(refusal(RvError::ActionProhibited));
+        assert!(!refusal(RvError::DeviceError));
+        assert!(!refusal(RvError::DeviceRemoved));
+        assert!(!refusal(RvError::UserNotLoggedIn));
+    }
 
     #[test]
     fn reads_when_the_token_asks_for_the_pin() {

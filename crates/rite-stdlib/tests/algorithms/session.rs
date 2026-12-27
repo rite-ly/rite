@@ -22,6 +22,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use rite_model::{ActionType, ArtifactId, FileKind, Step, StepFact};
 use rite_resolver::Severity;
 use rite_runtime::{Action, ArtifactValue, BackendRegistry, Response, test_support::StepRunner};
+use rite_sdk::WrapScheme;
 use rite_stdlib::{
     AuthenticateAction, DeleteKeyAction, EndSessionAction, GenerateKeyAction, ImportKeyAction,
     UnwrapKeyAction, WrapKeyAction,
@@ -96,7 +97,7 @@ pub struct Session {
     facts: Vec<StepFact>,
     /// The artifacts the case put in place, which the ceremony declares as
     /// materials of these kinds.
-    materials: BTreeMap<String, FileKind>,
+    materials: BTreeMap<String, (FileKind, Option<WrapScheme>)>,
     /// The steps so far, as the ceremony writes them.
     steps: Vec<(String, Value)>,
     /// Those of them `rite check` refused.
@@ -147,16 +148,24 @@ impl Session {
     /// Make `value` available to later steps as `id`, as a material: bytes
     /// the ceremony reads from a file.
     pub fn add(&mut self, id: &str, value: ArtifactValue) {
-        self.materials.insert(id.to_string(), FileKind::Bytes);
+        self.materials
+            .insert(id.to_string(), (FileKind::Bytes, None));
         self.runner.add_material(ArtifactId::new(id), value);
     }
 
     /// Make a file's `bytes` available as `id`, a material the ceremony
-    /// declares as `kind`, loaded as the runner loads one. A file that is not
-    /// that kind is refused at [`Stage::Load`].
-    pub fn add_file(&mut self, id: &str, kind: FileKind, bytes: Vec<u8>) -> Result<(), Refused> {
-        let value = rite_runtime::file_material(kind, bytes).map_err(|e| (Stage::Load, e))?;
-        self.materials.insert(id.to_string(), kind);
+    /// declares as `kind`, wrapped with `scheme` for a wrapped key, loaded as
+    /// the runner loads one. A file that is not that is refused at
+    /// [`Stage::Load`].
+    pub fn add_file(
+        &mut self,
+        id: &str,
+        (kind, scheme): (FileKind, Option<WrapScheme>),
+        bytes: Vec<u8>,
+    ) -> Result<(), Refused> {
+        let value =
+            rite_runtime::file_material(kind, scheme, bytes).map_err(|e| (Stage::Load, e))?;
+        self.materials.insert(id.to_string(), (kind, scheme));
         self.runner.add_material(ArtifactId::new(id), value);
         Ok(())
     }
@@ -512,11 +521,15 @@ impl Session {
         let materials: serde_json::Map<String, Value> = self
             .materials
             .iter()
-            .map(|(id, kind)| {
-                (
-                    id.clone(),
-                    json!({ "type": kind.as_str(), "path": format!("{id}.bin") }),
-                )
+            .map(|(id, (kind, scheme))| {
+                let path = format!("{id}.bin");
+                let declared = match scheme {
+                    Some(scheme) => {
+                        json!({ "type": kind.as_str(), "path": path, "scheme": scheme.as_str() })
+                    }
+                    None => json!({ "type": kind.as_str(), "path": path }),
+                };
+                (id.clone(), declared)
             })
             .collect();
         let steps: serde_json::Map<String, Value> = self.steps.iter().cloned().collect();

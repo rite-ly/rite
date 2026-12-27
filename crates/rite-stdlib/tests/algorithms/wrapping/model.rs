@@ -64,6 +64,10 @@ pub enum Path {
     /// A public key read as `recipient:` on both, in the form it arrives in.
     /// A symmetric key has no public half and never takes this path.
     Recipient(Shape),
+    /// `recipient:` again, with a keypair the backend generated: how a
+    /// ceremony receives something under a key it made. Rite reads it back
+    /// with the private half the backend holds.
+    GeneratedRecipient,
 }
 
 impl Path {
@@ -72,6 +76,7 @@ impl Path {
         Path::Held(Source::Imported),
         Path::Held(Source::Generated),
         Path::Recipient(Shape::SpkiDer),
+        Path::GeneratedRecipient,
     ];
 
     pub fn name(self) -> &'static str {
@@ -79,7 +84,17 @@ impl Path {
             Path::Held(Source::Imported) => "held",
             Path::Held(Source::Generated) => "generated",
             Path::Recipient(_) => "recipient",
+            Path::GeneratedRecipient => "generated-recipient",
         }
+    }
+
+    /// Whether the backend generated the key, so that only Rite can open what
+    /// is written to it.
+    pub fn is_generated(self) -> bool {
+        matches!(
+            self,
+            Path::Held(Source::Generated) | Path::GeneratedRecipient
+        )
     }
 
     /// The step input the key is named by.
@@ -87,7 +102,7 @@ impl Path {
         match (step, self) {
             (WriteStep::WrapKey, Path::Held(_)) => "wrapping_key",
             (WriteStep::EncryptData, Path::Held(_)) => "encryption_key",
-            (_, Path::Recipient(_)) => "recipient",
+            (_, Path::Recipient(_) | Path::GeneratedRecipient) => "recipient",
         }
     }
 }
@@ -101,12 +116,32 @@ pub enum Write {
     Fails(Why, Refusal),
 }
 
+impl Write {
+    /// Whether the case gets as far as its step.
+    pub fn runs(self) -> bool {
+        match self {
+            Write::Writes(_) => true,
+            Write::Fails(_, refusal) => refusal.is_by_the_step(),
+        }
+    }
+}
+
 /// What a read step must do.
 #[derive(Debug, Clone, Copy)]
 pub enum Read {
     /// The step recovers the content.
     Opens,
     Fails(Why, Refusal),
+}
+
+impl Read {
+    /// Whether the case gets as far as its step.
+    pub fn runs(self) -> bool {
+        match self {
+            Read::Opens => true,
+            Read::Fails(_, refusal) => refusal.is_by_the_step(),
+        }
+    }
 }
 
 /// What a write produced, stated independently of the code that produced it.

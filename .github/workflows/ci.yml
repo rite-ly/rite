@@ -115,6 +115,12 @@ jobs:
           SOFTHSM2_CONF: ${{ runner.temp }}/softhsm/softhsm2.conf
           RITE_TOKEN_MODULE: ${{ runner.temp }}/softhsm/lib/softhsm/libsofthsm2.so
         run: cargo test -p rite --features pkcs11 --test pkcs11_softhsm -- --ignored --nocapture --test-threads=1
+      - name: Run the algorithm matrix on the token
+        env:
+          SOFTHSM2_CONF: ${{ runner.temp }}/softhsm/softhsm2.conf
+          RITE_TOKEN_MODULE: ${{ runner.temp }}/softhsm/lib/softhsm/libsofthsm2.so
+          RITE_MATRIX_TARGET: softhsm
+        run: cargo test -p rite-stdlib --features pkcs11 --test algorithms
 
   nethsm:
     name: PKCS#11 (NetHSM)
@@ -165,6 +171,12 @@ jobs:
           RITE_TOKEN_PIN: operator-passphrase
           RITE_TOKEN_SO_PIN: admin-passphrase
         run: cargo test -p rite --features pkcs11 --test pkcs11_nethsm -- --ignored --nocapture --test-threads=1
+      - name: Run the algorithm matrix on the NetHSM
+        env:
+          RITE_TOKEN_MODULE: ${{ runner.temp }}/${{ env.NETHSM_MODULE }}
+          P11NETHSM_CONFIG_FILE: ${{ runner.temp }}/p11nethsm.conf
+          RITE_MATRIX_TARGET: nethsm
+        run: cargo test -p rite-stdlib --features pkcs11 --test algorithms
 
   bouncyhsm:
     name: PKCS#11 (BouncyHsm)
@@ -212,6 +224,13 @@ jobs:
           cargo test -p rite-pkcs11 -p rite --features rite/pkcs11,rite/openssl-vendored
           --test backend --test interop --test pkcs11_bouncyhsm
           -- --ignored --nocapture --test-threads=1
+      - name: Run the algorithm matrix on the token
+        env:
+          RITE_TOKEN_MODULE: ${{ runner.temp }}/BouncyHsm.Pkcs11Lib.so
+          BOUNCY_HSM_CFG_STRING: Server=127.0.0.1; Port=8765;
+          RITE_MATRIX_TARGET: bouncyhsm
+          RITE_MATRIX_REQUIRE_BUILD: 1
+        run: cargo test -p rite-stdlib --features pkcs11,openssl-vendored --test algorithms
 
   msrv:
     # Verifies the MSRV floor declared on the library crates that are

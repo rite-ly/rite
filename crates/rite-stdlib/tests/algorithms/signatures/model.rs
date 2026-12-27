@@ -50,6 +50,16 @@ pub enum Verify {
     Fails(Why, Refusal),
 }
 
+impl Verify {
+    /// Whether the case gets as far as its step.
+    pub fn runs(self) -> bool {
+        match self {
+            Verify::Verifies(_) => true,
+            Verify::Fails(_, refusal) => refusal.is_by_the_step(),
+        }
+    }
+}
+
 /// One `sign_data` step: where its key comes from, the key's type, the
 /// `algorithm:` it names, and what must happen.
 #[derive(Debug, Clone, Copy)]

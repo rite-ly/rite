@@ -44,6 +44,7 @@ use crate::cli::{Cli, arg};
 use crate::harness::{Skip, trial};
 use crate::keys::TestKey;
 use crate::session::Session;
+use crate::target::OPENSSL;
 
 /// The subject key identifier in the recipient's certificate.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -85,9 +86,13 @@ impl Ski {
 }
 
 /// The bits of `key`'s public key, which both RFC 5280 and RFC 7093 hash.
-pub(super) fn public_bits(key: TestKey) -> Vec<u8> {
-    let spki = key.public().expect("a recipient is a keypair");
-    let spki = SubjectPublicKeyInfoRef::from_der(&spki).expect("the SPKI parses");
+fn public_bits(key: TestKey) -> Vec<u8> {
+    spki_bits(&key.public().expect("a recipient is a keypair"))
+}
+
+/// The bits of the public key in `spki`.
+pub(super) fn spki_bits(spki: &[u8]) -> Vec<u8> {
+    let spki = SubjectPublicKeyInfoRef::from_der(spki).expect("the SPKI parses");
     spki.subject_public_key
         .as_bytes()
         .expect("a public key is whole bytes")
@@ -353,7 +358,7 @@ fn present(session: &mut Session, key: TestKey, given: Given, certificate: &Cert
 }
 
 fn rite_seals(key: TestKey, given: Given, certificate: &CertificateDer) -> Result<Vec<u8>, String> {
-    let mut session = Session::new();
+    let mut session = Session::on(&OPENSSL);
     session.add("payload", ArtifactValue::Bytes(payload()));
     present(&mut session, key, given, certificate);
     session
@@ -371,7 +376,7 @@ fn rite_seals(key: TestKey, given: Given, certificate: &CertificateDer) -> Resul
 }
 
 fn rite_wraps(key: TestKey, given: Given, certificate: &CertificateDer) -> Result<Vec<u8>, String> {
-    let mut session = Session::new();
+    let mut session = Session::on(&OPENSSL);
     session
         .import(Payload::P256.key(), "payload", true)
         .map_err(|(at, e)| format!("the payload import failed at {at:?}: {e}"))?;
@@ -464,11 +469,20 @@ fn rite_opens(row: &Row, shared: &Shared) -> Result<(), String> {
         Writer::RiteWraps(_) => (ReadStep::UnwrapKey, FileKind::WrappedKey),
         _ => (ReadStep::DecryptData, FileKind::EncryptedData),
     };
-    let mut session = Session::new();
+    let mut session = Session::on(&OPENSSL);
     let attempt = session
         .import(row.key, "key", false)
         .and_then(|()| session.add_file("container", kind, sealed.container.clone()))
-        .and_then(|()| run_open(&mut session, step, "container", "key", Payload::P256));
+        .and_then(|()| {
+            run_open(
+                &mut session,
+                step,
+                "container",
+                "key",
+                Payload::P256,
+                "opened",
+            )
+        });
     match (row.rite, attempt) {
         (Opens::Yes, Ok(())) => check_opened(
             &session,

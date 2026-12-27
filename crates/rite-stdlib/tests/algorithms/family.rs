@@ -13,13 +13,17 @@ use libtest_mimic::Trial;
 
 use crate::cli::Cli;
 use crate::keys::fixtures_dir;
+use crate::target::Target;
 
 pub struct Family {
     /// The directory under `fixtures/` holding what other implementations
     /// wrote for this family's read steps.
     pub fixtures: &'static str,
-    /// Every test the family's rows make, its coverage checks included.
-    pub trials: fn() -> Vec<Trial>,
+    /// Every test the family's rows make on a target.
+    pub trials: fn(&'static Target) -> Vec<Trial>,
+    /// The tests that do not depend on a target: the checks that keep the
+    /// family's table complete, and what it compares with other tools.
+    pub coverage: fn() -> Vec<Trial>,
     /// The file names the family's table expects in its directory, which
     /// the shared coverage check compares with the directory.
     pub fixture_files: fn() -> BTreeSet<String>,

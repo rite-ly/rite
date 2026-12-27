@@ -119,7 +119,7 @@ const NO_SUCH_SIGNATURE: &str = "'with.algorithm' must be one of: RSA-PKCS1-SHA2
 const NOT_WITH_THIS_KEY: &str = "cannot be used with";
 
 /// A signature that verifies under some other scheme than the one checked.
-const NO_MATCH: &str = "does not match";
+pub(super) const NO_MATCH: &str = "does not match";
 
 /// `verify_signature` reads a key whose type Rite has no name for.
 const CANNOT_VERIFY: &str = "uses an algorithm Rite cannot verify";
@@ -214,6 +214,7 @@ pub const SIGNS: &[SignCase] = &[
     generated(K::MlDsa44, signs("ML-DSA-44", whole(ML_DSA_44))),
     generated(K::MlDsa65, signs("ML-DSA-65", whole(ML_DSA_65))),
     generated(K::MlDsa87, signs("ML-DSA-87", whole(ML_DSA_87))),
+    SignCase { source: Source::Generated, ..sign_as(K::Rsa2048, "RSA-PSS-SHA256", signs("RSA-PSS-SHA256", pss_sha256(RSA_2048))) },
     generated(K::Rsa1024, sign_fails(Unsupported, Check, NO_SUCH_ALGORITHM)),
     generated(K::Rsa3072, sign_fails(Unsupported, Check, NO_SUCH_ALGORITHM)),
     generated(K::RsaPss2048, sign_fails(Unsupported, Check, NO_SUCH_ALGORITHM)),

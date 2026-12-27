@@ -617,20 +617,21 @@ fn wrap_under(
     wrapping: (ObjectHandle, KeyAlgorithm),
     scheme: WrapScheme,
 ) -> Result<WrappedKey, BackendError> {
+    if target.class != KeyClass::Secret
+        && let Some(instead) = scheme.on_device_private_key_alternative()
+    {
+        return Err(BackendError::UnsupportedOperation(format!(
+            "a PKCS#11 token wraps only symmetric keys under {scheme}, and '{}' is a private \
+             key; use {instead}",
+            target.key_id.as_str(),
+        )));
+    }
     let data = match scheme {
         WrapScheme::Aes128Kw | WrapScheme::Aes256Kw => {
             target.wrap(session, &Mechanism::AesKeyWrap, wrapping)?
         }
         WrapScheme::Aes128Kwp | WrapScheme::Aes256Kwp => {
             target.wrap(session, &Mechanism::AesKeyWrapPad, wrapping)?
-        }
-        WrapScheme::RsaOaepSha256 if target.class != KeyClass::Secret => {
-            return Err(BackendError::UnsupportedOperation(format!(
-                "a PKCS#11 token wraps only symmetric keys under {scheme}, and '{}' is a private \
-                 key; use {}",
-                target.key_id.as_str(),
-                WrapScheme::RsaAesKeyWrapSha256
-            )));
         }
         WrapScheme::RsaOaepSha256 => target.wrap(session, &oaep(), wrapping)?,
         // CKM_RSA_AES_KEY_WRAP, made of its two parts: few tokens offer the

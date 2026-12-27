@@ -210,6 +210,42 @@ impl TestKey {
         }
     }
 
+    /// Whether a token that unwraps this key can name it only by its label. It
+    /// derives an RSA key's public half from the private attributes, and has no
+    /// public half to report of any other keypair.
+    pub fn is_known_by_label(self) -> bool {
+        !self.is_symmetric() && !self.is_rsa()
+    }
+
+    /// Whether Rite holds this key: a type it names, in an encoding it takes.
+    pub fn is_supported(self) -> bool {
+        self.rite().is_some() && !self.is_compressed()
+    }
+
+    /// Whether this is an RSA key Rite supports.
+    pub fn is_rsa(self) -> bool {
+        matches!(
+            self.rite(),
+            Some(KeyAlgorithm::Rsa2048 | KeyAlgorithm::Rsa4096)
+        )
+    }
+
+    pub fn is_ml_kem(self) -> bool {
+        self.rite().is_some_and(KeyAlgorithm::is_kem)
+    }
+
+    pub fn is_ml_dsa(self) -> bool {
+        matches!(
+            self.rite(),
+            Some(KeyAlgorithm::MlDsa44 | KeyAlgorithm::MlDsa65 | KeyAlgorithm::MlDsa87)
+        )
+    }
+
+    /// Whether this is an ML-KEM or an ML-DSA key.
+    pub fn is_post_quantum(self) -> bool {
+        self.is_ml_kem() || self.is_ml_dsa()
+    }
+
     /// Whether this key is what a case seals rather than one it seals to.
     pub fn is_payload(self) -> bool {
         matches!(

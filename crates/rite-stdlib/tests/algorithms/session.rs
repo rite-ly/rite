@@ -16,19 +16,33 @@
 //!    the operator, the transcript file and the outputs written to disk.
 
 use std::collections::BTreeMap;
+use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::time::{SystemTime, UNIX_EPOCH};
 
-use rite_model::{ArtifactId, FileKind, Step};
-use rite_openssl::OpenSslBackend;
+use rite_model::{ActionType, ArtifactId, FileKind, Step, StepFact};
 use rite_resolver::Severity;
-use rite_runtime::{Action, ArtifactValue, BackendRegistry, test_support::StepRunner};
-use rite_stdlib::{GenerateKeyAction, ImportKeyAction};
+use rite_runtime::{Action, ArtifactValue, BackendRegistry, Response, test_support::StepRunner};
+use rite_stdlib::{
+    AuthenticateAction, DeleteKeyAction, EndSessionAction, GenerateKeyAction, ImportKeyAction,
+    UnwrapKeyAction, WrapKeyAction,
+};
+use secrecy::SecretString;
 use serde_json::{Value, json};
 
 use crate::keys::TestKey;
 use crate::outcome::Stage;
+use crate::target::{Credential, Grant, OPENSSL, Target, Token};
 
-/// The backend name the steps and the keys they produce carry.
-pub const BACKEND: &str = "openssl";
+/// One session at a time on a token: the module keeps one login for the
+/// process, and a backend finalizes the module when it is dropped.
+static TURN: Mutex<()> = Mutex::new(());
+
+/// The AES-256 key that carries the committed private keys onto a token. It
+/// protects nothing, as they do not.
+const CARRIER: [u8; 32] = [0x5a; 32];
+
+/// The input of a step that reads one artifact and gives it no name.
+const WHOLE: &str = "";
 
 /// A refusal: where it happened, and what it said.
 pub type Refused = (Stage, String);
@@ -74,24 +88,59 @@ impl Via {
 }
 
 pub struct Session {
+    target: &'static Target,
     runner: StepRunner,
+    /// The facts of the steps that put the case's keys in place, and those of
+    /// the steps the case is about.
+    setup: Vec<StepFact>,
+    facts: Vec<StepFact>,
     /// The artifacts the case put in place, which the ceremony declares as
     /// materials of these kinds.
     materials: BTreeMap<String, FileKind>,
     /// The steps so far, as the ceremony writes them.
     steps: Vec<(String, Value)>,
+    /// Those of them `rite check` refused.
+    refused: Vec<String>,
+    /// What the last step that failed said, for a clean-up that fails after it.
+    last_error: Option<String>,
+    /// The keys the token keeps, which the session deletes when it ends.
+    kept: Vec<String>,
+    /// Whose session is open on the token, once the steps so far have run.
+    logged_in: Option<&'static Credential>,
+    /// The logins and logouts planned, with the PIN each types, until a step
+    /// runs on the token. A login is slow, and some cases run no step there.
+    pending: Vec<(Step, Option<&'static str>)>,
+    /// Held for as long as a token is open. Fields drop in this order, so the
+    /// token closes before the next session gets its turn.
+    _turn: Option<MutexGuard<'static, ()>>,
 }
 
 impl Session {
-    pub fn new() -> Self {
-        let mut backends = BackendRegistry::new();
-        backends.register(Box::new(
-            OpenSslBackend::try_new(BACKEND).expect("the OpenSSL backend starts"),
-        ));
+    /// A session whose steps run on `target`.
+    pub fn on(target: &'static Target) -> Self {
+        // A case that failed holding the turn poisons it, and leaves the
+        // token usable.
+        let turn = target
+            .token
+            .map(|_| TURN.lock().unwrap_or_else(PoisonError::into_inner));
+        let mut backends = BackendRegistry::with_factory(rite_stdlib::stdlib_backend_factory());
+        for (name, declaration) in target.declarations() {
+            let config = serde_json::from_value(declaration).expect("a backend declaration");
+            backends.declare(name.to_string(), config);
+        }
         Self {
+            target,
             runner: StepRunner::new(rite_stdlib::default_registry(), backends),
+            setup: Vec::new(),
+            facts: Vec::new(),
             materials: BTreeMap::new(),
             steps: Vec::new(),
+            refused: Vec::new(),
+            last_error: None,
+            kept: Vec::new(),
+            logged_in: None,
+            pending: Vec::new(),
+            _turn: turn,
         }
     }
 
@@ -112,9 +161,26 @@ impl Session {
         Ok(())
     }
 
-    /// The facts the steps so far recorded.
-    pub fn facts(&self) -> &[rite_model::StepFact] {
-        self.runner.facts()
+    /// Put `value` in the place of the artifact `id`: what a later step reads
+    /// when the bytes changed since. The ceremony stays as it is.
+    pub fn replace(&mut self, id: &str, value: ArtifactValue) {
+        assert!(self.runner.artifact(&ArtifactId::new(id)).is_some());
+        self.runner.add_material(ArtifactId::new(id), value);
+    }
+
+    /// The backend the steps name.
+    pub fn target(&self) -> &'static Target {
+        self.target
+    }
+
+    /// The facts the case's own steps recorded.
+    pub fn facts(&self) -> &[StepFact] {
+        &self.facts
+    }
+
+    /// The facts recorded by the steps that put the case's keys in place.
+    pub fn setup_facts(&self) -> &[StepFact] {
+        &self.setup
     }
 
     pub fn artifact(&self, id: &str) -> &ArtifactValue {
@@ -139,20 +205,115 @@ impl Session {
         usages: &[&str],
         extractable: bool,
     ) -> Result<(), Refused> {
+        let imported = if self.target.carries(key) {
+            self.carry(key, id, usages, extractable)
+        } else {
+            let backend = self.target;
+            self.import_bytes(backend, key, key.private(), id, usages, extractable)
+        };
+        imported.map_err(at(Stage::Import))
+    }
+
+    /// `import_key` of `bytes`, a key of `key`'s type, into `backend`.
+    fn import_bytes(
+        &mut self,
+        backend: &'static Target,
+        key: TestKey,
+        bytes: Vec<u8>,
+        id: &str,
+        usages: &[&str],
+        extractable: bool,
+    ) -> Result<(), Refused> {
         let material = format!("{id}_material");
-        self.add(&material, ArtifactValue::Bytes(key.private()));
-        let params = json!({
-            "algorithm": key.algorithm_name(),
-            "label": id,
-            "policy": { "usages": usages, "extractable": extractable },
-        });
-        self.run(
+        self.add(&material, ArtifactValue::Bytes(bytes));
+        let params = key_params(backend, key, Some(id), usages, extractable);
+        self.set_up(
+            backend,
             &ImportKeyAction,
             id,
             &[("key_material", &material)],
             &params,
         )
-        .map_err(at(Stage::Import))
+    }
+
+    /// Put `key`'s private half on the token. A token takes none in the clear,
+    /// so OpenSSL wraps it under an AES key they both hold, and the token
+    /// unwraps it.
+    ///
+    /// A key Rite does not take is refused by the import into OpenSSL, as it
+    /// is on that target. A key whose public half the token does not learn is
+    /// held without the usages of that half, which the token would refuse.
+    fn carry(
+        &mut self,
+        key: TestKey,
+        id: &str,
+        usages: &[&str],
+        extractable: bool,
+    ) -> Result<(), Refused> {
+        let token = self.target;
+        let outside = format!("{id}_outside");
+        self.import_bytes(&OPENSSL, key, key.private(), &outside, usages, true)?;
+        if self.runner.artifact(&ArtifactId::new("carrier")).is_none() {
+            for (backend, id) in [(&OPENSSL, "carrier_outside"), (token, "carrier")] {
+                let usages = &["wrap", "unwrap"];
+                self.import_bytes(backend, TestKey::Aes256, CARRIER.into(), id, usages, false)?;
+            }
+        }
+        let carried = format!("{id}_carried");
+        self.set_up(
+            &OPENSSL,
+            &WrapKeyAction,
+            &carried,
+            &[
+                ("key_to_wrap", &outside),
+                ("wrapping_key", "carrier_outside"),
+            ],
+            &json!({ "scheme": "AES-256-KWP" }),
+        )
+        .unwrap_or_else(|e| panic!("OpenSSL wraps {}: {e:?}", key.stem()));
+        let held: Vec<&str> = usages
+            .iter()
+            .copied()
+            .filter(|usage| !key.is_known_by_label() || !matches!(*usage, "wrap" | "verify"))
+            .collect();
+        let params = key_params(token, key, Some(id), &held, extractable);
+        self.set_up(
+            token,
+            &UnwrapKeyAction,
+            id,
+            &[("unwrapping_key", "carrier"), ("wrapped_data", &carried)],
+            &params,
+        )
+    }
+
+    /// Plan the steps that leave a session granting `grant` open on the token:
+    /// none if one is, and otherwise the end of the open one, as a token holds
+    /// one login at a time, and a login.
+    fn plan_login(&mut self, token: Token, grant: Grant) -> Result<(), Refused> {
+        let credential = token.credential(grant);
+        let open = self.logged_in.replace(credential);
+        if open.is_some_and(|open| open.id == credential.id) {
+            return Ok(());
+        }
+        if let Some(open) = open {
+            self.plan_session_step(&EndSessionAction, "log_out", open)?;
+        }
+        self.plan_session_step(&AuthenticateAction, "log_in", credential)
+    }
+
+    fn plan_session_step(
+        &mut self,
+        action: &dyn Action,
+        name: &str,
+        credential: &'static Credential,
+    ) -> Result<(), Refused> {
+        let reads = [("credential", format!("${{credential.{}}}", credential.id))];
+        let step = self
+            .check(Some(self.target), action, name, &reads, &json!({}))
+            .map_err(|(at, e)| (at, format!("{name} as {}: {e}", credential.id)))?;
+        let pin = (action.action_type() == ActionType::Authenticate).then_some(credential.pin);
+        self.pending.push((step, pin));
+        Ok(())
     }
 
     /// Hold a key of `key`'s type as `id`, from `source`, for the step under
@@ -174,12 +335,22 @@ impl Session {
     /// `generate_key` step does. A refusal by the step is at
     /// [`Stage::Generate`].
     pub fn generate(&mut self, key: TestKey, id: &str, usages: &[&str]) -> Result<(), Refused> {
-        let params = json!({
-            "algorithm": key.algorithm_name(),
-            "policy": { "usages": usages },
-        });
-        self.run(&GenerateKeyAction, id, &[], &params)
-            .map_err(at(Stage::Generate))
+        // Only a token takes a label from this step.
+        let label = self.target.token.map(|_| fresh_label(id));
+        let fixed = self.target.token.and_then(|token| token.fixed_usages(key));
+        let params = key_params(
+            self.target,
+            key,
+            label.as_deref(),
+            fixed.unwrap_or(usages),
+            false,
+        );
+        self.set_up(self.target, &GenerateKeyAction, id, &[], &params)
+            .map_err(at(Stage::Generate))?;
+        if self.target.token.is_some_and(Token::keeps_keys) {
+            self.kept.push(id.to_string());
+        }
+        Ok(())
     }
 
     /// Run the step of `action`'s type on the backend as `produces`, reading
@@ -203,22 +374,86 @@ impl Session {
         inputs: &[(&str, &str)],
         params: &Value,
     ) -> Result<(), Refused> {
-        let step = self.check(via, action, produces, inputs, params)?;
-        self.runner
-            .run(&step)
-            .map_err(|e| (Stage::Step, e.to_string()))
+        let backend = match via {
+            Via::Backend => Some(self.target),
+            Via::Software => None,
+        };
+        let ran = self.run_step(backend, Grant::UseKeys, action, produces, inputs, params);
+        self.note(ran)
+    }
+
+    /// Run a step that puts a key in place on `backend`. Its facts are kept
+    /// apart from those of the case's own steps.
+    fn set_up(
+        &mut self,
+        backend: &'static Target,
+        action: &dyn Action,
+        produces: &str,
+        inputs: &[(&str, &str)],
+        params: &Value,
+    ) -> Result<(), Refused> {
+        let before = self.facts.len();
+        let grant = Grant::ManageKeys;
+        let ran = self.run_step(Some(backend), grant, action, produces, inputs, params);
+        self.setup.extend(self.facts.drain(before..));
+        self.note(ran)
+    }
+
+    fn note(&mut self, ran: Result<(), Refused>) -> Result<(), Refused> {
+        if let Err((_, error)) = &ran {
+            self.last_error = Some(error.clone());
+        }
+        ran
+    }
+
+    /// Run a step, in a session granting `grant` where it runs on a token.
+    fn run_step(
+        &mut self,
+        backend: Option<&'static Target>,
+        grant: Grant,
+        action: &dyn Action,
+        produces: &str,
+        inputs: &[(&str, &str)],
+        params: &Value,
+    ) -> Result<(), Refused> {
+        let reads: Vec<(&str, String)> = inputs
+            .iter()
+            .map(|(name, id)| (*name, format!("${{artifact.{id}}}")))
+            .collect();
+        let token = backend.and_then(|backend| backend.token);
+        if let Some(token) = token {
+            self.plan_login(token, grant)?;
+        }
+        let step = self.check(backend, action, produces, &reads, params)?;
+        if token.is_some() {
+            for (session_step, pin) in std::mem::take(&mut self.pending) {
+                if let Some(pin) = pin {
+                    let pin = SecretString::from(pin);
+                    self.runner.enqueue_response(Response::Secret(pin));
+                }
+                self.runner
+                    .run(&session_step)
+                    .map_err(|e| (Stage::Step, format!("{}: {e}", session_step.id)))?;
+            }
+        }
+        let before = self.runner.facts().len();
+        let ran = self.runner.run(&step);
+        // Kept for a step that failed too: a refusal must record no operation.
+        let recorded = self.runner.facts().iter().skip(before).cloned();
+        self.facts.extend(recorded);
+        ran.map_err(|e| (Stage::Step, e.to_string()))
     }
 
     /// Validate the ceremony the steps so far and this one make, as `rite
     /// check` does, and return this step as the resolver planned it. The step
     /// joins the ceremony either way, so a later step is checked against the
-    /// ones before it.
+    /// ones before it. `reads` gives each input as the ceremony writes it.
     fn check(
         &mut self,
-        via: Via,
+        backend: Option<&'static Target>,
         action: &dyn Action,
         produces: &str,
-        inputs: &[(&str, &str)],
+        reads: &[(&str, String)],
         params: &Value,
     ) -> Result<Step, Refused> {
         let mut declared = serde_json::Map::new();
@@ -229,13 +464,17 @@ impl Session {
             declared.insert("creates".into(), json!(produces));
         }
         declared.insert("with".into(), params.clone());
-        if via == Via::Backend {
-            declared.insert("backend".into(), json!(BACKEND));
+        // Nobody is there to say whether to try again.
+        declared.insert("retry".into(), json!("never"));
+        if let Some(backend) = backend {
+            declared.insert("backend".into(), json!(backend.name));
         }
-        if !inputs.is_empty() {
-            let reads: serde_json::Map<_, _> = inputs
+        if let [(WHOLE, reference)] = reads {
+            declared.insert("reads".into(), json!(reference));
+        } else if !reads.is_empty() {
+            let reads: serde_json::Map<_, _> = reads
                 .iter()
-                .map(|(name, id)| ((*name).to_string(), json!(format!("${{artifact.{id}}}"))))
+                .map(|(name, reference)| ((*name).to_string(), json!(reference)))
                 .collect();
             declared.insert("reads".into(), reads.into());
         }
@@ -254,12 +493,15 @@ impl Session {
             .map(|d| d.message)
             .collect();
         if !errors.is_empty() {
+            self.refused.push(id);
             return Err((Stage::Check, errors.join("\n  ")));
         }
-        let plan = resolved
-            .expect("a ceremony with no errors resolves")
-            .execution_plan;
-        Ok(plan
+        let ceremony = resolved.expect("a ceremony with no errors resolves");
+        for (_, credential) in ceremony.credentials.iter() {
+            self.runner.add_credential(credential.clone());
+        }
+        Ok(ceremony
+            .execution_plan
             .into_iter()
             .find(|step| step.id.as_str() == id)
             .expect("the plan holds the step just added"))
@@ -281,7 +523,8 @@ impl Session {
         json!({
             "version": "0.3",
             "name": "An algorithm matrix case",
-            "backends": { BACKEND: { "provider": "openssl" } },
+            "backends": self.target.declarations(),
+            "credentials": self.target.credentials(),
             "materials": materials,
             "roles": { "operator": { "name": "Operator" } },
             "sections": {
@@ -293,6 +536,68 @@ impl Session {
             },
         })
     }
+}
+
+/// A session that made keys the token keeps deletes them, whether its case
+/// passed or not.
+impl Drop for Session {
+    fn drop(&mut self) {
+        // A refused step would have the deletion refused with it.
+        let refused = std::mem::take(&mut self.refused);
+        self.steps.retain(|(id, _)| !refused.contains(id));
+        let before = self.last_error.take();
+        for id in std::mem::take(&mut self.kept) {
+            let inputs = [(WHOLE, id.as_str())];
+            let deleted = self.set_up(
+                self.target,
+                &DeleteKeyAction,
+                &format!("delete_{id}"),
+                &inputs,
+                &json!({}),
+            );
+            // A second panic would end the process, and hide the first.
+            if let Err((_, error)) = deleted
+                && !std::thread::panicking()
+            {
+                let before = before.as_deref().unwrap_or("nothing failed before");
+                panic!(
+                    "a key stays on {}: {error}\n  before that: {before}",
+                    self.target.name
+                );
+            }
+        }
+    }
+}
+
+/// A label no other case and no earlier run gave a key.
+fn fresh_label(id: &str) -> String {
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .expect("a clock after 1970");
+    format!("{id}-{}", now.as_nanos())
+}
+
+/// The params of a step that puts a key of `key`'s type on `backend`. On a token the key goes with the session that made it, so a run
+/// leaves nothing behind.
+fn key_params(
+    backend: &Target,
+    key: TestKey,
+    label: Option<&str>,
+    usages: &[&str],
+    extractable: bool,
+) -> Value {
+    let mut params = json!({
+        "algorithm": key.algorithm_name(),
+        "policy": {
+            "usages": usages,
+            "extractable": extractable,
+            "persistent": backend.token.is_none(),
+        },
+    });
+    if let (Some(label), Some(params)) = (label, params.as_object_mut()) {
+        params.insert("label".into(), json!(label));
+    }
+    params
 }
 
 /// A refusal by a step that is part of setting up a case, not the step under

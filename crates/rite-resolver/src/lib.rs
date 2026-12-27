@@ -1906,6 +1906,82 @@ sections:
             );
         }
 
+        /// A token wraps a private key only with a scheme that carries one,
+        /// whether a step made the key or the token held it. A backend that
+        /// sees the encoding checks its length itself.
+        #[test]
+        fn refuses_a_scheme_for_symmetric_keys_around_a_private_key() {
+            let wrapped = |provider: &str, algorithm: &str, scheme: &str| {
+                messages(&format!(
+                    r#"
+version: "0.3"
+name: "Wrap"
+roles: {{}}
+backends:
+  token:
+    provider: {provider}
+materials:
+  held:
+    type: backend_key
+    backend: token
+    id: held
+    algorithm: {algorithm}
+sections:
+  main:
+    steps:
+      make:
+        action: generate_key
+        backend: token
+        with:
+          algorithm: {algorithm}
+          label: made
+        creates: made
+      wrap_made:
+        action: wrap_key
+        backend: token
+        reads:
+          key_to_wrap: "${{artifact.made}}"
+          wrapping_key: "${{artifact.kek}}"
+        with:
+          scheme: {scheme}
+        creates: made_wrapped
+      wrap_held:
+        action: wrap_key
+        backend: token
+        reads:
+          key_to_wrap: "${{artifact.held}}"
+          wrapping_key: "${{artifact.kek}}"
+        with:
+          scheme: {scheme}
+        creates: held_wrapped
+"#
+                ))
+                .into_iter()
+                .filter(|message| message.contains("wraps only AES keys"))
+                .collect::<Vec<_>>()
+            };
+            for (scheme, instead) in [
+                ("AES-128-KW", "AES-128-KWP"),
+                ("AES-256-KW", "AES-256-KWP"),
+                ("RSA-OAEP-SHA256", "RSA-AES-KEY-WRAP-SHA256"),
+            ] {
+                let refusal = |step: &str, key: &str| {
+                    format!(
+                        "Step '{step}' wraps '{key}', an Ed25519 key, with {scheme} on backend \
+                         'token', and provider 'pkcs11' wraps only AES keys with it; set \
+                         'scheme' to '{instead}'"
+                    )
+                };
+                assert_eq!(
+                    wrapped("pkcs11", "Ed25519", scheme),
+                    [refusal("wrap_made", "made"), refusal("wrap_held", "held")]
+                );
+                assert_eq!(wrapped("pkcs11", "Ed25519", instead), Vec::<String>::new());
+                assert_eq!(wrapped("pkcs11", "AES-256", scheme), Vec::<String>::new());
+                assert_eq!(wrapped("openssl", "Ed25519", scheme), Vec::<String>::new());
+            }
+        }
+
         /// A step that uses a key after the step deleting it is refused, a
         /// second deletion included. Its public half stays readable.
         #[test]

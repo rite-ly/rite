@@ -32,14 +32,17 @@ mod coverage;
 mod family;
 mod harness;
 mod keys;
+mod limits;
 mod outcome;
 mod regenerate;
 mod session;
 mod shape;
 mod signatures;
+mod target;
 mod wrapping;
 
 use family::Family;
+use target::Target;
 
 /// Every family the matrix tests. A new one is a module and a line here.
 pub const FAMILIES: &[Family] = &[wrapping::FAMILY, signatures::FAMILY];
@@ -50,9 +53,14 @@ fn main() {
         return;
     }
     let arguments = libtest_mimic::Arguments::from_args();
+    let target = Target::chosen();
     let mut all: Vec<_> = FAMILIES
         .iter()
-        .flat_map(|family| (family.trials)())
+        .flat_map(|family| {
+            let mut trials = (family.trials)(target);
+            trials.extend((family.coverage)());
+            trials
+        })
         .collect();
     let shared = coverage::trials(&all);
     all.extend(shared);

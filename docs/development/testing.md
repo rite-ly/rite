@@ -138,8 +138,8 @@ are checked against it. The step then runs as the resolver planned it, through t
 normal step function, using its real handler, params, backend, and error handling.
 
 The matrix does not cover the run around the steps: the operator, transcript file, or outputs on
-disk. End-to-end tests in `crates/rite/tests/` cover those. Tampering, wrong keys, and malformed
-input belong in error-mode tests, not these algorithm rows. The matrix also does not replace
+disk. End-to-end tests in `crates/rite/tests/` cover those. Wrong keys and malformed input belong in
+error-mode tests, not these algorithm rows. The matrix also does not replace
 primitive vectors for standards such as RFC 3394 and RFC 5649 AES key wrap or ML-DSA known-answer
 tests; those remain in `rite-openssl`'s tests.
 
@@ -166,7 +166,9 @@ expected outcome changes as support changes.
 
 Successful writes are read back by Rite (`::read_back` or `::verify_back`). Where the OpenSSL
 command line can independently read the output, the matrix also checks it with `::openssl_opens`
-or `::openssl_verifies`. The committed keys and fixtures live under
+or `::openssl_verifies`. Before Rite reads its own output back, the matrix changes one bit of it and
+checks that the read step refuses it. For a signature, it changes the message, and does the same with
+each fixture that verifies. Every algorithm gets this check without a row of its own. The committed keys and fixtures live under
 `crates/rite-stdlib/tests/algorithms/fixtures/`;
 [`fixtures/README.md`](../../crates/rite-stdlib/tests/algorithms/fixtures/README.md) describes
 them and how to regenerate them. Container rows list OIDs that must or must not occur in the
@@ -181,6 +183,34 @@ form Rite writes is also read from a fixture written by another implementation. 
 family, a written form without such a fixture must be listed as a gap with a reason, and each
 listed gap must still fail to open. Shared checks compare the fixture files with the tables, the
 keys with Rite's algorithms, and test names for duplicates.
+
+### Running it on a token
+
+The matrix runs on one target at a time. `RITE_MATRIX_TARGET` selects it: `openssl` (the default),
+`softhsm`, `bouncyhsm`, or `nethsm`. A token target needs the `pkcs11` feature, the path of its
+module in `RITE_TOKEN_MODULE`, and a token labelled `rite-test`. The PINs are those in
+`Token::credentials` in `target.rs`, which the CI jobs set up:
+
+```sh
+RITE_MATRIX_TARGET=softhsm RITE_TOKEN_MODULE=/path/to/libsofthsm2.so \
+  cargo test -p rite-stdlib --features pkcs11 --test algorithms
+```
+
+The rows state what happens on `openssl`. Each family's `tokens.rs` lists the cases a token refuses,
+and how. Every other case must do on the token what its row says. A token that starts to run a
+listed case fails it, as a row does. A coverage check fails for a limit that no case meets.
+
+A NetHSM imports no key. Its cases use keys it generates, and the session deletes them at the end.
+
+A token does not import a private key in plaintext. The harness imports the key into OpenSSL, wraps
+it with `AES-256-KWP`, and unwraps it on the token. After an unwrap, a token reports the public half
+of an RSA key only. The matrix therefore checks other imported key pairs by what they sign or open.
+
+A limit states a refusal, so the matrix cannot say that a token does more than `openssl`. Opening
+data sealed to an ML-KEM key is one such case: BouncyHsm does it and `openssl` does not. The tests
+in `crates/rite-pkcs11/tests/interop.rs` and `crates/rite/tests/pkcs11_bouncyhsm.rs` cover it.
+
+### Selecting cases
 
 Each row runs as its own `libtest-mimic` test:
 

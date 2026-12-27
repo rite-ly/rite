@@ -7,9 +7,11 @@ use rite_sdk::SignAlgorithm;
 
 use super::cases::{FIXTURES, KEY_SHAPES, SIGNS};
 use super::model::{Sign, Verify};
+use super::tokens::{self, Verifying};
 use crate::harness::{coverage_trials, report};
 use crate::keys::TestKey;
-use crate::session::Source;
+use crate::limits::never_met;
+use crate::session::{Source, Via};
 use crate::shape::Shape;
 
 pub fn trials() -> Vec<Trial> {
@@ -20,7 +22,28 @@ pub fn trials() -> Vec<Trial> {
         every_signing_key_is_verified_from_elsewhere,
         every_rite_algorithm_is_signed,
         every_signature_rite_makes_is_verified_from_elsewhere,
+        every_token_limit_is_met,
     )
+}
+
+/// Every limit is how some case is refused, on every token it names.
+fn every_token_limit_is_met() -> Result<(), String> {
+    let mut verifying = Vec::new();
+    for via in [Via::Software, Via::Backend] {
+        let rows = FIXTURES.iter().map(|f| (Shape::SpkiDer, f.expect.default));
+        let shapes = KEY_SHAPES.iter().map(|c| (c.shape, c.expect.default));
+        verifying.extend(rows.chain(shapes).map(|(shape, expect)| Verifying {
+            via,
+            shape,
+            expect,
+        }));
+    }
+    let unmet = [
+        never_met("sign_data", tokens::SIGNS, SIGNS),
+        never_met("verify back", tokens::VERIFY_BACK, SIGNS),
+        never_met("verify_signature", tokens::VERIFIES, &verifying),
+    ];
+    report("limits no case meets", &unmet.concat())
 }
 
 fn keys() -> impl Iterator<Item = TestKey> {

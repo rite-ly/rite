@@ -413,6 +413,7 @@ impl SpanMap {
             | ResolveError::BackendCannotImportKeys { step, .. }
             | ResolveError::PrivateKeyImportRefused { step, .. }
             | ResolveError::ContainerOnDevice { step, .. }
+            | ResolveError::SchemeForSymmetricKeys { step, .. }
             | ResolveError::ContainerUnwrapOnDevice { step, .. }
             | ResolveError::UnwrapAlgorithmMissing { step, .. }
             | ResolveError::ReadsDeletedKey { step, .. }

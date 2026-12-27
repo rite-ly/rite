@@ -9,7 +9,8 @@ use rite_sdk::KeyCheckValue;
 use crate::cli::Cli;
 use crate::keys::TestKey;
 use crate::outcome::{Refusal, Why};
-use crate::session::{BACKEND, Refused, Session, Source, Via};
+use crate::session::{Refused, Session, Source, Via};
+use crate::target::OPENSSL;
 
 /// Why a test does not run here.
 #[derive(Debug, Clone)]
@@ -56,8 +57,8 @@ pub fn trial(
 /// before the linked library is asked anything, and that refusal is the case.
 pub fn build_lacks(key: TestKey) -> Option<Skip> {
     let algorithm = key.rite()?;
-    rite_openssl::build_limitation(algorithm)
-        .map(|limitation| Skip::Build(format!("{algorithm} {limitation}")))
+    let limitation = rite_openssl::build_limitation(algorithm)?;
+    Some(Skip::Build(format!("{algorithm} {limitation}")))
 }
 
 /// Why the command line cannot check a case under `key`, if it cannot: it
@@ -112,9 +113,9 @@ pub fn judge(expected: Option<(Why, Refusal)>, attempt: Result<(), Refused>) -> 
     }
 }
 
-/// The operation facts the session recorded under `kind`.
-fn operations<'s>(session: &'s Session, kind: &str) -> impl Iterator<Item = &'s StepFact> {
-    session.facts().iter().filter(move |fact| {
+/// The operations among `facts` recorded under `kind`.
+fn operations<'s>(facts: &'s [StepFact], kind: &str) -> impl Iterator<Item = &'s StepFact> {
+    facts.iter().filter(move |fact| {
         matches!(fact, StepFact::BackendOperation { kind: recorded, .. } if recorded == kind)
     })
 }
@@ -132,7 +133,7 @@ pub fn operation<'s>(
     ),
     String,
 > {
-    let facts: Vec<_> = operations(session, kind)
+    let facts: Vec<_> = operations(session.facts(), kind)
         .filter_map(|fact| match fact {
             StepFact::BackendOperation {
                 inputs,
@@ -155,14 +156,14 @@ pub fn operation<'s>(
 /// The operation of `kind` ran where `via` says: on the backend the step
 /// names, or in software, which the record says by naming none.
 pub fn ran_via(session: &Session, kind: &str, via: Via) -> Result<(), String> {
-    let recorded: Vec<Option<&str>> = operations(session, kind)
+    let recorded: Vec<Option<&str>> = operations(session.facts(), kind)
         .filter_map(|fact| match fact {
             StepFact::BackendOperation { backend, .. } => Some(backend.as_deref()),
             _ => None,
         })
         .collect();
     let expected = match via {
-        Via::Backend => Some(BACKEND),
+        Via::Backend => Some(session.target().name),
         Via::Software => None,
     };
     if recorded == [expected] {
@@ -175,24 +176,53 @@ pub fn ran_via(session: &Session, kind: &str, via: Via) -> Result<(), String> {
     }
 }
 
-/// The key held as `id` came from where the row says: an imported key is
-/// the committed one, and a generated key is not.
+/// The key held as `id` came from where the row says: the step that puts it
+/// in place recorded one operation, an imported key is the committed one, and
+/// a generated key is not.
+///
+/// A token reports no public half for an EC, Ed25519 or post-quantum key it
+/// unwrapped. What the case then does with the key is checked against the
+/// committed public half.
 pub fn check_source(
     session: &Session,
     id: &str,
     source: Source,
     key: TestKey,
 ) -> Result<(), String> {
-    match (source, is_committed(session.artifact(id), key)?) {
-        (Source::Imported, true) | (Source::Generated, false) => Ok(()),
-        (Source::Imported, false) => Err(format!("the imported `{id}` is not the committed key")),
-        (Source::Generated, true) => Err(format!("the generated `{id}` is the committed key")),
+    let kind = match source {
+        Source::Generated => "generate_key",
+        Source::Imported if session.target().carries(key) => "unwrap_key",
+        Source::Imported => "import_key",
+    };
+    if operations(session.setup_facts(), kind).next().is_none() {
+        return Err(format!("no {kind} operation is recorded for `{id}`"));
+    }
+    match source {
+        Source::Imported => check_committed(session, id, key),
+        Source::Generated => match is_committed(session, id, key)? {
+            Some(false) => Ok(()),
+            Some(true) => Err(format!("the generated `{id}` is the committed key")),
+            None => Err(format!("`{id}` has no public half")),
+        },
     }
 }
 
-/// Whether `held` is `key`'s committed key: the same public half or, for a
-/// symmetric key, the same check value.
-pub fn is_committed(held: &ArtifactValue, key: TestKey) -> Result<bool, String> {
+/// The key held as `id` is `key`'s committed key, or has no public half to
+/// say so where the target reports none.
+pub fn check_committed(session: &Session, id: &str, key: TestKey) -> Result<(), String> {
+    match is_committed(session, id, key)? {
+        Some(true) => Ok(()),
+        Some(false) => Err(format!("`{id}` is not the committed key")),
+        None if session.target().hides_public_half(key) => Ok(()),
+        None => Err(format!("`{id}` has no public half")),
+    }
+}
+
+/// Whether the key held as `id` is `key`'s committed key: the same public half
+/// or, for a symmetric key, the same check value. `None` when the backend
+/// reports no public half for a keypair.
+fn is_committed(session: &Session, id: &str, key: TestKey) -> Result<Option<bool>, String> {
+    let held = session.artifact(id);
     let ArtifactValue::BackendKey {
         public_key,
         check_value,
@@ -202,10 +232,10 @@ pub fn is_committed(held: &ArtifactValue, key: TestKey) -> Result<bool, String> 
         return Err(format!("{held:?} is not a key the backend holds"));
     };
     Ok(match key.public() {
-        Some(spki) => {
-            public_key.as_ref().map(rite_sdk::PublicKeyDer::as_bytes) == Some(spki.as_slice())
-        }
-        None => check_value.as_ref() == Some(&reference_check_value(key)),
+        Some(spki) => public_key
+            .as_ref()
+            .map(|public| public.as_bytes() == spki.as_slice()),
+        None => Some(check_value.as_ref() == Some(&reference_check_value(key))),
     })
 }
 
@@ -235,9 +265,10 @@ pub fn check_value_of(session: &Session, id: &str) -> KeyCheckValue {
     check_value.clone()
 }
 
-/// The check value Rite gives the committed `key`, from a session of its own.
+/// The check value Rite gives the committed `key`, from a session of its own
+/// in software, whatever the target of the case.
 pub fn reference_check_value(key: TestKey) -> KeyCheckValue {
-    let mut reference = Session::new();
+    let mut reference = Session::on(&OPENSSL);
     reference
         .import(key, "reference", false)
         .expect("the committed key imports");
@@ -253,7 +284,7 @@ pub fn check_refused(
     attempt: Result<(), Refused>,
 ) -> Result<(), String> {
     judge(Some(stated), attempt)?;
-    if operations(session, kind).next().is_some() {
+    if operations(session.facts(), kind).next().is_some() {
         Err(format!(
             "the step was refused, and the record holds a {kind} operation"
         ))

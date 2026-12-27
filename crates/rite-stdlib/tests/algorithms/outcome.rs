@@ -75,6 +75,13 @@ pub struct Refusal {
     pub says: &'static str,
 }
 
+impl Refusal {
+    /// Whether the case gets as far as its step.
+    pub fn is_by_the_step(&self) -> bool {
+        self.at == Stage::Step
+    }
+}
+
 /// Why something is refused, which is what a reader of the matrix needs.
 ///
 /// Both are tested the same way, and neither is checked against Rite: its

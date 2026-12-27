@@ -137,6 +137,7 @@ the tokens Rite is tested on:
 - SoftHSM does not report the length of an AES key it unwrapped, so Rite cannot tell AES-128 from
   AES-256. `unwrap_key` deletes the key and fails. An AES key backed up from SoftHSM cannot be
   restored to it.
+- NetHSM keeps a key whose policy says `persistent: false`. Delete it with `delete_key`.
 - NetHSM gives every RSA key both `sign` and `decrypt`. Rite refuses a key whose usages differ from
   its policy, so declare `usages: [sign, decrypt]`. The token's user can then also decrypt data with
   the key.

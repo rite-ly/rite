@@ -656,6 +656,30 @@ pub enum ResolveError {
         scheme: rite_sdk::WrapScheme,
     },
 
+    /// A private key wrapped with a scheme that a device runs for symmetric
+    /// keys only.
+    #[error(
+        "Step '{step}' wraps '{artifact}', an {algorithm} key, with {scheme} on backend \
+         '{backend}', and provider '{provider}' wraps only AES keys with it; set 'scheme' to \
+         '{instead}'"
+    )]
+    SchemeForSymmetricKeys {
+        /// The step.
+        step: StepId,
+        /// The key it wraps.
+        artifact: String,
+        /// The key's algorithm.
+        algorithm: rite_sdk::KeyAlgorithm,
+        /// The scheme the step names.
+        scheme: rite_sdk::WrapScheme,
+        /// The backend it names.
+        backend: String,
+        /// The backend's provider.
+        provider: rite_sdk::Provider,
+        /// The scheme that carries a private key under the same wrapping key.
+        instead: rite_sdk::WrapScheme,
+    },
+
     /// An `unwrap_key` step that reads a container on a device that unwraps
     /// only what its mechanisms wrote.
     #[error(

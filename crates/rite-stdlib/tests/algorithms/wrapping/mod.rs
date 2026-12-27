@@ -11,14 +11,18 @@ mod coverage;
 mod identifiers;
 mod model;
 mod regenerate;
+mod tokens;
 
 use std::collections::BTreeSet;
 
 use libtest_mimic::Trial;
+use openssl::{hash::MessageDigest, pkey::PKey, sign::Verifier};
 use rite_model::{FileKind, StepFact};
 use rite_runtime::{Action, ArtifactValue, compute_fingerprint};
-use rite_sdk::{WrapDescription, WrapScheme, cms};
-use rite_stdlib::{DecryptDataAction, EncryptDataAction, UnwrapKeyAction, WrapKeyAction};
+use rite_sdk::{EncryptedData, WrapDescription, WrapScheme, WrappedKey, cms};
+use rite_stdlib::{
+    DecryptDataAction, EncryptDataAction, SignDataAction, UnwrapKeyAction, WrapKeyAction,
+};
 use secrecy::ExposeSecret;
 use serde_json::json;
 use x509_cert::der::{Encode, asn1::ObjectIdentifier};
@@ -26,37 +30,43 @@ use x509_cert::der::{Encode, asn1::ObjectIdentifier};
 use crate::cli::{Cli, arg};
 use crate::family::{Family, file_name};
 use crate::harness::{
-    build_lacks, check_fields, check_fingerprint, check_refused, check_source, check_value_of,
-    cli_lacks, held_spki, is_committed, judge, operation, ran_via, reference_check_value, trial,
+    build_lacks, check_committed, check_fields, check_fingerprint, check_refused, check_source,
+    check_value_of, cli_lacks, held_spki, judge, operation, ran_via, reference_check_value, trial,
 };
 use crate::keys::{TestKey, read};
-use crate::outcome::Policy;
+use crate::limits;
+use crate::outcome::{Policy, Stage};
 use crate::session::{Refused, Session, Source, Via};
 use crate::shape::{Shape, certificate_path};
+use crate::target::Target;
 use cases::{FIXTURES, RECIPIENT_SHAPES, WRITES};
 use model::{Fixture, Form, Path, Payload, Read, ReadStep, Write, WriteCase, WriteStep};
 
 pub const FAMILY: Family = Family {
     fixtures: "cms",
     trials,
+    coverage: || {
+        coverage::trials()
+            .into_iter()
+            .chain(identifiers::trials())
+            .collect()
+    },
     fixture_files,
     regenerate: regenerate::containers,
 };
 
-fn trials() -> Vec<Trial> {
+fn trials(target: &'static Target) -> Vec<Trial> {
     let mut trials = Vec::new();
     for policy in Policy::ALL.iter().copied() {
         for case in WRITES.iter().chain(RECIPIENT_SHAPES) {
-            trials.extend(write_trials(case, policy));
+            trials.extend(write_trials(target, case, policy));
         }
         for fixture in FIXTURES {
             for step in ReadStep::ALL.iter().copied() {
-                trials.push(fixture_trial(fixture, step, policy));
+                trials.push(fixture_trial(target, fixture, step, policy));
             }
         }
     }
-    trials.extend(coverage::trials());
-    trials.extend(identifiers::trials());
     trials
 }
 
@@ -69,12 +79,13 @@ fn fixture_files() -> BTreeSet<String> {
 
 // ── Writes ───────────────────────────────────────────────────────────────────
 
-fn write_trials(case: &'static WriteCase, policy: Policy) -> Vec<Trial> {
-    let name = policy.name(case.name());
+fn write_trials(target: &'static Target, case: &'static WriteCase, policy: Policy) -> Vec<Trial> {
+    let name = target.case(policy.name(case.name()));
     let skip = build_lacks(case.key).or_else(|| build_lacks(case.payload.key()));
-    let expected = *case.expect.under(policy);
+    let row = *case.expect.under(policy);
+    let expected = limits::expected(tokens::WRITES, target, case, row, Write::Fails);
     let mut trials = vec![trial(name.clone(), skip.clone(), move || {
-        let mut session = Session::new();
+        let mut session = Session::on(target);
         let attempt = attempt_write(case, &mut session);
         match (expected, attempt) {
             (Write::Writes(form), Ok(())) => check_written(case, &form, &session),
@@ -91,14 +102,12 @@ fn write_trials(case: &'static WriteCase, policy: Policy) -> Vec<Trial> {
     trials.push(trial(
         format!("{name}::read_back"),
         skip.clone(),
-        move || read_back(case),
+        move || read_back(target, case),
     ));
-    if let Some(reader) =
-        independent_reader(&form).filter(|_| case.path != Path::Held(Source::Generated))
-    {
+    if let Some(reader) = independent_reader(&form).filter(|_| !case.path.is_generated()) {
         let skip = skip.or_else(|| cli_lacks(case.key));
         trials.push(trial(format!("{name}::openssl_opens"), skip, move || {
-            openssl_opens(case, reader)
+            openssl_opens(target, case, reader)
         }));
     }
     trials
@@ -106,20 +115,19 @@ fn write_trials(case: &'static WriteCase, policy: Policy) -> Vec<Trial> {
 
 /// Run a write case in `session`, up to and including its step.
 fn attempt_write(case: &WriteCase, session: &mut Session) -> Result<(), Refused> {
+    match case.path {
+        Path::Held(source) => session.hold(source, case.key, "key", case.key.usages())?,
+        Path::Recipient(shape) => session.present(shape, case.key, "key", case.key.usages())?,
+        Path::GeneratedRecipient => session.generate(case.key, "key", case.key.usages())?,
+    }
     match case.step {
-        WriteStep::WrapKey => session
-            .import(case.payload.key(), "payload", true)
-            .unwrap_or_else(|e| panic!("the payload {} imports: {e:?}", case.payload.key().stem())),
+        WriteStep::WrapKey => session.import(case.payload.key(), "payload", true)?,
         WriteStep::EncryptData => {
             session.add(
                 "payload",
                 ArtifactValue::Bytes(case.payload.key().private()),
             );
         }
-    }
-    match case.path {
-        Path::Held(source) => session.hold(source, case.key, "key", case.key.usages())?,
-        Path::Recipient(shape) => session.present(shape, case.key, "key", case.key.usages())?,
     }
     let (action, payload_input): (&dyn Action, &str) = match case.step {
         WriteStep::WrapKey => (&WrapKeyAction, "key_to_wrap"),
@@ -140,8 +148,8 @@ fn attempt_write(case: &WriteCase, session: &mut Session) -> Result<(), Refused>
 }
 
 /// A write case's session after a write that must have succeeded.
-fn written_session(case: &WriteCase) -> Result<Session, String> {
-    let mut session = Session::new();
+fn written_session(target: &'static Target, case: &WriteCase) -> Result<Session, String> {
+    let mut session = Session::on(target);
     attempt_write(case, &mut session)
         .map_err(|(at, e)| format!("the write failed at {at:?}: {e}"))?;
     Ok(session)
@@ -223,7 +231,7 @@ fn check_recipient_identifier(
     session: &Session,
     identifier: Option<&cms::RecipientIdentifier>,
 ) -> Result<(), String> {
-    let expected = if let Some((_, named)) = recipient_name(case) {
+    let expected = if let Some((_, named)) = recipient_name(case, session) {
         named
     } else if let Some(spki) = opener_public(case, session) {
         base16ct::lower::encode_string(&openssl::sha::sha256(&spki))
@@ -258,10 +266,10 @@ fn check_identities(case: &WriteCase, session: &Session) -> Result<(), String> {
             } else {
                 let public = payload
                     .public()
-                    .expect("an asymmetric payload has a public half");
+                    .filter(|_| !session.target().hides_public_half(payload));
                 expected.push((
                     "key_to_wrap_fingerprint",
-                    json!(compute_fingerprint(&public)),
+                    json!(public.map(|public| compute_fingerprint(&public))),
                 ));
             }
         }
@@ -306,8 +314,8 @@ fn check_identities(case: &WriteCase, session: &Session) -> Result<(), String> {
         .collect();
     let expected = match case.path {
         Path::Held(_) => Vec::new(),
-        Path::Recipient(_) => {
-            let public = case.key.public().expect("a recipient has a public half");
+        Path::Recipient(_) | Path::GeneratedRecipient => {
+            let public = opener_public(case, session).expect("a recipient has a public half");
             // A raw scheme names no one, so nothing is recorded beside the
             // fingerprint.
             let self_describing = case.scheme.is_none_or(|scheme| {
@@ -315,7 +323,7 @@ fn check_identities(case: &WriteCase, session: &Session) -> Result<(), String> {
                     .parse::<WrapScheme>()
                     .is_ok_and(WrapScheme::is_self_describing)
             });
-            let named = recipient_name(case).filter(|_| self_describing);
+            let named = recipient_name(case, session).filter(|_| self_describing);
             vec![(
                 "key".to_string(),
                 compute_fingerprint(&public),
@@ -343,17 +351,17 @@ type RecordedRecipient = (String, String, bool, Option<(&'static str, String)>);
 /// key identifier when the key came in one, and otherwise the SHA-1 of the
 /// key's bits (RFC 5280 method 1), as OpenSSL would name it. `None` for a key
 /// the backend holds, which is named by its fingerprint.
-fn recipient_name(case: &WriteCase) -> Option<(&'static str, String)> {
+fn recipient_name(case: &WriteCase, session: &Session) -> Option<(&'static str, String)> {
     match case.path {
         Path::Recipient(Shape::CertificateDer | Shape::CertificatePem | Shape::Certificate) => {
             Some(("certificate", certificate_ski(case.key)))
         }
-        Path::Recipient(_) => Some((
-            "rfc5280",
-            base16ct::lower::encode_string(&openssl::sha::sha1(&identifiers::public_bits(
-                case.key,
-            ))),
-        )),
+        Path::Recipient(_) | Path::GeneratedRecipient => {
+            let public = opener_public(case, session)?;
+            let bits = identifiers::spki_bits(&public);
+            let name = base16ct::lower::encode_string(&openssl::sha::sha1(&bits));
+            Some(("rfc5280", name))
+        }
         Path::Held(_) => None,
     }
 }
@@ -404,23 +412,107 @@ fn check_fact(
     check_fingerprint(recorded.as_deref(), Some(fingerprint))
 }
 
-/// Rite opens what it wrote, with the step that reads it.
-fn read_back(case: &WriteCase) -> Result<(), String> {
-    let mut session = written_session(case)?;
-    let opener = match case.path {
-        Path::Held(_) => "key",
-        Path::Recipient(_) => {
-            session
-                .import(case.key, "opener", false)
-                .map_err(|(at, e)| format!("the recipient's private key fails at {at:?}: {e}"))?;
-            "opener"
-        }
+/// Rite opens what it wrote, with the step that reads it, or a token refuses
+/// to as its limit says.
+fn read_back(target: &'static Target, case: &WriteCase) -> Result<(), String> {
+    let mut session = written_session(target, case)?;
+    let (opener, held) = match case.path {
+        Path::Held(_) | Path::GeneratedRecipient => ("key", Ok(())),
+        Path::Recipient(_) => ("opener", session.import(case.key, "opener", false)),
     };
     let step = case.step.reader();
-    run_open(&mut session, step, "written", opener, case.payload)
+    let opens = |session: &mut Session, produces| {
+        run_open(session, step, "written", opener, case.payload, produces)
+    };
+    if let Some(stated) = limits::refusal(tokens::READ_BACK, target, case) {
+        let attempt = held.and_then(|()| opens(&mut session, "opened"));
+        return check_refused(step.name(), &session, stated, attempt);
+    }
+    // The altered bytes go first, so that the same bytes then opening shows
+    // the change is what was refused.
+    alter(&mut session, "written");
+    let attempt = held.and_then(|()| {
+        let attempt = opens(&mut session, "altered");
+        alter(&mut session, "written");
+        check_altered(step, &session, &attempt).map_err(|e| (Stage::Step, e))?;
+        opens(&mut session, "opened")
+    });
+    attempt
         .map_err(|(at, e)| format!("Rite does not open what it wrote, refused at {at:?}: {e}"))?;
     let public = opener_public(case, &session);
-    check_opened(&session, step, "written", (opener, public), case.payload)
+    check_opened(&session, step, "written", (opener, public), case.payload)?;
+    if step == ReadStep::UnwrapKey && target.hides_public_half(case.payload.key()) {
+        check_by_signature(&mut session, "opened", case.payload)?;
+    }
+    Ok(())
+}
+
+/// The key held as `id` is the payload's, where the token reports no public
+/// half to compare: OpenSSL verifies what it signs under the committed one.
+fn check_by_signature(session: &mut Session, id: &str, payload: Payload) -> Result<(), String> {
+    let message = b"signed by the key that came back";
+    session.add("message", ArtifactValue::Bytes(message.to_vec()));
+    session
+        .run(
+            &SignDataAction,
+            "signature",
+            &[("key", id), ("data", "message")],
+            &json!({}),
+        )
+        .map_err(|(at, e)| format!("`{id}` does not sign, refused at {at:?}: {e}"))?;
+    let ArtifactValue::Signature(signature) = session.artifact("signature") else {
+        return Err("sign_data produced something other than a signature".to_string());
+    };
+    let public = payload.key().public().expect("a payload that signs");
+    let public = PKey::public_key_from_der(&public).expect("the committed key parses");
+    let verified = Verifier::new(MessageDigest::sha256(), &public)
+        .and_then(|mut verifier| verifier.verify_oneshot(signature, message))
+        .unwrap_or(false);
+    if verified {
+        Ok(())
+    } else {
+        Err(format!(
+            "`{id}` is not the key that was wrapped: its signature does not verify"
+        ))
+    }
+}
+
+/// Flip a bit in the last byte of what a step wrote as `id`; again, to put it
+/// back. That byte is under a check in every form: a container's authentication
+/// tag, or the integrity check of a raw mechanism.
+fn alter(session: &mut Session, id: &str) {
+    let change = |bytes: &[u8]| {
+        let mut bytes = bytes.to_vec();
+        *bytes.last_mut().expect("a step wrote something") ^= 1;
+        bytes
+    };
+    let altered = match session.artifact(id) {
+        ArtifactValue::WrappedKey(w) => ArtifactValue::WrappedKey(
+            WrappedKey::new(w.scheme(), w.description().clone(), change(w.data()))
+                .expect("a wrapped key"),
+        ),
+        ArtifactValue::EncryptedData(e) => ArtifactValue::EncryptedData(
+            EncryptedData::new(e.scheme(), e.description().clone(), change(e.data()))
+                .expect("encrypted data"),
+        ),
+        other => panic!("a write step produced {other:?}"),
+    };
+    session.replace(id, altered);
+}
+
+/// `step` refused bytes that were altered, and recorded no operation.
+fn check_altered(
+    step: ReadStep,
+    session: &Session,
+    attempt: &Result<(), Refused>,
+) -> Result<(), String> {
+    match attempt {
+        Err((Stage::Step, _)) if operation(session, step.name()).is_err() => Ok(()),
+        Err((Stage::Step, _)) => Err("altered bytes were refused, and recorded as opened".into()),
+        other => Err(format!(
+            "altered bytes should be refused by the step: {other:?}"
+        )),
+    }
 }
 
 /// The SPKI the opener of a write case is named by: the committed file, or
@@ -428,38 +520,47 @@ fn read_back(case: &WriteCase) -> Result<(), String> {
 fn opener_public(case: &WriteCase, session: &Session) -> Option<Vec<u8>> {
     match case.path {
         Path::Held(source) => held_spki(session, "key", source, case.key),
+        Path::GeneratedRecipient => held_spki(session, "key", Source::Generated, case.key),
         Path::Recipient(_) => case.key.public(),
     }
 }
 
 /// Run `step` over `input` under the key held as `key`, leaving what it
-/// recovers as `opened`.
+/// recovers as `produces`.
 fn run_open(
     session: &mut Session,
     step: ReadStep,
     input: &str,
     key: &str,
     payload: Payload,
+    produces: &str,
 ) -> Result<(), Refused> {
     match step {
         ReadStep::UnwrapKey => {
             // A symmetric key travels with nothing saying what it is, so the
-            // receiving step declares it.
-            let params = if payload.key().is_symmetric() {
+            // receiving step declares it. A token needs any key declared, and
+            // a label.
+            let params = if session.target().token.is_some() {
+                json!({
+                    "algorithm": payload.key().algorithm_name(),
+                    "label": produces,
+                    "policy": { "persistent": false },
+                })
+            } else if payload.key().is_symmetric() {
                 json!({ "algorithm": payload.key().algorithm_name() })
             } else {
                 json!({})
             };
             session.run(
                 &UnwrapKeyAction,
-                "opened",
+                produces,
                 &[("unwrapping_key", key), ("wrapped_data", input)],
                 &params,
             )
         }
         ReadStep::DecryptData => session.run(
             &DecryptDataAction,
-            "opened",
+            produces,
             &[("encrypted_data", input), ("decryption_key", key)],
             &json!({}),
         ),
@@ -478,7 +579,7 @@ fn check_opened(
 ) -> Result<(), String> {
     let (bytes, scheme) = opened_input(session, input);
     match step {
-        ReadStep::UnwrapKey => same_key(session.artifact("opened"), payload)
+        ReadStep::UnwrapKey => check_committed(session, "opened", payload.key())
             .and_then(|()| check_unwrapped(session, &bytes, scheme, payload)),
         ReadStep::DecryptData => {
             let ArtifactValue::Secret(content) = session.artifact("opened") else {
@@ -530,6 +631,7 @@ fn check_unwrapped(
     )?;
     let key = payload.key();
     let (public, check_value) = match key.public() {
+        Some(_) if session.target().hides_public_half(key) => (None, None),
         Some(spki) => (Some(compute_fingerprint(&spki)), None),
         None => (None, Some(reference_check_value(key).to_string())),
     };
@@ -584,13 +686,6 @@ fn check_decrypted(
     check_fingerprint(fingerprint.as_deref(), Some(&container))
 }
 
-/// Whether an unwrapped key is the payload.
-fn same_key(opened: &ArtifactValue, payload: Payload) -> Result<(), String> {
-    is_committed(opened, payload.key())?
-        .then_some(())
-        .ok_or_else(|| "unwrap_key recovered a different key than was wrapped".to_string())
-}
-
 // ── The independent reader ───────────────────────────────────────────────────
 
 #[derive(Debug, Clone, Copy)]
@@ -615,9 +710,9 @@ fn independent_reader(form: &Form) -> Option<Reader> {
     }
 }
 
-fn openssl_opens(case: &WriteCase, reader: Reader) -> Result<(), String> {
+fn openssl_opens(target: &'static Target, case: &WriteCase, reader: Reader) -> Result<(), String> {
     let cli = Cli::get().expect("skipped unless the command line is present");
-    let session = written_session(case)?;
+    let session = written_session(target, case)?;
     let (bytes, _) = opened_input(&session, "written");
 
     let dir = tempfile::tempdir().expect("a temporary directory");
@@ -683,22 +778,40 @@ pub fn fixture_path(fixture: &Fixture) -> std::path::PathBuf {
     FAMILY.dir().join(format!("{}.der", fixture.name))
 }
 
-fn fixture_trial(fixture: &'static Fixture, step: ReadStep, policy: Policy) -> Trial {
-    let name = policy.name(format!("{}::{}", step.name(), fixture.name));
-    let expected = *fixture.expect(step).under(policy);
+fn fixture_trial(
+    target: &'static Target,
+    fixture: &'static Fixture,
+    step: ReadStep,
+    policy: Policy,
+) -> Trial {
+    let name = target.case(policy.name(format!("{}::{}", step.name(), fixture.name)));
+    let limits = match step {
+        ReadStep::UnwrapKey => tokens::UNWRAPS,
+        ReadStep::DecryptData => tokens::DECRYPTS,
+    };
+    let row = *fixture.expect(step).under(policy);
+    let expected = limits::expected(limits, target, fixture, row, Read::Fails);
     trial(name, build_lacks(fixture.opened_with), move || {
         check_holds(fixture)?;
-        let mut session = Session::new();
+        let mut session = Session::on(target);
+        // What the author declares a file sealed elsewhere to be.
+        let kind = match step {
+            ReadStep::UnwrapKey => FileKind::WrappedKey,
+            ReadStep::DecryptData => FileKind::EncryptedData,
+        };
+        // A run reads its files before the first step.
         let attempt = session
-            .import(fixture.opened_with, "key", false)
+            .add_file("container", kind, read(&fixture_path(fixture)))
+            .and_then(|()| session.import(fixture.opened_with, "key", false))
             .and_then(|()| {
-                // What the author declares a file sealed elsewhere to be.
-                let kind = match step {
-                    ReadStep::UnwrapKey => FileKind::WrappedKey,
-                    ReadStep::DecryptData => FileKind::EncryptedData,
-                };
-                session.add_file("container", kind, read(&fixture_path(fixture)))?;
-                run_open(&mut session, step, "container", "key", Payload::P256)
+                run_open(
+                    &mut session,
+                    step,
+                    "container",
+                    "key",
+                    Payload::P256,
+                    "opened",
+                )
             });
         match expected {
             Read::Opens => judge(None, attempt).and_then(|()| {

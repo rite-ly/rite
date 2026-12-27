@@ -77,6 +77,8 @@ Rite could write it only with the key in plaintext on the host.
 - `RSA-AES-KEY-WRAP-SHA256` and `RSA-OAEP-SHA256` wrap to an RSA key held by the token or to a
   `recipient`. On a token, `RSA-OAEP-SHA256` wraps only AES keys.
 
+`rite check` refuses a scheme that wraps only AES keys when the step wraps a private key.
+
 ```yaml
 back_up_signing_key:
   action: wrap_key

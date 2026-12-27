@@ -140,6 +140,9 @@ const PUBLIC: Path = Path::Recipient(Shape::SpkiDer);
 /// A key the backend holds, imported, and one it generated.
 const HELD: Path = Path::Held(Source::Imported);
 const GENERATED: Path = Path::Held(Source::Generated);
+
+/// The public half of a key the backend generated.
+const GENERATED_PUBLIC: Path = Path::GeneratedRecipient;
 use TestKey as K;
 use WriteStep::{EncryptData, WrapKey};
 
@@ -212,20 +215,27 @@ pub const WRITES: &[WriteCase] = &[
     case(WrapKey, PUBLIC, K::Ed448, write_fails(Unsupported, Step, "public key algorithm id-Ed448 (1.3.101.113) is not supported")),
     case(WrapKey, PUBLIC, K::X25519, write_fails(Unsupported, Step, "public key algorithm id-X25519 (1.3.101.110) is not supported")),
     case(WrapKey, PUBLIC, K::X448, write_fails(Unsupported, Step, "public key algorithm id-X448 (1.3.101.111) is not supported")),
-    // wrap_key under the raw mechanisms.
+    // wrap_key under the raw mechanisms, each around an AES key and around a
+    // private key, which a token does not treat alike.
     scheme(HELD, K::Rsa2048, "RSA-OAEP-SHA256", Payload::P256, writes(Form::Raw(WrapScheme::RsaOaepSha256))),
     scheme(HELD, K::Rsa4096, "RSA-OAEP-SHA256", Payload::P256, writes(Form::Raw(WrapScheme::RsaOaepSha256))),
     scheme(HELD, K::P256, "RSA-OAEP-SHA256", Payload::P256, write_fails(Refused, Step, "needs an RSA recipient")),
     scheme(HELD, K::Rsa2048, "RSA-OAEP-SHA256", Payload::Rsa2048, write_fails(Refused, Step, "carries at most 190")),
     scheme(PUBLIC, K::Rsa2048, "RSA-OAEP-SHA256", Payload::P256, writes(Form::Raw(WrapScheme::RsaOaepSha256))),
+    scheme(HELD, K::Rsa2048, "RSA-OAEP-SHA256", Payload::Aes256, writes(Form::Raw(WrapScheme::RsaOaepSha256))),
+    scheme(PUBLIC, K::Rsa2048, "RSA-OAEP-SHA256", Payload::Aes256, writes(Form::Raw(WrapScheme::RsaOaepSha256))),
+    scheme(HELD, K::Rsa2048, "RSA-AES-KEY-WRAP-SHA256", Payload::Aes256, writes(Form::Raw(WrapScheme::RsaAesKeyWrapSha256))),
     scheme(HELD, K::Rsa2048, "RSA-AES-KEY-WRAP-SHA256", Payload::P256, writes(Form::Raw(WrapScheme::RsaAesKeyWrapSha256))),
     scheme(PUBLIC, K::Rsa4096, "RSA-AES-KEY-WRAP-SHA256", Payload::P256, writes(Form::Raw(WrapScheme::RsaAesKeyWrapSha256))),
     scheme(HELD, K::Aes128, "AES-128-KW", Payload::Aes256, writes(Form::Raw(WrapScheme::Aes128Kw))),
     scheme(HELD, K::Aes256, "AES-256-KW", Payload::Aes256, writes(Form::Raw(WrapScheme::Aes256Kw))),
+    scheme(HELD, K::Aes128, "AES-128-KW", Payload::P256, write_fails(Refused, Step, "a multiple of 8 bytes and at least 16")),
     scheme(HELD, K::Aes256, "AES-256-KW", Payload::P256, write_fails(Refused, Step, "a multiple of 8 bytes and at least 16")),
     scheme(HELD, K::Aes128, "AES-256-KW", Payload::Aes256, write_fails(Refused, Step, "AES-256-KW wraps under")),
     scheme(HELD, K::Aes128, "AES-128-KWP", Payload::P256, writes(Form::Raw(WrapScheme::Aes128Kwp))),
     scheme(HELD, K::Aes256, "AES-256-KWP", Payload::P256, writes(Form::Raw(WrapScheme::Aes256Kwp))),
+    scheme(HELD, K::Aes128, "AES-128-KWP", Payload::Aes256, writes(Form::Raw(WrapScheme::Aes128Kwp))),
+    scheme(HELD, K::Aes256, "AES-256-KWP", Payload::Aes256, writes(Form::Raw(WrapScheme::Aes256Kwp))),
     // Schemes Rite has no name for.
     scheme(HELD, K::Rsa2048, "RSA-OAEP-SHA1", Payload::P256, write_fails(Unsupported, Check, "'with.scheme' must be one of: CMS-AES-256-GCM")),
     scheme(HELD, K::Rsa2048, "RSA-AES-KEY-WRAP-SHA1", Payload::P256, write_fails(Unsupported, Check, "'with.scheme' must be one of: CMS-AES-256-GCM")),
@@ -275,6 +285,10 @@ pub const WRITES: &[WriteCase] = &[
     case(EncryptData, PUBLIC, K::Rsa4096, writes(KTRI_OAEP)),
     case(EncryptData, PUBLIC, K::P256, writes(KARI_SHA256)),
     case(EncryptData, PUBLIC, K::P384, writes(KARI_SHA384)),
+    case(EncryptData, GENERATED_PUBLIC, K::Rsa2048, writes(KTRI_OAEP)),
+    case(EncryptData, GENERATED_PUBLIC, K::Rsa4096, writes(KTRI_OAEP)),
+    case(EncryptData, GENERATED_PUBLIC, K::P256, writes(KARI_SHA256)),
+    case(EncryptData, GENERATED_PUBLIC, K::P384, writes(KARI_SHA384)),
     case(EncryptData, PUBLIC, K::MlKem512, write_fails(Unsupported, Step, "encrypts to an RSA-2048, RSA-4096, P-256 or P-384 public key, and the recipient is ML-KEM-512")),
     case(EncryptData, PUBLIC, K::MlKem768, write_fails(Unsupported, Step, "encrypts to an RSA-2048, RSA-4096, P-256 or P-384 public key, and the recipient is ML-KEM-768")),
     case(EncryptData, PUBLIC, K::MlKem1024, write_fails(Unsupported, Step, "encrypts to an RSA-2048, RSA-4096, P-256 or P-384 public key, and the recipient is ML-KEM-1024")),

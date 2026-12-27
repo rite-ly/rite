@@ -1676,6 +1676,27 @@ impl WrapScheme {
         description.content_is_authenticated() && encapsulation_fits
     }
 
+    /// The scheme to use instead of this one for a private key that a device
+    /// wraps itself, or `None` when this one carries it.
+    ///
+    /// RSA-OAEP is too short for most private keys. AES-KW takes whole blocks
+    /// of 8 bytes, which the encoding of a private key rarely fills, and a
+    /// device may add zeros to it (`SoftHSM`) where it should refuse. The key
+    /// that comes out then has bytes that are not its own, and the output does
+    /// not show it. A backend that sees the encoding checks its length instead.
+    #[must_use]
+    pub fn on_device_private_key_alternative(self) -> Option<Self> {
+        match self {
+            WrapScheme::Aes128Kw => Some(WrapScheme::Aes128Kwp),
+            WrapScheme::Aes256Kw => Some(WrapScheme::Aes256Kwp),
+            WrapScheme::RsaOaepSha256 => Some(WrapScheme::RsaAesKeyWrapSha256),
+            WrapScheme::CmsAes256Gcm
+            | WrapScheme::RsaAesKeyWrapSha256
+            | WrapScheme::Aes128Kwp
+            | WrapScheme::Aes256Kwp => None,
+        }
+    }
+
     /// Whether a verifier can re-derive the wrap's algorithms from the bytes.
     ///
     /// This is the line between evidence and assertion. A CMS artifact carries

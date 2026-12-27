@@ -1645,6 +1645,7 @@ impl ResolveContext {
                             scheme,
                         });
                     }
+                    self.check_scheme_carries_key(step, execution_plan, backend, provider);
                 }
                 ActionType::UnwrapKey if provider.wraps_on_device() => {
                     if step.with.get("algorithm").is_none() {
@@ -1671,6 +1672,47 @@ impl ResolveContext {
                 }
                 _ => {}
             }
+        }
+    }
+
+    /// Refuse a `wrap_key` step that wraps a private key on a device with a
+    /// scheme the device runs for symmetric keys only. A scheme or an
+    /// algorithm given by an expression is left to the run.
+    fn check_scheme_carries_key(
+        &mut self,
+        step: &Step,
+        execution_plan: &[Step],
+        backend: &str,
+        provider: rite_sdk::Provider,
+    ) {
+        let Some((scheme, instead)) = wrap_scheme(step)
+            .and_then(|scheme| Some((scheme, scheme.on_device_private_key_alternative()?)))
+        else {
+            return;
+        };
+        let key = read_inputs(step, &step.action.spec().reads)
+            .into_iter()
+            .find(|(name, _, _)| *name == Some("key_to_wrap"));
+        let Some((_, reference, _)) = key else {
+            return;
+        };
+        let algorithm = match reference {
+            ArtifactRef::Produced { id, .. } => execution_plan
+                .iter()
+                .find(|made| made.creates.as_ref() == Some(id))
+                .and_then(literal_algorithm),
+            _ => self.key_algorithm(reference, &HashMap::new()),
+        };
+        if let Some(algorithm) = algorithm.filter(|algorithm| !algorithm.is_symmetric()) {
+            self.errors.push(ResolveError::SchemeForSymmetricKeys {
+                step: step.id.clone(),
+                artifact: reference.artifact_id().to_string(),
+                algorithm,
+                scheme,
+                backend: backend.to_string(),
+                provider,
+                instead,
+            });
         }
     }
 
@@ -2693,14 +2735,18 @@ fn read_inputs<'s>(
     }
 }
 
-/// The scheme of a `wrap_key` step, when it is a container's. A scheme given
-/// by an expression is left to the run.
-fn container_scheme(step: &Step) -> Option<rite_sdk::WrapScheme> {
+/// The scheme of a `wrap_key` step. A scheme given by an expression is left to
+/// the run.
+fn wrap_scheme(step: &Step) -> Option<rite_sdk::WrapScheme> {
     match step.with.get("scheme") {
         None => Some(rite_sdk::WrapScheme::default()),
         Some(value) => value.as_literal_string()?.parse().ok(),
     }
-    .filter(|scheme: &rite_sdk::WrapScheme| scheme.is_self_describing())
+}
+
+/// The scheme of a `wrap_key` step, when it is a container's.
+fn container_scheme(step: &Step) -> Option<rite_sdk::WrapScheme> {
+    wrap_scheme(step).filter(|scheme| scheme.is_self_describing())
 }
 
 /// Whether `reference` is a wrapped key in a container: a file, always read as

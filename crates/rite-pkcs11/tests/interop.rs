@@ -678,6 +678,20 @@ fn a_key_leaves_only_as_its_policy_allows() {
     assert_eq!(value.value().len(), 32);
     assert_eq!(Some(value.check_value()), open.check_value.as_ref());
 
+    // AES-KW takes whole blocks, which a private key does not fill.
+    let pair = token
+        .generate_key(spec(KeyAlgorithm::EcdsaP256, KeyUsages::SIGN))
+        .unwrap();
+    let error = token
+        .wrap(&pair.key_id, &kek, WrapScheme::Aes256Kw)
+        .expect_err("a private key");
+    let refusal = if offers(&token, "CKM_AES_KEY_WRAP") {
+        "use AES-256-KWP"
+    } else {
+        "CKM_AES_KEY_WRAP"
+    };
+    assert!(error.to_string().contains(refusal), "{error}");
+
     // `open` may not wrap.
     let error = token
         .wrap(&kek, &open.key_id, WrapScheme::Aes256Kwp)

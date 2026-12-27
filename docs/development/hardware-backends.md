@@ -403,8 +403,11 @@ RITE_TOKEN_MODULE=/opt/homebrew/lib/softhsm/libsofthsm2.so \
     cargo test -p rite-pkcs11 -- --ignored --test-threads=1
 ```
 
-The `rite-pkcs11` tests call the backend directly. `tests/interop.rs` checks the token's keys,
-wrapped keys and decryption against OpenSSL. Where a token lacks a mechanism, the test
+[The algorithm matrix](testing.md#running-it-on-a-token) runs each step on a token with every key
+type.
+
+The `rite-pkcs11` tests call the backend directly. `tests/interop.rs` checks what a step does not
+show: raw wraps read by OpenSSL, damaged input, and what a failed unwrap leaves behind. Where a token lacks a mechanism, the test
 expects the error that names it. `crates/rite/tests/pkcs11_softhsm.rs`
 runs whole ceremonies on the same token, through the runtime and the actions. It runs
 the root CA example, then a ceremony that signs with a key an earlier one generated.

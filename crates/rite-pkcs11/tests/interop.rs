@@ -1,8 +1,13 @@
 //! What the token makes, read by OpenSSL, and the reverse.
 //!
-//! A wrap that only the token that made it opens proves little, and a
-//! signature checked by its signer proves less. Each test here crosses to the
-//! OpenSSL backend.
+//! A wrap that only the token that made it opens proves little. Each test here
+//! crosses to the OpenSSL backend.
+//!
+//! What a ceremony's step does with each key type is in the algorithm matrix
+//! (`crates/rite-stdlib/tests/algorithms/`), which runs on the same tokens.
+//! These tests are for what a step does not show: raw wraps read by another
+//! implementation, damaged input, a key without the usage, and what a failure
+//! leaves behind.
 //!
 //! Tokens differ in what they offer. Where a token lacks a mechanism, the
 //! test asserts the refusal that names it, so no token passes by skipping.
@@ -121,69 +126,6 @@ fn shared_kek(token: &mut Pkcs11TokenBackend, host: &mut OpenSslBackend) -> (Key
     assert_eq!(on_token.check_value, on_host.check_value);
     assert!(on_token.check_value.is_some());
     (on_token.key_id, on_host.key_id)
-}
-
-/// Every signature algorithm the token offers verifies under OpenSSL, with
-/// the public key the token reported.
-#[test]
-#[ignore = "needs RITE_TOKEN_MODULE"]
-fn openssl_verifies_what_the_token_signs() {
-    let mut token = token();
-    let mut host = openssl();
-    for (key, mechanism, algorithms) in [
-        (
-            KeyAlgorithm::Rsa2048,
-            "CKM_RSA_PKCS_KEY_PAIR_GEN",
-            &[SignAlgorithm::RsaPkcs1Sha256, SignAlgorithm::RsaPssSha256][..],
-        ),
-        (
-            KeyAlgorithm::EcdsaP256,
-            "CKM_EC_KEY_PAIR_GEN",
-            &[SignAlgorithm::EcdsaSha256],
-        ),
-        (
-            KeyAlgorithm::EcdsaP384,
-            "CKM_EC_KEY_PAIR_GEN",
-            &[SignAlgorithm::EcdsaSha384],
-        ),
-        (
-            KeyAlgorithm::Ed25519,
-            "CKM_EC_EDWARDS_KEY_PAIR_GEN",
-            &[SignAlgorithm::Ed25519],
-        ),
-        (
-            KeyAlgorithm::MlDsa44,
-            "CKM_ML_DSA_KEY_PAIR_GEN",
-            &[SignAlgorithm::MlDsa44],
-        ),
-        (
-            KeyAlgorithm::MlDsa65,
-            "CKM_ML_DSA_KEY_PAIR_GEN",
-            &[SignAlgorithm::MlDsa65],
-        ),
-        (
-            KeyAlgorithm::MlDsa87,
-            "CKM_ML_DSA_KEY_PAIR_GEN",
-            &[SignAlgorithm::MlDsa87],
-        ),
-    ] {
-        let made = token.generate_key(session_key(key, &fresh_label("sign")));
-        let Some(made) = when_offered(&token, mechanism, made) else {
-            continue;
-        };
-        let public = made.public_key.unwrap();
-        assert_eq!(public.algorithm().unwrap(), key);
-        assert_eq!(token.export_public_key(&made.key_id).unwrap(), public);
-        for algorithm in algorithms {
-            let signature = token.sign(&made.key_id, b"manifest", *algorithm).unwrap();
-            let verifies = |host: &mut OpenSslBackend, message: &[u8]| {
-                host.verify_public_key(&public, message, &signature, *algorithm)
-                    .unwrap()
-            };
-            assert!(verifies(&mut host, b"manifest"), "{algorithm}");
-            assert!(!verifies(&mut host, b"manifesT"), "{algorithm}");
-        }
-    }
 }
 
 /// An AES key has a check value and no public half, is listed with it, and
@@ -419,49 +361,13 @@ fn a_pair_of_any_type_is_restored_after_it_is_deleted() {
     }
 }
 
-/// A key wrapped under a pair on the token, both halves used.
+/// A damaged data key does not open. The algorithm matrix opens the others.
 #[test]
 #[ignore = "needs RITE_TOKEN_MODULE"]
-fn a_pair_on_the_token_wraps_and_unwraps() {
-    let mut token = token();
-    let pair = token
-        .generate_key(spec(KeyAlgorithm::Rsa2048, KEK))
-        .unwrap();
-    let made = token.generate_key(spec(KeyAlgorithm::Aes256, KEK)).unwrap();
-    let wrapped = token.wrap(&made.key_id, &pair.key_id, WrapScheme::RsaAesKeyWrapSha256);
-    let Some(wrapped) = when_oaep_takes_sha256(&token, wrapped) else {
-        return;
-    };
-    let opened = token
-        .unwrap(
-            &wrapped,
-            &pair.key_id,
-            &fresh_label("back"),
-            extractable(KEK),
-            Some(KeyAlgorithm::Aes256),
-        )
-        .unwrap();
-    assert_eq!(opened.check_value, made.check_value);
-}
-
-/// A data key made on either side opens on the other, and a damaged one
-/// does not.
-#[test]
-#[ignore = "needs RITE_TOKEN_MODULE"]
-fn data_keys_cross_both_ways() {
+fn a_damaged_data_key_does_not_open() {
     let mut token = token();
     let mut host = openssl();
     let (kek, host_kek) = shared_kek(&mut token, &mut host);
-
-    let made = token.generate_data_key(&kek, KeyAlgorithm::Aes256);
-    if let Some(made) = when_offered(&token, "CKM_AES_KEY_WRAP", made) {
-        assert_eq!(made.protection(), KeyProtection::AesKeyWrap);
-        let opened = host
-            .open_data_key(&host_kek, made.wrapped(), KeyProtection::AesKeyWrap)
-            .unwrap();
-        assert_eq!(&opened[..], made.plaintext());
-    }
-
     let made = host
         .generate_data_key(&host_kek, KeyAlgorithm::Aes256)
         .unwrap();

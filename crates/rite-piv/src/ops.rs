@@ -1388,9 +1388,8 @@ mod tests {
         assert!(slot_key_unread(yubikey::Error::AppletError).is_err());
     }
 
-    /// Generating replaces a slot's key without a word from the card, so only
-    /// a slot it reports as empty is used. The refusal ends the step: a retry
-    /// would meet the same key.
+    /// Only a slot the card reports as empty is used; the refusal is fatal and
+    /// names the slot.
     #[test]
     fn a_key_is_generated_only_in_a_slot_reported_empty() {
         let key_id = KeyId::new("piv:9c");

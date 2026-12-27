@@ -1447,20 +1447,18 @@ impl ResolveContext {
         })
     }
 
-    /// The slot a generated key goes into: only on a device with slots, and
-    /// always there. Generating never replaces a key, so a slot takes one: a
-    /// slot an earlier step filled, or that holds a key the ceremony
-    /// declares, is refused until a step deletes that key. A slot given by an
-    /// expression is left to the card, and one that is no PIV slot to the check of `with`.
+    /// The `slot` of each generated key. A device with slots may require one,
+    /// and another refuses it. Generating never replaces a key, so a slot that
+    /// an earlier step or a declared key uses is refused until a step deletes
+    /// that key. A slot given by an expression is left to the card, and a
+    /// value that is no PIV slot to the check of `with`.
     fn check_key_slots(
         &mut self,
         execution_plan: &[Step],
         backends: &HashMap<String, rite_sdk::BackendConfig>,
     ) {
-        // Slots taken on each backend that has them, with what took them.
-        let mut taken: HashMap<(&str, rite_sdk::PivSlot), String> = HashMap::new();
-        // The slot of each key, to free it when a step deletes the key.
-        let mut slots: HashMap<ArtifactId, (&str, rite_sdk::PivSlot)> = HashMap::new();
+        // Slots, each on the backend that has it.
+        let mut taken: TakenPlaces<(&str, rite_sdk::PivSlot)> = TakenPlaces::new();
         for (id, material) in self.materials.iter() {
             if let MaterialKind::BackendKey(key) = &material.kind
                 && backends
@@ -1468,19 +1466,15 @@ impl ResolveContext {
                     .is_some_and(|config| config.provider.takes_slot())
                 && let Some(slot) = rite_sdk::PivSlot::from_hint(key.key_id.as_str())
             {
-                let place = (key.backend.as_str(), slot);
-                slots.insert(ArtifactId::new(id.as_str()), place);
-                taken.insert(place, format!("material '{id}'"));
+                taken.take(
+                    (key.backend.as_str(), slot),
+                    Some(ArtifactId::new(id.as_str())),
+                    format!("material '{id}'"),
+                );
             }
         }
         for step in execution_plan {
-            if step.action == ActionType::DeleteKey {
-                for (_, key, _) in read_inputs(step, &step.action.spec().reads) {
-                    if let Some(place) = slots.remove(&key.artifact_id()) {
-                        taken.remove(&place);
-                    }
-                }
-            }
+            taken.free_deleted(step);
             if step.action != ActionType::GenerateKey {
                 continue;
             }
@@ -1513,11 +1507,8 @@ impl ResolveContext {
             let Some(slot) = rite_sdk::PivSlot::from_hint(name) else {
                 continue;
             };
-            if let Some(created) = &step.creates {
-                slots.insert(created.clone(), (backend, slot));
-            }
             let by = format!("step '{}'", step.id);
-            if let Some(earlier) = taken.insert((backend, slot), by) {
+            if let Some(earlier) = taken.take((backend, slot), step.creates.clone(), by) {
                 self.errors.push(ResolveError::SlotTaken {
                     step: step.id.clone(),
                     backend: backend.to_string(),
@@ -1537,29 +1528,23 @@ impl ResolveContext {
         execution_plan: &[Step],
         backends: &HashMap<String, rite_sdk::BackendConfig>,
     ) {
-        // Labels taken on each backend that keeps them, with what took them.
-        let mut taken: HashMap<(String, String), String> = HashMap::new();
-        // The label of each key, to free it when a step deletes the key.
-        let mut labels: HashMap<ArtifactId, (String, String)> = HashMap::new();
+        // Labels, each on the backend that keeps it.
+        let mut taken: TakenPlaces<(String, String)> = TakenPlaces::new();
         for (id, material) in self.materials.iter() {
             if let MaterialKind::BackendKey(key) = &material.kind
                 && backends
                     .get(&key.backend)
                     .is_some_and(|config| config.provider.takes_label())
             {
-                let name = (key.backend.clone(), key.key_id.as_str().to_string());
-                labels.insert(ArtifactId::new(id.as_str()), name.clone());
-                taken.insert(name, format!("material '{id}'"));
+                taken.take(
+                    (key.backend.clone(), key.key_id.as_str().to_string()),
+                    Some(ArtifactId::new(id.as_str())),
+                    format!("material '{id}'"),
+                );
             }
         }
         for step in execution_plan {
-            if step.action == ActionType::DeleteKey {
-                for (_, key, _) in read_inputs(step, &step.action.spec().reads) {
-                    if let Some(name) = labels.remove(&key.artifact_id()) {
-                        taken.remove(&name);
-                    }
-                }
-            }
+            taken.free_deleted(step);
             if !matches!(
                 step.action,
                 ActionType::GenerateKey | ActionType::ImportKey | ActionType::UnwrapKey
@@ -1601,11 +1586,9 @@ impl ResolveContext {
                     length: label.len(),
                 });
             }
-            if let Some(created) = &step.creates {
-                labels.insert(created.clone(), (backend.to_string(), label.to_string()));
-            }
             let by = format!("step '{}'", step.id);
-            if let Some(earlier) = taken.insert((backend.to_string(), label.to_string()), by) {
+            let place = (backend.to_string(), label.to_string());
+            if let Some(earlier) = taken.take(place, step.creates.clone(), by) {
                 self.errors.push(ResolveError::LabelTaken {
                     step: step.id.clone(),
                     backend: backend.to_string(),
@@ -2633,6 +2616,43 @@ fn declared_access(step: &Step) -> rite_sdk::AccessPolicy {
     rite_sdk::AccessPolicy {
         authentication: written(rite_sdk::AccessAxis::Authentication),
         presence: written(rite_sdk::AccessAxis::Presence),
+    }
+}
+
+/// The places keys take on their backends, a slot or a label, each with what
+/// took it: a step or a material.
+struct TakenPlaces<P> {
+    by: HashMap<P, String>,
+    /// The place of each key, to free it when a step deletes the key.
+    of_key: HashMap<ArtifactId, P>,
+}
+
+impl<P: Clone + Eq + std::hash::Hash> TakenPlaces<P> {
+    fn new() -> Self {
+        Self {
+            by: HashMap::new(),
+            of_key: HashMap::new(),
+        }
+    }
+
+    /// Record that `by` puts `key` in `place`. Returns what already held it.
+    fn take(&mut self, place: P, key: Option<ArtifactId>, by: String) -> Option<String> {
+        if let Some(key) = key {
+            self.of_key.insert(key, place.clone());
+        }
+        self.by.insert(place, by)
+    }
+
+    /// Free the place of each key `step` deletes, if it is a `delete_key`.
+    fn free_deleted(&mut self, step: &Step) {
+        if step.action != ActionType::DeleteKey {
+            return;
+        }
+        for (_, key, _) in read_inputs(step, &step.action.spec().reads) {
+            if let Some(place) = self.of_key.remove(&key.artifact_id()) {
+                self.by.remove(&place);
+            }
+        }
     }
 }
 

@@ -933,6 +933,34 @@ fn a_protected_management_key_is_released_by_the_pin() {
     generated_in(card, &run, "87");
 }
 
+/// Generating never replaces a key: a second run in the same slot stops at
+/// the generation, and the card still holds the first key.
+#[test]
+#[ignore = "needs a YubiKey kept for testing; see the module documentation"]
+fn an_occupied_slot_keeps_its_key() {
+    let (_turn, card) = card();
+    let yaml = admin_ceremony(
+        card,
+        "source: factory_default",
+        &admin_then_generate("8a", ""),
+    );
+    let first = run(&yaml, vec![]);
+    first.completed();
+    let second = run(&yaml, vec![]);
+    let Some((step, error)) = &second.stopped else {
+        panic!("a second key was generated in slot 8a");
+    };
+    assert_eq!(step, "generate");
+    assert!(
+        matches!(
+            error,
+            ExecutionError::BackendError(BackendError::OperationNotPermitted(_))
+        ),
+        "{error:?}"
+    );
+    generated_in(card, &first, "8a");
+}
+
 /// A key generated with a declared access policy has it on the card: the
 /// record shows what the card reports, and `ykman` agrees. The PIN step
 /// before it records that the PIN is still the factory one.

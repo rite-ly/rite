@@ -99,6 +99,7 @@ pub(crate) fn resolve_ceremony(
     ctx.check_access_policies(&execution_plan, &ceremony.backends);
     ctx.check_piv_key_policies(&execution_plan, &ceremony.backends);
     ctx.check_backend_capabilities(&execution_plan, &ceremony.backends);
+    ctx.check_key_slots(&execution_plan, &ceremony.backends);
     ctx.check_key_names(&execution_plan, &ceremony.backends);
     ctx.check_shared_tokens(&ceremony.backends);
     ctx.check_reads_after_deletion(&execution_plan);
@@ -1446,8 +1447,88 @@ impl ResolveContext {
         })
     }
 
-    /// Where a new key goes, as its backend names keys: a `slot` only on a
-    /// device with slots, a `label` always on one that keeps it, and for a
+    /// The slot a generated key goes into: only on a device with slots, and
+    /// always there. Generating never replaces a key, so a slot takes one: a
+    /// slot an earlier step filled, or that holds a key the ceremony
+    /// declares, is refused until a step deletes that key. A slot given by an
+    /// expression is left to the card, and one that is no PIV slot to the check of `with`.
+    fn check_key_slots(
+        &mut self,
+        execution_plan: &[Step],
+        backends: &HashMap<String, rite_sdk::BackendConfig>,
+    ) {
+        // Slots taken on each backend that has them, with what took them.
+        let mut taken: HashMap<(&str, rite_sdk::PivSlot), String> = HashMap::new();
+        // The slot of each key, to free it when a step deletes the key.
+        let mut slots: HashMap<ArtifactId, (&str, rite_sdk::PivSlot)> = HashMap::new();
+        for (id, material) in self.materials.iter() {
+            if let MaterialKind::BackendKey(key) = &material.kind
+                && backends
+                    .get(&key.backend)
+                    .is_some_and(|config| config.provider.takes_slot())
+                && let Some(slot) = rite_sdk::PivSlot::from_hint(key.key_id.as_str())
+            {
+                let place = (key.backend.as_str(), slot);
+                slots.insert(ArtifactId::new(id.as_str()), place);
+                taken.insert(place, format!("material '{id}'"));
+            }
+        }
+        for step in execution_plan {
+            if step.action == ActionType::DeleteKey {
+                for (_, key, _) in read_inputs(step, &step.action.spec().reads) {
+                    if let Some(place) = slots.remove(&key.artifact_id()) {
+                        taken.remove(&place);
+                    }
+                }
+            }
+            if step.action != ActionType::GenerateKey {
+                continue;
+            }
+            let Some(backend) = step.backend.as_deref() else {
+                continue;
+            };
+            let Some(provider) = backends.get(backend).map(|config| config.provider) else {
+                continue;
+            };
+            let Some(value) = step.with.get("slot") else {
+                if provider.needs_slot() {
+                    self.errors.push(ResolveError::SlotMissing {
+                        step: step.id.clone(),
+                        backend: backend.to_string(),
+                    });
+                }
+                continue;
+            };
+            if !provider.takes_slot() {
+                self.errors.push(ResolveError::SlotRefused {
+                    step: step.id.clone(),
+                    backend: backend.to_string(),
+                    provider,
+                });
+                continue;
+            }
+            let Some(name) = value.as_literal_string() else {
+                continue;
+            };
+            let Some(slot) = rite_sdk::PivSlot::from_hint(name) else {
+                continue;
+            };
+            if let Some(created) = &step.creates {
+                slots.insert(created.clone(), (backend, slot));
+            }
+            let by = format!("step '{}'", step.id);
+            if let Some(earlier) = taken.insert((backend, slot), by) {
+                self.errors.push(ResolveError::SlotTaken {
+                    step: step.id.clone(),
+                    backend: backend.to_string(),
+                    slot: name.to_string(),
+                    by: earlier,
+                });
+            }
+        }
+    }
+
+    /// The label a new key gets: always on a device that keeps it, and for a
     /// generated key only there. A token refuses a label it already holds, from an
     /// earlier step or a key the ceremony says it holds. Labels given by an
     /// expression are left to the token.
@@ -1491,13 +1572,6 @@ impl ResolveContext {
             let Some(provider) = backends.get(backend).map(|config| config.provider) else {
                 continue;
             };
-            if step.with.get("slot").is_some() && !provider.takes_slot() {
-                self.errors.push(ResolveError::SlotRefused {
-                    step: step.id.clone(),
-                    backend: backend.to_string(),
-                    provider,
-                });
-            }
             let Some(label) = step.with.get("label") else {
                 if provider.needs_label() {
                     self.errors.push(ResolveError::LabelMissing {
@@ -2580,7 +2654,7 @@ fn access_by_expression(step: &Step) -> Option<&'static str> {
 /// The PIN policy of the key a `generate_key` step makes on a device of
 /// `provider` that takes a PIN: the declared `authentication`, or else the
 /// device's default, a PKCS#11 login or a PIV slot's. `None` for another
-/// action, or a slot given by an expression.
+/// action, or a slot left out or given by an expression.
 fn generated_pin_policy(
     step: &Step,
     provider: Option<rite_sdk::Provider>,
@@ -2594,10 +2668,7 @@ fn generated_pin_policy(
     if provider == Some(rite_sdk::Provider::Pkcs11) {
         return Some(rite_sdk::PivPinPolicy::Once);
     }
-    let slot = match step.with.get("slot") {
-        None => rite_sdk::PivSlot::GENERATE_DEFAULT,
-        Some(value) => rite_sdk::PivSlot::from_hint(value.as_literal_string()?)?,
-    };
+    let slot = rite_sdk::PivSlot::from_hint(step.with.get("slot")?.as_literal_string()?)?;
     Some(slot.default_pin_policy())
 }
 

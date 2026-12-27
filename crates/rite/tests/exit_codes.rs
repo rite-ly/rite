@@ -61,6 +61,7 @@ sections:
         backend: yk
         with:
           algorithm: ECDSA-P256
+          slot: "9c"
         creates: key
 "#;
 

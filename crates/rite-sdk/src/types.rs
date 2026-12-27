@@ -1128,9 +1128,9 @@ pub struct KeySpec {
     pub label: String,
     /// Security and usage policy.
     pub policy: KeyPolicy,
-    /// Backend-specific location hint.
-    /// PIV: "9c" maps to Signature slot. PKCS#11: unused; the backend selects the token.
-    /// Software: ignored.
+    /// Where on the device the key goes. A PIV card requires a slot, such as
+    /// `9c`, and never picks one itself. A PKCS#11 token refuses it, and
+    /// software ignores it.
     pub location_hint: Option<String>,
 }
 
@@ -2194,9 +2194,6 @@ impl PivSlot {
     /// retired slots `0x82..=0x95`.
     pub const RETIRED_KEY_REF_MIN: u8 = 0x82;
 
-    /// Where `generate_key` puts a key when the step names no slot.
-    pub const GENERATE_DEFAULT: Self = Self::Authentication;
-
     /// Read a slot as a key id or a step names it: `9a`, `9c`, `9d`, `9e`, or
     /// a retired slot by its key reference in hex, `82` to `95`, optionally
     /// after `piv:`. `None` for anything else.
@@ -2894,6 +2891,15 @@ impl Provider {
     #[must_use]
     pub const fn takes_slot(self) -> bool {
         matches!(self, Provider::Piv | Provider::Yubikey | Provider::Mock)
+    }
+
+    /// Whether a key generated on the device needs a slot from the ceremony.
+    /// A slot decides what its key may do, so the ceremony picks it.
+    ///
+    /// A `piv` backend does not generate keys, so it asks for none.
+    #[must_use]
+    pub const fn needs_slot(self) -> bool {
+        matches!(self, Provider::Yubikey)
     }
 
     /// Whether the device keeps a name the ceremony gives a key, and finds

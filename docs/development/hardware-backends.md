@@ -108,7 +108,7 @@ The `yubikey::piv::decrypt_data` function sends this command. The ceremony
 - **Curve and slot contents.** The peer's curve selects the card algorithm.
   The card refuses an algorithm that does not match its key, so a mismatch
   computes nothing. A card refusal triggers a GET METADATA request, when
-  supported, to identify the slot's key. YubiKey firmware 5.2.3 and later
+  supported, to identify the slot's key. YubiKey firmware 5.3 and later
   supports this request. Without it, the backend cannot distinguish an empty
   slot from an incompatible key.
 - **Secret length.** The backend accepts a shared secret only at the full field
@@ -192,6 +192,15 @@ Slot identifiers in ceremony YAML accept the four standard PIV slots (`9a`,
 (`82`..`95`), and any of these with a `piv:` prefix. `rite-sdk`'s `PivSlot`
 stores retired slots as a 0-based index (`0..=19`); `rite-piv` converts to and
 from the `yubikey` crate's raw key references (`0x82..=0x95`).
+
+The card's GENERATE ASYMMETRIC KEY PAIR command replaces the key in a slot without
+reporting it. `rite_piv::ops::generate_key` therefore reads the slot through
+GET METADATA first, and generates only when the card reports it as empty. A
+held slot, and a card that cannot tell (firmware before 5.3), return
+`OperationNotPermitted`, which is not retried. A retry after a generation whose
+outcome was unknown stops there too. `rite check` requires `slot` and refuses
+one that a held key or an earlier step takes; a slot given by an expression is
+checked only during the run. The mock refuses an occupied slot as well.
 
 ## Keys provisioned before the ceremony
 
@@ -290,7 +299,7 @@ retrying does not ask for the PIN.
 it earlier (except in slot 9E, which needs no PIN by default), and when a key
 in slot 9C is used again with no `authenticate` since its last use. The slot is
 the key id of a held key, or the `slot` of the `generate_key` step that made
-it (9A when absent), or the `authentication` that step declared. Warnings, not
+it, or the `authentication` that step declared. Warnings, not
 errors: a held key's policy may differ from its slot's default, and it is not
 known before the card is read. An `authenticate` on an `openssl` backend is an
 error.
@@ -467,7 +476,7 @@ CI cannot touch a physical device, so:
 - **Hardware suite** (`crates/rite/tests/hardware_yubikey.rs`), run by hand
   on a YubiKey kept for testing, since it resets the PIV application,
   provisions its own keys in 9A, 9C, 9D, 9E and 82 to 84 (83 is RSA-4096, so
-  it needs firmware 5.7 or later), and generates keys in 85 to 89:
+  it needs firmware 5.7 or later), and generates keys in 85 to 8a:
 
   ```sh
   RITE_HW_YUBIKEY_SERIAL=<serial> cargo test -p rite --features piv,yubikey \
@@ -485,7 +494,8 @@ CI cannot touch a physical device, so:
   the management key from each source: factory default, held (typed in hex),
   and protected by the PIN, which the test stores with `ykman --protect` and
   resets afterwards. A key generated in 88 with a declared PIN and touch
-  policy is read back by Rite and checked with `ykman piv keys info`.
+  policy is read back by Rite and checked with `ykman piv keys info`. A second
+  generation in 8a is refused and leaves the first key in place.
   Unplugging the card mid-run and the attestation chain stay manual, below.
 - **Manual hardware check** with a real YubiKey, run before a release that
   touches this code:

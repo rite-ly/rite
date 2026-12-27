@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 // link; its tests hold the two together.
 pub const PIV_SLOT: &str = r"^(piv:)?(9[acde]|8[2-9a-fA-F]|9[0-5])$";
 
-const PIV_SLOT_MESSAGE: &str = "'slot' must be a PIV slot: 9a, 9c, 9d, 9e, or a retired slot \
+pub(super) const PIV_SLOT_MESSAGE: &str = "'slot' must be a PIV slot: 9a, 9c, 9d, 9e, or a retired slot \
     from 82 to 95";
 
 /// The `with` block of `piv_read_certificate`.

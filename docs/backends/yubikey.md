@@ -80,7 +80,16 @@ steps:
 ```
 
 A YubiKey generates RSA-2048, RSA-4096 (firmware 5.7 and later), ECDSA-P256, and ECDSA-P384
-keys. If `slot` is omitted, it uses slot 9A.
+keys. `slot` is required: Rite never picks a slot itself.
+
+Generating never replaces a key. `rite check` refuses a slot that an earlier step fills or that a
+`backend_key` material declares. During the run, Rite asks the card whether the slot is empty before
+it generates. The step fails, and cannot be retried, when the slot holds a key or when the card does
+not report its contents. YubiKeys report them from firmware 5.3. On an older card, generate the key
+with `ykman` before the ceremony and declare it as a `backend_key` material.
+
+Rite does not delete keys on a YubiKey. Clear an occupied slot before the ceremony, as described in
+[Preparing a card](#preparing-a-card).
 
 The card reports the management key's algorithm, 3DES or AES, and whether it is still the factory
 key. The `authenticate` step's `backend_operation` fact records both, never the key.
@@ -149,7 +158,14 @@ ykman piv access change-management-key --generate --protect
   commands request the PIN instead of the key, and so does Rite. See
   [The management key in a ceremony](#the-management-key-in-a-ceremony).
 
-Generate a key and request a certificate:
+`ykman piv reset` erases every PIV key and certificate on the card. To clear one slot and keep the
+others, delete its key. This needs firmware 5.7 or later:
+
+```sh
+ykman piv keys delete 9c
+```
+
+Generate a key and request a certificate. `ykman` replaces any key the slot holds:
 
 ```sh
 ykman piv keys generate --algorithm ECCP256 --pin-policy ALWAYS --touch-policy CACHED 9c 9c.pub

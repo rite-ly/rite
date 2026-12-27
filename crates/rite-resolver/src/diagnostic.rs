@@ -401,6 +401,8 @@ impl SpanMap {
             | ResolveError::EndSessionUnsupported { step, .. }
             | ResolveError::SecondLogin { step, .. }
             | ResolveError::SlotRefused { step, .. }
+            | ResolveError::SlotMissing { step, .. }
+            | ResolveError::SlotTaken { step, .. }
             | ResolveError::LabelRefused { step, .. }
             | ResolveError::LabelMissing { step, .. }
             | ResolveError::LabelTaken { step, .. }

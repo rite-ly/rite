@@ -63,7 +63,7 @@ pub(super) fn attest(
     };
     let f9 = Certificate::from_der(MOCK_ATTESTATION_F9)
         .map_err(|e| invalid("the F9 fixture does not parse", &e))?;
-    let slot = PivSlot::from_hint(key_id).unwrap_or(PivSlot::GENERATE_DEFAULT);
+    let slot = PivSlot::from_hint(key_id).unwrap_or(PivSlot::Authentication);
     let profile = LeafProfile {
         issuer: f9.tbs_certificate().subject().clone(),
         subject: format!("CN=YubiKey PIV Attestation {:02x}", slot.key_reference())

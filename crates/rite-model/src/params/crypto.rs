@@ -4,6 +4,8 @@ use rite_sdk::{AccessWhen, KeyAlgorithm, KeyUsages, SignAlgorithm, WrapScheme};
 use schemars::{JsonSchema, Schema, SchemaGenerator};
 use serde::{Deserialize, Serialize};
 
+use super::piv::{PIV_SLOT, PIV_SLOT_MESSAGE};
+
 /// The `with` block of `generate_key`.
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -17,8 +19,10 @@ pub struct GenerateKeyParams {
     #[serde(default)]
     pub policy: Option<GenerateKeyPolicyParams>,
     /// The PIV slot the key goes into, such as `9c`, on a `yubikey` backend.
-    /// Other backends refuse this field.
+    /// Required there. The card must report the slot as empty: a key already
+    /// in it is never replaced. Other backends refuse this field.
     #[serde(default)]
+    #[schemars(regex(pattern = PIV_SLOT), extend("x-message" = PIV_SLOT_MESSAGE))]
     pub slot: Option<String>,
     /// The name the key gets on a `pkcs11` backend, its `CKA_LABEL`.
     /// Required there. The token refuses a label already used by one of its

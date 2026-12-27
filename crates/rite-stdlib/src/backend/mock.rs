@@ -110,6 +110,10 @@ pub struct MockBackend {
     /// back: what the step asked for, the slot's default for the rest.
     #[cfg(feature = "openssl")]
     access: std::collections::HashMap<KeyId, AccessPolicy>,
+    /// The slot of each key a step generated in one, which holds no second
+    /// key until the first is deleted.
+    #[cfg(feature = "openssl")]
+    slots: std::collections::HashMap<PivSlot, KeyId>,
     /// The stand-in for a YubiKey's F9 key, which signs the mock's
     /// attestations, imported at the first one.
     #[cfg(feature = "pki")]
@@ -169,6 +173,8 @@ impl MockBackend {
             slot_key,
             #[cfg(feature = "openssl")]
             access: std::collections::HashMap::new(),
+            #[cfg(feature = "openssl")]
+            slots: std::collections::HashMap::new(),
             #[cfg(feature = "pki")]
             attestation_key: None,
             #[cfg(feature = "pki")]
@@ -267,6 +273,27 @@ impl MockBackend {
     }
 }
 
+#[cfg(feature = "openssl")]
+impl MockBackend {
+    /// The slot `hint` names, refused when it already holds a key, as a card
+    /// refuses it: one a step generated there, or a declared held key.
+    fn empty_slot(&self, hint: &str) -> Result<PivSlot, BackendError> {
+        let slot = PivSlot::from_hint(hint)
+            .ok_or_else(|| BackendError::Configuration(format!("Unknown PIV slot: {hint}")))?;
+        let held = self
+            .stand_in_keys
+            .keys()
+            .any(|key_id| PivSlot::from_hint(key_id) == Some(slot));
+        if held || self.slots.contains_key(&slot) {
+            return Err(BackendError::OperationNotPermitted(format!(
+                "slot {hint} already holds a key, which generating would destroy; choose an empty \
+                 slot"
+            )));
+        }
+        Ok(slot)
+    }
+}
+
 impl Backend for MockBackend {
     fn name(&self) -> &str {
         &self.name
@@ -317,8 +344,13 @@ impl KeyStoreBackend for MockBackend {
     /// Accepts the access values a `YubiKey` does, on the keypairs it holds,
     /// and reports them back as it would: the slot's default PIN policy and
     /// no touch for an axis left out. The software key under it enforces
-    /// none of them.
+    /// none of them. A slot that already holds a key is refused.
     fn generate_key(&mut self, mut spec: KeySpec) -> Result<KeyMetadata, BackendError> {
+        let slot = spec
+            .location_hint
+            .as_deref()
+            .map(|hint| self.empty_slot(hint))
+            .transpose()?;
         let declared = spec.policy.access;
         let reported = if spec.algorithm.is_symmetric() {
             if !declared.is_empty() {
@@ -330,15 +362,12 @@ impl KeyStoreBackend for MockBackend {
             None
         } else {
             declared.to_piv()?;
-            let slot = spec
-                .location_hint
-                .as_deref()
-                .and_then(PivSlot::from_hint)
-                .unwrap_or(PivSlot::GENERATE_DEFAULT);
+            // A device without slots asks for its PIN once.
+            let pin_policy = slot.map_or(PivPinPolicy::Once, PivSlot::default_pin_policy);
             Some(AccessPolicy {
                 authentication: declared
                     .authentication
-                    .or_else(|| AccessWhen::from_pin_policy(slot.default_pin_policy())),
+                    .or_else(|| AccessWhen::from_pin_policy(pin_policy)),
                 presence: declared.presence.or(Some(AccessWhen::Never)),
             })
         };
@@ -346,6 +375,9 @@ impl KeyStoreBackend for MockBackend {
         let metadata = self.crypto.generate_key(spec)?;
         if let Some(reported) = reported {
             self.access.insert(metadata.key_id.clone(), reported);
+        }
+        if let Some(slot) = slot {
+            self.slots.insert(slot, metadata.key_id.clone());
         }
         Ok(metadata)
     }
@@ -386,6 +418,7 @@ impl KeyStoreBackend for MockBackend {
         }
         let deletion = self.crypto.delete_key(key_id)?;
         self.access.remove(key_id);
+        self.slots.retain(|_, held| held != key_id);
         #[cfg(feature = "pki")]
         self.imported.remove(key_id);
         Ok(deletion)
@@ -913,6 +946,28 @@ mod tests {
                 policy: KeyPolicy::default(),
                 location_hint: None,
             }
+        }
+
+        /// A rehearsal stops where the card would: at a slot that holds a key,
+        /// made by an earlier step or declared as held, until it is deleted.
+        #[test]
+        fn a_slot_that_holds_a_key_takes_no_other() {
+            let in_slot = |slot: &str, label: &str| KeySpec {
+                location_hint: Some(slot.to_string()),
+                ..spec(KeyAlgorithm::EcdsaP256, label)
+            };
+            let refused = |result: Result<KeyMetadata, BackendError>| {
+                matches!(result, Err(BackendError::OperationNotPermitted(_)))
+            };
+            let mut backend = MockBackend::new("test".to_string(), "seed".to_string())
+                .with_held_keys(&[(KeyId::new("piv:9d"), KeyAlgorithm::EcdsaP256)])
+                .unwrap();
+            assert!(refused(backend.generate_key(in_slot("9d", "held"))));
+
+            let first = backend.generate_key(in_slot("9c", "first")).unwrap();
+            assert!(refused(backend.generate_key(in_slot("piv:9c", "second"))));
+            backend.delete_key(&first.key_id).unwrap();
+            backend.generate_key(in_slot("9c", "second")).unwrap();
         }
 
         #[test]

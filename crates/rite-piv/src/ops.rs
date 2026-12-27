@@ -474,15 +474,19 @@ pub fn refuse_unkept_policy(policy: &KeyPolicy) -> Result<(), BackendError> {
 /// Generate a new asymmetric key pair on the device.
 ///
 /// Stores the key in the PIV slot indicated by `slot_hint` (e.g. `"9c"` or
-/// `"piv:9c"`). Defaults to the Authentication slot (9A) when no hint is given.
-/// Each axis of `access` sets the key's PIN or touch policy; one left out
-/// takes the slot's default.
+/// `"piv:9c"`). Each axis of `access` sets the key's PIN or touch policy; one
+/// left out takes the slot's default.
+///
+/// The card's own command replaces whatever key the slot holds, without
+/// saying so. Generating never destroys a key here: the slot is read first,
+/// and only one the card reports as empty is used.
 ///
 /// # Errors
 ///
-/// Returns a `BackendError` if the algorithm or slot is unsupported, if
-/// `access` asks for a value a PIV key cannot have (`OperationNotPermitted`),
-/// or if generation fails on the device.
+/// Returns a `BackendError` if the algorithm or slot is unsupported, or if
+/// generation fails on the device. Returns `OperationNotPermitted` if
+/// `slot_hint` is `None`, if the slot holds a key, if the card cannot say
+/// whether it does, or if `access` asks for a value a PIV key cannot have.
 pub fn generate_key(
     yk: &mut YubiKey,
     algorithm: KeyAlgorithm,
@@ -497,13 +501,15 @@ pub fn generate_key(
         BackendError::UnsupportedAlgorithm(format!("{algorithm} is not supported by PIV"))
     })?;
     runs_on_firmware(algorithm, yk.version())?;
-    let piv_slot = slot_hint
-        .map(slot_from_hint)
-        .transpose()?
-        .unwrap_or(PivSlot::GENERATE_DEFAULT);
-    let slot = convert::to_yubikey_slot(piv_slot)?;
-    let spki = piv::generate(yk, slot, yk_algo, pin_policy, touch_policy).map_err(map_error)?;
+    let slot_hint = slot_hint.ok_or_else(|| {
+        BackendError::OperationNotPermitted(
+            "generating a key on a PIV card needs a slot: set 'slot'".to_string(),
+        )
+    })?;
+    let slot = convert::to_yubikey_slot(slot_from_hint(slot_hint)?)?;
     let key_id = key_id_for_slot(slot);
+    refuse_unless_empty(slot_key(yk, slot)?, &key_id)?;
+    let spki = piv::generate(yk, slot, yk_algo, pin_policy, touch_policy).map_err(map_error)?;
     Ok(KeyMetadata {
         key_id,
         algorithm,
@@ -511,6 +517,29 @@ pub fn generate_key(
         public_key: Some(encode_public_key(&spki)?),
         check_value: None,
     })
+}
+
+/// Refuses to generate in a slot unless the card reports it as empty.
+///
+/// The refusal is fatal, not one to retry: the slot's contents do not change
+/// by asking again. A retry after a generation whose outcome was unknown
+/// stops here too, rather than replacing the key it may have made.
+fn refuse_unless_empty(held: SlotKey, key_id: &KeyId) -> Result<(), BackendError> {
+    let reason = match held {
+        SlotKey::Empty => return Ok(()),
+        SlotKey::Held(algorithm) => {
+            let key = algorithm.map_or_else(|| "a key".to_string(), |a| format!("a key ({a})"));
+            format!(
+                "slot {key_id} already holds {key}, which generating would destroy; choose an \
+                 empty slot, or clear this one before the ceremony"
+            )
+        }
+        SlotKey::Unknown => format!(
+            "the card does not report whether slot {key_id} holds a key, which generating would \
+             destroy; a YubiKey reports it from firmware 5.3"
+        ),
+    };
+    Err(BackendError::OperationNotPermitted(reason))
 }
 
 /// Refuses an algorithm the card's firmware does not implement, so that the
@@ -846,7 +875,7 @@ fn permits_key_management(
 
 /// What the card reports holding in `slot`, through GET METADATA.
 ///
-/// GET METADATA is a Yubico extension (firmware 5.2.3 and later). A card
+/// GET METADATA is a Yubico extension (firmware 5.3 and later). A card
 /// without it answers [`SlotKey::Unknown`].
 ///
 /// # Errors
@@ -869,7 +898,7 @@ fn slot_key(yk: &mut YubiKey, slot: SlotId) -> Result<SlotKey, BackendError> {
 ///
 /// The `yubikey` crate maps an empty slot (`6A88`) to `NotFound`. A card
 /// that cannot be reached is an error. Anything else leaves the slot
-/// contents unknown: firmware before 5.2.3 (`NotSupported`), another status
+/// contents unknown: firmware before 5.3 (`NotSupported`), another status
 /// word, which a card without the command may answer (`GenericError`), or a
 /// reply the crate cannot parse, such as a public key it does not rebuild.
 fn slot_key_unread(error: yubikey::Error) -> Result<SlotKey, BackendError> {
@@ -1110,7 +1139,7 @@ fn decryption_refusal(held: SlotKey, key_id: &KeyId, size: RsaSize) -> BackendEr
 
 /// Read YubiKey-specific slot metadata (touch policy, PIN policy, key origin).
 ///
-/// Requires firmware 5.2.3 or later.
+/// Requires firmware 5.3 or later.
 ///
 /// # Errors
 ///
@@ -1357,6 +1386,26 @@ mod tests {
             assert_eq!(slot_key_unread(error).unwrap(), SlotKey::Unknown);
         }
         assert!(slot_key_unread(yubikey::Error::AppletError).is_err());
+    }
+
+    /// Generating replaces a slot's key without a word from the card, so only
+    /// a slot it reports as empty is used. The refusal ends the step: a retry
+    /// would meet the same key.
+    #[test]
+    fn a_key_is_generated_only_in_a_slot_reported_empty() {
+        let key_id = KeyId::new("piv:9c");
+        assert!(refuse_unless_empty(SlotKey::Empty, &key_id).is_ok());
+        for held in [
+            SlotKey::Held(Some(KeyAlgorithm::EcdsaP256)),
+            SlotKey::Held(None),
+            SlotKey::Unknown,
+        ] {
+            let error = refuse_unless_empty(held, &key_id).unwrap_err();
+            assert!(
+                matches!(&error, BackendError::OperationNotPermitted(m) if m.contains("piv:9c")),
+                "{held:?}: {error:?}"
+            );
+        }
     }
 
     #[test]

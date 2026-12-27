@@ -1542,10 +1542,14 @@
               "$ref": "#/$defs/GenerateKeyPolicyParams"
             },
             "slot": {
-              "description": "The PIV slot the key goes into, such as `9c`, on a `yubikey` backend. Other backends refuse this field.",
+              "description": "The PIV slot the key goes into, such as `9c`, on a `yubikey` backend. Required there. The card must report the slot as empty: a key already in it is never replaced. Other backends refuse this field.",
               "anyOf": [
                 {
-                  "type": "string"
+                  "type": "string",
+                  "errorMessage": "'slot' must be a PIV slot: 9a, 9c, 9d, 9e, or a retired slot from 82 to 95",
+                  "pattern": "^(piv:)?(9[acde]|8[2-9a-fA-F]|9[0-5])$",
+                  "patternErrorMessage": "'slot' must be a PIV slot: 9a, 9c, 9d, 9e, or a retired slot from 82 to 95",
+                  "x-message": "'slot' must be a PIV slot: 9a, 9c, 9d, 9e, or a retired slot from 82 to 95"
                 },
                 {
                   "$ref": "#/$defs/Expression"

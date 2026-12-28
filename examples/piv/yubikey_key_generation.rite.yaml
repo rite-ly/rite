@@ -56,6 +56,7 @@ roles:
 
 prerequisites:
   - "A YubiKey with firmware 5.3 or later is inserted, its management key protected by the PIN"
+  - "Slot 9C of the YubiKey is empty"
 
 sections:
   generate:
@@ -87,7 +88,7 @@ sections:
             authentication: per_use
             presence: cached
         creates: signing_key
-        description: "Generate the signing key in slot 9C, replacing any key there."
+        description: "Generate the signing key in slot 9C, which must be empty."
       attest_signing_key:
         action: attest_key
         backend: token

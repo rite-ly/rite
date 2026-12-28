@@ -476,6 +476,34 @@ pub enum ResolveError {
         provider: rite_sdk::Provider,
     },
 
+    /// No `slot` for a key generated on a device that has slots.
+    #[error(
+        "Step '{step}' generates a key on backend '{backend}' without 'slot': add the PIV 'slot' \
+         the key goes into, such as '9c'"
+    )]
+    SlotMissing {
+        /// The step.
+        step: StepId,
+        /// The backend.
+        backend: String,
+    },
+
+    /// A key generated in a slot that will already hold one.
+    #[error(
+        "Step '{step}' cannot generate a key in slot '{slot}' on backend '{backend}': {by} already \
+         uses it, and generating never replaces a key; choose an empty slot"
+    )]
+    SlotTaken {
+        /// The step.
+        step: StepId,
+        /// The backend.
+        backend: String,
+        /// The slot, as the step writes it.
+        slot: String,
+        /// What names it first: a step or a material.
+        by: String,
+    },
+
     /// `label` on a backend that keeps no name for a key.
     #[error(
         "Step '{step}' gives 'label' to backend '{backend}': the '{provider}' provider does not \

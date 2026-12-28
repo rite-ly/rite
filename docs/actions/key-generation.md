@@ -13,14 +13,16 @@ existing key, see [Key wrapping](key-wrapping.md).
 - **Parameters:**
   - `algorithm`, by default `RSA-4096` (see [Algorithms](#algorithms)).
   - `policy`, which limits the key's permitted operations (see [Key policy](#key-policy)).
-  - `slot`, the PIV slot the key goes into, such as `9c`. Only a YubiKey takes it.
+  - `slot`, the PIV slot the key goes into, such as `9c`. A YubiKey requires it, and no other
+    backend takes it.
   - `label`, the name the key gets on a PKCS#11 token. A token requires it, and no other backend
     takes it.
 - **Creates:** a key held by the backend.
 - **Backends:**
   - OpenSSL supports every algorithm and refuses `slot` and `label`.
-  - YubiKey supports the algorithms and default slot listed on
-    [YubiKey](../backends/yubikey.md#the-management-key-in-a-ceremony).
+  - YubiKey supports the algorithms listed on
+    [YubiKey](../backends/yubikey.md#the-management-key-in-a-ceremony). It refuses a `slot` that
+    already holds a key.
   - The `piv` backend cannot generate keys (see [PIV](../backends/piv.md)).
   - A PKCS#11 token generates every algorithm it supports itself (see
     [What a token supports](../backends/overview.md#what-a-token-supports)). It refuses `slot`, a

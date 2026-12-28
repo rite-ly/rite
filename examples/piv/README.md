@@ -102,8 +102,10 @@ outputs the public key.
 
 The card's management key is stored on it behind the PIN (`ykman piv access
 change-management-key --generate --protect`): the `authenticate` step asks for
-the PIN, the card releases the management key, and `generate_key` replaces
-whatever slot 9C holds. The card reports its management key's algorithm, so an
+the PIN, the card releases the management key, and `generate_key` makes the key
+in slot 9C. The slot must be empty: the step fails rather than replace a key. See
+[Preparing a card](../../docs/backends/yubikey.md#preparing-a-card) for clearing a
+slot. The card reports its management key's algorithm, so an
 AES key (the default from firmware 5.7) and a 3DES key both work.
 
 ```sh

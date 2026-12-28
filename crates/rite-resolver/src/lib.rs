@@ -2137,6 +2137,7 @@ sections:
         backend: token
         with:
           algorithm: ECDSA-P256
+          slot: "9a"
         creates: key
       sign:
         action: sign_data
@@ -2572,7 +2573,7 @@ sections:
         }
 
         /// A key `generate_key` made has its slot's default PIN policy: 9C
-        /// spends the PIN on each use, 9E needs none, and no slot is 9A.
+        /// spends the PIN on each use, 9E needs none, 9A and 9D once.
         #[test]
         fn a_key_made_on_the_card_has_its_slot_policy() {
             let twice = MADE_ON_CARD.to_string()
@@ -2585,11 +2586,7 @@ sections:
         creates: second_signature
 "#;
             let in_slot = |yaml: &str, slot: &str| {
-                replaced(
-                    yaml,
-                    "algorithm: ECDSA-P256\n",
-                    &format!("algorithm: ECDSA-P256\n          slot: \"{slot}\"\n"),
-                )
+                replaced(yaml, "slot: \"9a\"", &format!("slot: \"{slot}\""))
             };
             let unlocked = pin_before(&twice, "sign", "token");
 
@@ -2610,6 +2607,73 @@ sections:
                 Vec::<String>::new()
             );
             assert_eq!(pin_warnings(&twice).len(), 2);
+        }
+
+        /// Generating never replaces a key, so the ceremony names the slot,
+        /// and one that is free as far as the ceremony says.
+        #[test]
+        fn a_key_made_on_the_card_names_a_free_slot() {
+            assert_eq!(messages(MADE_ON_CARD), Vec::<String>::new());
+
+            let unplaced = messages(&replaced(MADE_ON_CARD, "          slot: \"9a\"\n", ""));
+            assert!(
+                unplaced
+                    .iter()
+                    .any(|m| m.contains("'make'") && m.contains("without 'slot'")),
+                "{unplaced:?}"
+            );
+
+            for unknown in ["zz", "9C", "f9", "96"] {
+                let found = messages(&replaced(
+                    MADE_ON_CARD,
+                    "slot: \"9a\"",
+                    &format!("slot: \"{unknown}\""),
+                ));
+                assert!(
+                    found.iter().any(|m| m.contains("must be a PIV slot")),
+                    "{unknown}: {found:?}"
+                );
+            }
+
+            // The two spellings of a slot are one slot.
+            let twice = MADE_ON_CARD.to_string()
+                + "      make_again:\n        action: generate_key\n        backend: token\n        \
+                   with: { algorithm: ECDSA-P256, slot: \"piv:9a\" }\n";
+            let found = messages(&twice);
+            assert!(
+                found
+                    .iter()
+                    .any(|m| m.contains("'make_again'") && m.contains("step 'make'")),
+                "{found:?}"
+            );
+            assert_eq!(
+                messages(&replaced(&twice, "piv:9a", "9d")),
+                Vec::<String>::new()
+            );
+
+            let held = replaced(
+                MADE_ON_CARD,
+                "materials:\n",
+                "materials:\n  old_key:\n    type: backend_key\n    backend: token\n    id: \
+                 \"piv:9a\"\n    algorithm: ECDSA-P256\n",
+            );
+            let found = messages(&held);
+            assert!(
+                found
+                    .iter()
+                    .any(|m| m.contains("'make'") && m.contains("material 'old_key'")),
+                "{found:?}"
+            );
+
+            // Deleting the key frees its slot, on a provider that deletes.
+            let retired = replaced(
+                &replaced(&held, "provider: yubikey", "provider: mock"),
+                "      make:\n",
+                "      retire:\n        action: delete_key\n        backend: token\n        \
+                 reads: ${artifact.old_key}\n      make:\n",
+            );
+            let found = messages(&retired);
+            assert!(!found.iter().any(|m| m.contains("in slot")), "{found:?}");
         }
 
         /// A key read on the wrong backend has its error, not the warning too.

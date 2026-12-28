@@ -356,6 +356,8 @@ mod tests {
             json!({"authentication": "per_use", "presence": "never"})
         );
 
+        // Another card: the first one's slot 9C now holds a key.
+        let mut mock = MockBackend::new("token".to_string(), "seed".to_string());
         let (_, outputs) = generate(&mut mock, &json!({})).unwrap();
         // Slot 9C's default PIN policy is `always`.
         assert_eq!(outputs["access"]["authentication"], "per_use");

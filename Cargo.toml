@@ -55,7 +55,7 @@ jsonschema = { version = "0.67.0", default-features = false }
 assert_cmd = "2.2.2"
 libtest-mimic = "0.8.2"
 secrecy = "0.10.3"
-rpassword = "7.5.2"
+rpassword = "8.0.0"
 base16ct = { version = "1.0.0", features = ["alloc"] }
 base32ct = { version = "0.3.1", features = ["alloc"] }
 base64ct = { version = "1.8.3", features = ["alloc"] }

@@ -49,7 +49,7 @@ Imports two keys made elsewhere with `import_key`: a 32-byte AES key component
 carried in by a custodian, and an encrypted PEM private key opened with a
 passphrase typed at an `enter_secret` step. `algorithm` is required, because
 raw bytes do not say what they are; `expect_key` checks the imported key
-against its paperwork, so a swapped component fails the step. An `enter_value`
+against its paperwork, so the wrong component fails the step. An `enter_value`
 step records the media serial.
 
 The fixture passphrase is `placeholder-secret`, which is what a dry run types

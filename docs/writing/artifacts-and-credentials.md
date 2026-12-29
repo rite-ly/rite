@@ -35,9 +35,11 @@ step. The `id` is how the backend names the key:
 - On a PIV card or YubiKey, `piv:` and the slot, such as `piv:9c`.
 - On a PKCS#11 token, the key's label, such as `root-ca-2026`.
 
-`expect_key` pins the exact key. The step fails when the backend holds another one. A key pair is
-named by the `sha256:` fingerprint of its public key, and an AES key by its `cmac-aes:` check value.
-This is usually the value that an earlier ceremony's `generate_key` step recorded.
+`expect_key` states which key the step expects the backend to hold. The step fails if the key there
+does not match. A key pair uses the `sha256:` fingerprint of its public key; an AES key uses its
+`cmac-aes:` check value. An earlier ceremony's `generate_key` step usually records this value. A
+check value detects a mistake, not a substitution. See
+[`unwrap_key`](../actions/key-wrapping.md#unwrap_key).
 
 A PKCS#11 token can hold an AES key. A PIV card or YubiKey holds only key pairs. Some tokens do not
 compute a check value. A pinned AES key fails there, and without a pin the transcript names the key

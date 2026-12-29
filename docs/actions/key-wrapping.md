@@ -245,9 +245,28 @@ A PKCS#11 token unwraps the key inside the token. It then reports the public key
 usually not of another key pair. Without the public key, the transcript names the key only by its
 label, and Rite cannot check `expect_key`. The step fails if `expect_key` is set.
 
-`expect_key` identifies the key as the transcript does: a `sha256:` fingerprint for a key pair or
-a `cmac-aes:` check value for a symmetric key. This is usually the value recorded by the origin
-ceremony's `generate_key` step.
+`expect_key` is the key identity the ceremony author declares for the step to check. It is a
+`sha256:` fingerprint for a key pair or a `cmac-aes:` check value for an AES key. The origin
+ceremony usually records this value at `generate_key`. A mismatch fails the step.
+
+A fingerprint identifies one key pair. A check value is 3 bytes. A computer finds another AES key
+with the same check value in seconds. A check value detects a mistake, not a substitution. Here, a
+substitution is another AES key chosen to have the same check value.
+
+To detect a substituted wrapped file, compare its SHA-256 digest before `unwrap_key`:
+
+```yaml
+check_wrapped_kek:
+  action: check_value
+  with:
+    actual: "sha256:${artifact.wrapped_kek | sha256 | hex}"
+    expected: "sha256:3bc2e6bc7d3d447fe61baf0162a35cccc71c01ecf93d732d34fcfc9b3af1b10d"
+    message: "Digest of the wrapped KEK"
+```
+
+The origin ceremony's `wrap_key` step records this digest as `wrapped_key_fingerprint`. Get the
+expected digest from a source other than the file's supplier. Wrapping the same key again changes
+the digest with every scheme except the AES key wrap schemes.
 
 ### Keys wrapped before the ceremony
 
@@ -280,7 +299,7 @@ Rite checks the file against `scheme` when it loads the materials, before step 1
 ### Restoring a backup in a later ceremony
 
 The key that unwraps the backup is often on the token already. Declare it as a `backend_key`
-material, and pin it with the check value that the first ceremony recorded:
+material, and set `expect_key` to the check value that the first ceremony recorded:
 
 ```yaml
 materials:
@@ -383,8 +402,10 @@ PEM or PKCS#8 DER, provide the secret under `passphrase` in `reads`. Enter the s
 [`enter_secret`](manual-entry.md#enter_secret). Without a passphrase, the step rejects the key by
 name. The step also rejects a passphrase supplied for a key that is not encrypted.
 
-`expect_key` matters more for `import_key` than for `unwrap_key`. It is the only evidence the
-ceremony has about material it did not produce. State the check value when the ceremony knows it.
+`expect_key` matters more for `import_key` than for `unwrap_key`. Plain bytes provide no other
+evidence of which key they contain. State the check value when the ceremony knows it. For a
+symmetric key, a check value detects a mistake, not a substitution. Whoever carries an unwrapped key
+can read it and replace it.
 
 A public key needs none of this. Read it where it is used, from a material or any artifact holding
 its bytes. A public key never enters a backend because nothing holds it and it is not secret.

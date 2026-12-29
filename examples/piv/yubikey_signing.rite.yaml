@@ -33,7 +33,7 @@ materials:
     id: "piv:9c"
     algorithm: ECDSA-P256
     # Pin the key once it is known, so another card cannot stand in for it:
-    # fingerprint: "sha256:..."
+    # expect_key: "sha256:..."
     description: "Release signing key, generated on the YubiKey in slot 9C."
   manifest:
     type: bytes

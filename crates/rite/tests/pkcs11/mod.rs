@@ -182,6 +182,71 @@ pub fn assert_custody(run: &Run, data: &[u8]) {
     assert_eq!(run.operations("split_secret").len(), 1);
 }
 
+/// Back a CA key up in one ceremony and lose it, then restore it in a later
+/// one from the wrapped file, under the AES key the token kept. The later
+/// ceremony pins the AES key by its check value, proves the restored key
+/// against the CA's public key, and deletes both keys. `answers` gives each
+/// run's PIN.
+///
+/// A recovery that pins another check value binds no key, and restores
+/// nothing.
+pub fn assert_recovery(module: &str, source: &str, mut answers: impl FnMut() -> Vec<Response>) {
+    let label = fresh();
+    let ceremony = |yaml: &str| on_token(yaml, module, &label).replace("SOURCE", source);
+
+    let backup = run(&ceremony(include_str!("backup.rite.yaml")), b"", answers());
+    backup.completed();
+    let check_value = backup.operations("generate_key")[0]["outputs"]["key_check_value"]
+        .as_str()
+        .expect("the AES key's check value")
+        .to_string();
+    let wrapped = backup.bytes("ca_backup").to_vec();
+    let public = backup.bytes("ca_public").to_vec();
+    // The backend finalizes the module when it is dropped, which ends its
+    // login.
+    drop(backup);
+
+    let recover = |check_value: &str, answers| {
+        run_with(
+            &ceremony(include_str!("recovery.rite.yaml")).replace("CHECK_VALUE", check_value),
+            |name| match name {
+                "ca_backup" => wrapped.clone(),
+                "ca_public" => public.clone(),
+                _ => b"challenge\n".to_vec(),
+            },
+            answers,
+        )
+    };
+
+    let other = if check_value == "cmac-aes:000000" {
+        "cmac-aes:000001"
+    } else {
+        "cmac-aes:000000"
+    };
+    let mut refusing = answers();
+    refusing.push(Response::Bool(false));
+    let refused = recover(other, refusing);
+    let (step, error) = refused.stopped.as_ref().expect("another key is pinned");
+    assert_eq!(step, "restore");
+    assert!(error.to_string().contains(&check_value), "{error}");
+    assert!(refused.operations("unwrap_key").is_empty());
+    drop(refused);
+
+    let recovery = recover(&check_value, answers());
+    recovery.completed();
+    let bound: Vec<_> = recovery
+        .facts()
+        .into_iter()
+        .filter(|fact| fact["type"] == "key_bound")
+        .collect();
+    assert_eq!(bound.len(), 1, "{bound:#?}");
+    assert_eq!(bound[0]["check_value"], check_value.as_str());
+    assert_eq!(bound[0]["pinned"], true);
+    assert!(bound[0].get("fingerprint").is_none(), "{bound:#?}");
+    assert_eq!(recovery.operations("verify_signature").len(), 1);
+    assert_eq!(recovery.operations("delete_key").len(), 2);
+}
+
 /// What a run left: the runner, holding its facts and artifacts, and the
 /// step that ended the run early with its error.
 pub struct Run {
@@ -223,6 +288,12 @@ impl Run {
 /// stop at the first step that fails. Every file material reads as
 /// `material`.
 pub fn run(yaml: &str, material: &[u8], responses: Vec<Response>) -> Run {
+    run_with(yaml, |_| material.to_vec(), responses)
+}
+
+/// [`run`], where each file material reads as what `file` gives for its name.
+/// A file loads as a run loads it, as the kind the ceremony declares.
+pub fn run_with(yaml: &str, file: impl Fn(&str) -> Vec<u8>, responses: Vec<Response>) -> Run {
     let ceremony = rite_resolver::resolve(yaml, None)
         .into_result()
         .expect("the ceremony resolves");
@@ -235,7 +306,13 @@ pub fn run(yaml: &str, material: &[u8], responses: Vec<Response>) -> Run {
         let artifact = ArtifactId::new(id.as_str());
         match &declared.kind {
             MaterialKind::BackendKey(key) => runner.add_held_key(artifact, key.clone()),
-            _ => runner.add_material(artifact, ArtifactValue::Bytes(material.to_vec())),
+            MaterialKind::File { kind, scheme, .. } => runner.add_material(
+                artifact,
+                rite_runtime::file_material(*kind, *scheme, file(id.as_str())).unwrap(),
+            ),
+            MaterialKind::Physical { .. } => {
+                runner.add_material(artifact, ArtifactValue::Text(id.to_string()));
+            }
         }
     }
     for (_, credential) in ceremony.credentials.iter() {

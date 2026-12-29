@@ -184,6 +184,93 @@ impl std::str::FromStr for KeyCheckValue {
     }
 }
 
+/// What names a key in a ceremony and in the room: the fingerprint of a key
+/// pair's public half, or the check value of a symmetric key.
+///
+/// The method is in the text, so one field takes either:
+///
+/// ```
+/// use rite_sdk::{KeyAlgorithm, KeyIdentity};
+///
+/// let aes: KeyIdentity = "cmac-aes:763cbc".parse()?;
+/// assert!(aes.names_a(KeyAlgorithm::Aes256));
+/// assert!(!aes.names_a(KeyAlgorithm::EcdsaP256));
+/// assert_eq!(aes.to_string(), "cmac-aes:763cbc");
+/// # Ok::<(), rite_sdk::ParseError>(())
+/// ```
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(into = "String", try_from = "String")]
+pub enum KeyIdentity {
+    /// The fingerprint of a key pair's public half.
+    Fingerprint(KeyFingerprint),
+    /// The check value of a symmetric key.
+    CheckValue(KeyCheckValue),
+}
+
+impl KeyIdentity {
+    /// What names a key, from the two values a backend or a transcript gives.
+    /// A key has one or neither.
+    #[must_use]
+    pub fn of(
+        fingerprint: Option<KeyFingerprint>,
+        check_value: Option<&KeyCheckValue>,
+    ) -> Option<Self> {
+        fingerprint
+            .map(KeyIdentity::Fingerprint)
+            .or_else(|| check_value.cloned().map(KeyIdentity::CheckValue))
+    }
+
+    /// Whether a key of `algorithm` is named this way.
+    #[must_use]
+    pub fn names_a(&self, algorithm: KeyAlgorithm) -> bool {
+        match self {
+            KeyIdentity::Fingerprint(_) => !algorithm.is_symmetric(),
+            KeyIdentity::CheckValue(_) => algorithm.is_symmetric(),
+        }
+    }
+}
+
+impl fmt::Display for KeyIdentity {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            KeyIdentity::Fingerprint(fingerprint) => fingerprint.fmt(f),
+            KeyIdentity::CheckValue(check_value) => check_value.fmt(f),
+        }
+    }
+}
+
+impl std::str::FromStr for KeyIdentity {
+    type Err = ParseError;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        s.parse()
+            .map(KeyIdentity::Fingerprint)
+            .or_else(|_: ParseError| s.parse().map(KeyIdentity::CheckValue))
+            .map_err(|_: ParseError| {
+                ParseError(format!(
+                    "'{s}' names no key: a key pair is '{}:' and 64 lowercase hex digits, an AES \
+                     key '{}:' and 6",
+                    KeyFingerprint::METHOD,
+                    KeyCheckValue::METHOD
+                ))
+            })
+    }
+}
+
+impl From<KeyIdentity> for String {
+    fn from(value: KeyIdentity) -> String {
+        value.to_string()
+    }
+}
+
+impl TryFrom<String> for KeyIdentity {
+    type Error = ParseError;
+
+    fn try_from(s: String) -> Result<Self, Self::Error> {
+        s.parse()
+    }
+}
+
 /// The bytes of `<method>:<hex>`, exactly `N` of them.
 ///
 /// Lowercase only, so the string a value parses from is the string it renders
@@ -1650,6 +1737,26 @@ impl WrapScheme {
         }
     }
 
+    /// Whether a key of this algorithm, held by a backend, can unwrap what
+    /// this scheme writes.
+    ///
+    /// Wider than [`accepts_recipient`](Self::accepts_recipient) for CMS: a
+    /// container can also name a symmetric key, of 256 bits because its
+    /// key-encryption algorithm is `id-aes256-wrap`.
+    ///
+    /// ```
+    /// use rite_sdk::{KeyAlgorithm, WrapScheme};
+    ///
+    /// assert!(WrapScheme::CmsAes256Gcm.unwraps_under(KeyAlgorithm::Aes256));
+    /// assert!(!WrapScheme::CmsAes256Gcm.unwraps_under(KeyAlgorithm::Aes128));
+    /// assert!(!WrapScheme::Aes256Kwp.unwraps_under(KeyAlgorithm::Rsa2048));
+    /// ```
+    #[must_use]
+    pub fn unwraps_under(self, algorithm: KeyAlgorithm) -> bool {
+        self.accepts_recipient(algorithm)
+            || (self == WrapScheme::CmsAes256Gcm && algorithm == KeyAlgorithm::Aes256)
+    }
+
     /// Whether `description` is one this scheme admits.
     ///
     /// The check is what keeps a recorded scheme from contradicting the
@@ -1717,6 +1824,29 @@ impl WrapScheme {
             | WrapScheme::Aes256Kw
             | WrapScheme::Aes128Kwp
             | WrapScheme::Aes256Kwp => false,
+        }
+    }
+
+    /// Whether the scheme can write an output of `length` bytes.
+    ///
+    /// Nothing else can be checked in the output of a raw mechanism before it
+    /// is unwrapped. A container is read instead, so any length passes here.
+    #[must_use]
+    pub fn admits_output_length(self, length: usize) -> bool {
+        // RSA-2048 and RSA-4096, the sizes Rite uses.
+        const MODULUS: [usize; 2] = [256, 512];
+        // RFC 3394 and RFC 5649 write whole blocks, one more than they read.
+        let blocks = |length: usize, least: usize| length >= least && length.is_multiple_of(8);
+        match self {
+            WrapScheme::CmsAes256Gcm => true,
+            WrapScheme::RsaOaepSha256 => MODULUS.contains(&length),
+            WrapScheme::RsaAesKeyWrapSha256 => MODULUS.iter().any(|modulus| {
+                length
+                    .checked_sub(*modulus)
+                    .is_some_and(|rest| blocks(rest, 16))
+            }),
+            WrapScheme::Aes128Kw | WrapScheme::Aes256Kw => blocks(length, 24),
+            WrapScheme::Aes128Kwp | WrapScheme::Aes256Kwp => blocks(length, 16),
         }
     }
 
@@ -1907,6 +2037,55 @@ macro_rules! container_newtype {
 pub struct WrappedKey(Container);
 
 container_newtype!(WrappedKey, "a wrapped key");
+
+impl WrappedKey {
+    /// Read a file declared to hold a key wrapped with `scheme`.
+    ///
+    /// The declaration is checked as far as the bytes allow. A container is
+    /// read and describes itself. The output of a raw mechanism has only its
+    /// length to check, so a wrong declaration shows at the unwrap.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`FromFileError`] if the bytes cannot be what `scheme` writes.
+    pub fn from_file(scheme: WrapScheme, data: Vec<u8>) -> Result<Self, FromFileError> {
+        let Some(description) = scheme.fixed_description() else {
+            return Ok(Self::from_cms(data)?);
+        };
+        if crate::cms::describe(&data).is_ok() {
+            return Err(FromFileError::Container { scheme });
+        }
+        if !scheme.admits_output_length(data.len()) {
+            return Err(FromFileError::Length {
+                scheme,
+                length: data.len(),
+            });
+        }
+        Ok(Self::new(scheme, description, data).map_err(FromCmsError::from)?)
+    }
+}
+
+/// A file is not what the scheme declared for it writes.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum FromFileError {
+    /// The scheme writes a CMS container, and the file is not one Rite reads.
+    #[error(transparent)]
+    Cms(#[from] FromCmsError),
+    /// The scheme writes raw bytes, and the file is a container.
+    #[error("the file is a CMS container, not the raw output of {scheme}")]
+    Container {
+        /// The scheme declared.
+        scheme: WrapScheme,
+    },
+    /// The scheme writes no output of this length.
+    #[error("{scheme} does not write an output of {length} bytes")]
+    Length {
+        /// The scheme declared.
+        scheme: WrapScheme,
+        /// The length of the file.
+        length: usize,
+    },
+}
 
 /// Encrypted content.
 ///
@@ -2874,6 +3053,15 @@ impl Provider {
         matches!(self, Provider::Openssl | Provider::Mock)
     }
 
+    /// Whether the backend can hold a symmetric key before the ceremony. A
+    /// PIV slot holds key pairs only, and OpenSSL's keys last as long as the
+    /// run. The mock stands in for a token's key, so a rehearsal walks the
+    /// step.
+    #[must_use]
+    pub const fn holds_symmetric_keys(self) -> bool {
+        matches!(self, Provider::Pkcs11 | Provider::Mock)
+    }
+
     /// Whether the device itself does the wrapping, on a key it never lets
     /// out in the clear.
     ///
@@ -3386,6 +3574,36 @@ mod tests {
         )
         .with_content_encryption(Oid::new(oid::AES_256_GCM).unwrap());
         assert!(!WrapScheme::CmsAes256Gcm.permits(&pwri));
+    }
+
+    #[test]
+    fn a_file_is_what_its_scheme_can_write() {
+        for (scheme, fits, refused) in [
+            (WrapScheme::Aes256Kw, vec![24, 40], vec![0, 16, 25]),
+            (WrapScheme::Aes128Kwp, vec![16, 144], vec![0, 8, 17]),
+            (WrapScheme::RsaOaepSha256, vec![256, 512], vec![0, 255, 264]),
+            (
+                WrapScheme::RsaAesKeyWrapSha256,
+                vec![272, 528],
+                vec![0, 256, 264, 273],
+            ),
+        ] {
+            for length in fits {
+                let wrapped = WrappedKey::from_file(scheme, vec![7; length]).unwrap();
+                assert_eq!(wrapped.scheme(), scheme);
+                assert_eq!(wrapped.data().len(), length);
+            }
+            for length in refused {
+                assert_eq!(
+                    WrappedKey::from_file(scheme, vec![7; length]).unwrap_err(),
+                    FromFileError::Length { scheme, length }
+                );
+            }
+        }
+        assert!(matches!(
+            WrappedKey::from_file(WrapScheme::CmsAes256Gcm, vec![7; 40]),
+            Err(FromFileError::Cms(_))
+        ));
     }
 
     #[test]

@@ -21,8 +21,8 @@ use openssl::pkey::PKey;
 use rite_runtime::Response;
 
 use pkcs11::{
-    TOKEN, USER_CLEANUP, assert_custody, assert_root_ca, assert_token_key, custody, fresh,
-    root_ca_example, run, secret, token, verify_off_token,
+    TOKEN, USER_CLEANUP, assert_custody, assert_recovery, assert_root_ca, assert_token_key,
+    custody, fresh, root_ca_example, run, secret, token, verify_off_token,
 };
 
 fn pin() -> Response {
@@ -74,6 +74,14 @@ fn keys_and_secrets_move_through_the_token() {
     let run = run(&custody(&module, "entered"), data, vec![pin()]);
     run.completed();
     assert_custody(&run, data);
+}
+
+/// A backup is restored in a later ceremony: see [`assert_recovery`].
+#[test]
+#[ignore = "needs a SoftHSM token; see the module documentation"]
+fn a_backup_is_restored_in_a_later_ceremony() {
+    let (_turn, module) = token();
+    assert_recovery(&module, "entered", || vec![pin()]);
 }
 
 /// A key generated in one ceremony, with `authentication: per_session`,

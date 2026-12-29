@@ -283,7 +283,7 @@ pub struct VerifySignatureParams {
 ///
 /// A value in neither form can never equal what the runtime computes, so the
 /// mismatch is reported before the room rather than during it.
-const KEY_IDENTITY: &str = r"^(sha256:[0-9a-f]{64}|cmac-aes:[0-9a-f]{6})$";
+pub const KEY_IDENTITY: &str = r"^(sha256:[0-9a-f]{64}|cmac-aes:[0-9a-f]{6})$";
 
 /// The `with` block of `unwrap_key`.
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
@@ -314,7 +314,8 @@ pub struct UnwrapKeyParams {
     pub policy: Option<KeyPolicyParams>,
 }
 
-const EXPECT_KEY_MESSAGE: &str = "'expect_key' must name the key either as \
+/// The rule `expect_key` follows, on a step and on a material.
+pub const EXPECT_KEY_MESSAGE: &str = "'expect_key' must name the key either as \
     'sha256:<64 lowercase hex digits>', the fingerprint of a public key, or as \
     'cmac-aes:<6 lowercase hex digits>', the check value of a symmetric key";
 

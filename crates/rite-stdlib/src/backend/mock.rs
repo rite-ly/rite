@@ -402,6 +402,10 @@ impl KeyStoreBackend for MockBackend {
         self.crypto.export_public_key(&self.backing(key_id))
     }
 
+    fn symmetric_key(&self, key_id: &KeyId) -> Result<KeyMetadata, BackendError> {
+        self.crypto.symmetric_key(&self.backing(key_id))
+    }
+
     fn list_keys(&self) -> Result<Vec<KeyMetadata>, BackendError> {
         self.crypto.list_keys()
     }

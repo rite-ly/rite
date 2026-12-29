@@ -39,7 +39,9 @@ use rite_model::{
     ActId, ActionType, ArtifactId, Ceremony, EventTime, FileKind, HeldKey, Level, MaterialId,
     MaterialKind, MaterialSource, OutputId, ParamId, RoleId, Step, TranscriptHeader,
 };
-use rite_sdk::{Backend, BackendError, KeyAlgorithm, Provider, Retriability};
+use rite_sdk::{
+    Backend, BackendError, KeyAlgorithm, KeyIdentity, Provider, PublicKeyDer, Retriability,
+};
 use thiserror::Error;
 
 use crate::actions::ArtifactValue;
@@ -1325,9 +1327,14 @@ fn bind_held_key(
             held.backend
         ))
     })?;
-    let public_key = keystore.export_public_key(&held.key_id)?;
-    let algorithm = public_key.algorithm()?;
-    let fingerprint = public_key.fingerprint();
+    let (algorithm, public_key, check_value) = if held.algorithm.is_symmetric() {
+        let key = keystore.symmetric_key(&held.key_id)?;
+        (key.algorithm, None, key.check_value)
+    } else {
+        let public_key = keystore.export_public_key(&held.key_id)?;
+        (public_key.algorithm()?, Some(public_key), None)
+    };
+    let fingerprint = public_key.as_ref().map(PublicKeyDer::fingerprint);
     let not_the_declared_key = |found: String| {
         ActionError::Backend(BackendError::KeyNotFound(format!(
             "'{name}' is declared as a {} key at {} on backend '{}', and {found}",
@@ -1339,12 +1346,22 @@ fn bind_held_key(
             "the key there is {algorithm}"
         )));
     }
-    if let Some(pinned) = held.fingerprint
-        && pinned != fingerprint
-    {
-        return Err(not_the_declared_key(format!(
-            "the key there is {fingerprint}, not the pinned {pinned}"
-        )));
+    if let Some(pinned) = &held.expect_key {
+        match KeyIdentity::of(fingerprint, check_value.as_ref()) {
+            Some(found) if found == *pinned => {}
+            Some(found) => {
+                return Err(not_the_declared_key(format!(
+                    "the key there is {found}, not the pinned {pinned}"
+                )));
+            }
+            None => {
+                return Err(ActionError::Failed(format!(
+                    "backend '{}' does not compute the check value of '{name}', so the declared \
+                     {pinned} cannot be checked",
+                    held.backend
+                )));
+            }
+        }
     }
     reporter.fact(StepFact::KeyBound {
         name: name.to_string(),
@@ -1352,14 +1369,15 @@ fn bind_held_key(
         key_id: held.key_id.to_string(),
         algorithm,
         fingerprint,
-        pinned: held.fingerprint.is_some(),
+        check_value: check_value.clone(),
+        pinned: held.expect_key.is_some(),
     })?;
     Ok(ArtifactValue::BackendKey {
         backend_name: held.backend.clone(),
         key_id: held.key_id.clone(),
         algorithm,
-        public_key: Some(public_key),
-        check_value: None,
+        public_key,
+        check_value,
     })
 }
 

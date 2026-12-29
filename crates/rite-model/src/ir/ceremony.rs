@@ -11,7 +11,7 @@ use super::ids::{
 use crate::expression::ExprValue;
 use crate::material::MaterialSource;
 use crate::types::{ActionType, ArtifactKind, DutyType, FileKind, Metadata, ParameterType};
-use rite_sdk::{BackendConfig, KeyAlgorithm, KeyFingerprint, KeyId};
+use rite_sdk::{BackendConfig, KeyAlgorithm, KeyId, KeyIdentity, WrapScheme};
 use std::collections::HashMap;
 
 /// A fully resolved ceremony, ready for execution.
@@ -234,6 +234,9 @@ pub enum MaterialKind {
     File {
         /// What the file holds.
         kind: FileKind,
+        /// The scheme that wrapped the key, for a `wrapped_key` file, which
+        /// always declares one, and for no other.
+        scheme: Option<WrapScheme>,
         /// Resolved file source, or `None` if not yet provided.
         source: Option<MaterialSource>,
     },
@@ -251,8 +254,9 @@ pub enum MaterialKind {
 /// A key a backend already holds, as the ceremony declares it.
 ///
 /// Nothing is loaded at the start. The first step that reads it asks the
-/// backend for its public key and checks it against what is declared here,
-/// so the device need only be present by then.
+/// backend what names the key, a public key or an AES key's check value, and
+/// checks it against what is declared here, so the device need only be
+/// present by then.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HeldKey {
     /// The backend that holds the key, by its name in the ceremony.
@@ -261,8 +265,8 @@ pub struct HeldKey {
     pub key_id: KeyId,
     /// The algorithm the key must have.
     pub algorithm: KeyAlgorithm,
-    /// The public key the backend must hold, when the ceremony pins it.
-    pub fingerprint: Option<KeyFingerprint>,
+    /// What must name the key the backend holds, when the ceremony pins it.
+    pub expect_key: Option<KeyIdentity>,
 }
 
 impl MaterialKind {

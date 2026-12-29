@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 /// A ceremony on a card holding a P-256 signing key in 9C and a P-384
-/// decryption key in 9D. `pin` is the decryption key's `fingerprint:` line,
+/// decryption key in 9D. `pin` is the decryption key's `expect_key` line,
 /// or empty.
 fn ceremony(pin: &str) -> String {
     format!(
@@ -199,7 +199,7 @@ fn each_held_key_binds_at_the_first_step_that_reads_it() {
 
 #[test]
 fn a_key_that_is_not_the_pinned_one_fails_the_step() {
-    let pinned = format!("    fingerprint: \"sha256:{}\"", "00".repeat(32));
+    let pinned = format!("    expect_key: \"sha256:{}\"", "00".repeat(32));
     let run = dry_run(&ceremony(&pinned));
     assert_ne!(run.code, Some(0), "stderr: {}", run.stderr);
     assert!(

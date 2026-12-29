@@ -622,6 +622,7 @@ impl Builder {
                 key_id,
                 algorithm,
                 fingerprint,
+                check_value,
                 pinned,
             } => {
                 self.keys.push(ReportKey {
@@ -637,14 +638,18 @@ impl Builder {
                     backend: backend.clone(),
                     key_id: Some(key_id.clone()),
                     algorithm: Some(algorithm.to_string()),
-                    fingerprint: Some(fingerprint.to_string()),
-                    settings: vec![
-                        ("material".to_string(), name.clone()),
-                        (
-                            "fingerprint_pinned".to_string(),
-                            if *pinned { "yes" } else { "no" }.to_string(),
-                        ),
-                    ],
+                    fingerprint: fingerprint.map(|fingerprint| fingerprint.to_string()),
+                    settings: check_value
+                        .iter()
+                        .map(|value| ("check_value".to_string(), value.to_string()))
+                        .chain([
+                            ("material".to_string(), name.clone()),
+                            (
+                                "key_pinned".to_string(),
+                                if *pinned { "yes" } else { "no" }.to_string(),
+                            ),
+                        ])
+                        .collect(),
                     attested: None,
                 });
             }

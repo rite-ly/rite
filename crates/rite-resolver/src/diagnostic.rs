@@ -389,6 +389,7 @@ impl SpanMap {
             | ResolveError::SymmetricKeyOutput { output: id, .. } => self.outputs.get(id).copied(),
             ResolveError::UnknownSection { step, .. }
             | ResolveError::UnknownArtifact { step, .. }
+            | ResolveError::HeldKeyNotYetRead { step, .. }
             | ResolveError::InvalidWithValue { step, .. }
             | ResolveError::InvalidRetryAttempts { step }
             | ResolveError::CreatesNothing { step, .. }
@@ -417,6 +418,7 @@ impl SpanMap {
             | ResolveError::ContainerOnDevice { step, .. }
             | ResolveError::SchemeForSymmetricKeys { step, .. }
             | ResolveError::ContainerUnwrapOnDevice { step, .. }
+            | ResolveError::UnwrappingKeyMismatch { step, .. }
             | ResolveError::UnwrapAlgorithmMissing { step, .. }
             | ResolveError::ReadsDeletedKey { step, .. }
             | ResolveError::ArtifactNamesMaterial { step, .. }
@@ -472,6 +474,7 @@ impl SpanMap {
             ResolveError::UnknownMaterial { material, .. }
             | ResolveError::MaterialUndeclaredBackend { material, .. }
             | ResolveError::SymmetricHeldKey { material, .. }
+            | ResolveError::HeldKeyIdentity { material, .. }
             | ResolveError::RequiredMaterialMissing(material)
             | ResolveError::MaterialPathNotFound { material, .. }
             | ResolveError::MaterialSourceMismatch { material, .. } => {

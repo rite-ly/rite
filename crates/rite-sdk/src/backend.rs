@@ -262,6 +262,20 @@ pub trait KeyStoreBackend: Backend {
     /// Export the public key for `key_id`.
     fn export_public_key(&self, key_id: &KeyId) -> Result<PublicKeyDer, BackendError>;
 
+    /// Describe the symmetric key `key_id`, which has no public key to
+    /// export. The check value is `None` when the device will not compute it.
+    ///
+    /// # Errors
+    ///
+    /// [`BackendError::KeyNotFound`] when the device holds no such symmetric
+    /// key, and [`BackendError::UnsupportedOperation`] when it holds none at
+    /// all.
+    fn symmetric_key(&self, _key_id: &KeyId) -> Result<KeyMetadata, BackendError> {
+        Err(BackendError::UnsupportedOperation(
+            "this backend holds no symmetric keys".to_string(),
+        ))
+    }
+
     /// List all keys managed by this backend.
     fn list_keys(&self) -> Result<Vec<KeyMetadata>, BackendError>;
 

@@ -31,7 +31,7 @@ use std::sync::{Arc, OnceLock};
 use libtest_mimic::Trial;
 use rite_model::FileKind;
 use rite_runtime::ArtifactValue;
-use rite_sdk::{CertificateDer, cms};
+use rite_sdk::{CertificateDer, WrapScheme, cms};
 use rite_stdlib::{EncryptDataAction, WrapKeyAction};
 use serde_json::json;
 use x509_cert::der::Decode;
@@ -466,8 +466,11 @@ fn rite_opens(row: &Row, shared: &Shared) -> Result<(), String> {
     let sealed = sealed(row, shared)?;
     // What `wrap_key` writes, `unwrap_key` opens.
     let (step, kind) = match row.writer {
-        Writer::RiteWraps(_) => (ReadStep::UnwrapKey, FileKind::WrappedKey),
-        _ => (ReadStep::DecryptData, FileKind::EncryptedData),
+        Writer::RiteWraps(_) => (
+            ReadStep::UnwrapKey,
+            (FileKind::WrappedKey, Some(WrapScheme::CmsAes256Gcm)),
+        ),
+        _ => (ReadStep::DecryptData, (FileKind::EncryptedData, None)),
     };
     let mut session = Session::on(&OPENSSL);
     let attempt = session

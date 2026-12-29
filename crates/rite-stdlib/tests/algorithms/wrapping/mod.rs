@@ -413,7 +413,8 @@ fn check_fact(
 }
 
 /// Rite opens what it wrote, with the step that reads it, or a token refuses
-/// to as its limit says.
+/// to as its limit says. A wrapped key is opened from a file, as a later
+/// ceremony has it.
 fn read_back(target: &'static Target, case: &WriteCase) -> Result<(), String> {
     let mut session = written_session(target, case)?;
     let (opener, held) = match case.path {
@@ -421,26 +422,34 @@ fn read_back(target: &'static Target, case: &WriteCase) -> Result<(), String> {
         Path::Recipient(_) => ("opener", session.import(case.key, "opener", false)),
     };
     let step = case.step.reader();
-    let opens = |session: &mut Session, produces| {
-        run_open(session, step, "written", opener, case.payload, produces)
+    let opens = |session: &mut Session, input, produces| {
+        run_open(session, step, input, opener, case.payload, produces)
     };
     if let Some(stated) = limits::refusal(tokens::READ_BACK, target, case) {
-        let attempt = held.and_then(|()| opens(&mut session, "opened"));
+        let attempt = held.and_then(|()| opens(&mut session, "written", "opened"));
         return check_refused(step.name(), &session, stated, attempt);
     }
     // The altered bytes go first, so that the same bytes then opening shows
     // the change is what was refused.
     alter(&mut session, "written");
+    let input = match step {
+        ReadStep::UnwrapKey => "file",
+        ReadStep::DecryptData => "written",
+    };
     let attempt = held.and_then(|()| {
-        let attempt = opens(&mut session, "altered");
+        let attempt = opens(&mut session, "written", "altered");
         alter(&mut session, "written");
         check_altered(step, &session, &attempt).map_err(|e| (Stage::Step, e))?;
-        opens(&mut session, "opened")
+        if step == ReadStep::UnwrapKey {
+            let (bytes, _, scheme) = written(&session);
+            session.add_file(input, (FileKind::WrappedKey, Some(scheme)), bytes)?;
+        }
+        opens(&mut session, input, "opened")
     });
     attempt
         .map_err(|(at, e)| format!("Rite does not open what it wrote, refused at {at:?}: {e}"))?;
     let public = opener_public(case, &session);
-    check_opened(&session, step, "written", (opener, public), case.payload)?;
+    check_opened(&session, step, input, (opener, public), case.payload)?;
     if step == ReadStep::UnwrapKey && target.hides_public_half(case.payload.key()) {
         check_by_signature(&mut session, "opened", case.payload)?;
     }
@@ -796,8 +805,8 @@ fn fixture_trial(
         let mut session = Session::on(target);
         // What the author declares a file sealed elsewhere to be.
         let kind = match step {
-            ReadStep::UnwrapKey => FileKind::WrappedKey,
-            ReadStep::DecryptData => FileKind::EncryptedData,
+            ReadStep::UnwrapKey => (FileKind::WrappedKey, Some(WrapScheme::CmsAes256Gcm)),
+            ReadStep::DecryptData => (FileKind::EncryptedData, None),
         };
         // A run reads its files before the first step.
         let attempt = session

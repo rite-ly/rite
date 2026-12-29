@@ -435,7 +435,8 @@ fn a_wrapped_key_is_not_opened_as_content() {
         "Step 'open' ('decrypt_data') reads 'wrapped' as 'encrypted_data', which takes \
          encrypted_data or bytes, but 'wrapped' is 'wrapped_key'"
     );
-    let file = "  escrow:\n    type: wrapped_key\n    path: escrow.der\n";
+    let file =
+        "  escrow:\n    type: wrapped_key\n    scheme: CMS-AES-256-GCM\n    path: escrow.der\n";
     let message = sole_error(&ceremony_reading(file, &decrypt("${artifact.escrow}")));
     assert!(
         message.contains("but 'escrow' is 'wrapped_key'"),
@@ -460,10 +461,8 @@ fn a_wrapped_key_material_is_unwrapped() {
           wrapped_data: ${artifact.escrow}
 ";
     let file = |kind: &str| format!("  escrow:\n    type: {kind}\n    path: escrow.der\n");
-    assert_clean(
-        &ceremony_reading(&file("wrapped_key"), unwrap),
-        "wrapped_key",
-    );
+    let wrapped = file("wrapped_key\n    scheme: CMS-AES-256-GCM");
+    assert_clean(&ceremony_reading(&wrapped, unwrap), "wrapped_key");
     assert_eq!(
         sole_error(&ceremony_reading(&file("bytes"), unwrap)),
         "Step 'restore' ('unwrap_key') reads 'escrow' as 'wrapped_data', which takes \

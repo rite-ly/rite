@@ -22,8 +22,12 @@ use rite_model::{Accepts, ActionType, BackendUsage, ReadsContract};
 use schemars::{JsonSchema, Schema, SchemaGenerator, json_schema};
 use serde_json::{Value, json};
 
-use crate::schema::{Ceremony, Material, MaterialType, RetrySpec, material_type_rule};
+use crate::schema::{
+    Ceremony, Material, MaterialType, RetrySpec, WRAPPED_KEY_SCHEME_RULE, material_type_rule,
+};
+use rite_model::params::{EXPECT_KEY_MESSAGE, KEY_IDENTITY};
 use rite_model::{FileKind, KeyAlgorithm};
+use rite_sdk::WrapScheme;
 
 /// The check of a whole definition, compiled on first use and kept for the
 /// process.
@@ -485,7 +489,6 @@ impl JsonSchema for Material {
     /// The fields a material takes depend on its `type:`. `quantity` takes a
     /// number written quoted as well, as the reader does.
     fn json_schema(_: &mut SchemaGenerator) -> Schema {
-        let text = |description: &str| json!({ "description": description, "type": "string" });
         let title = text("The name shown for this material in the script.");
         let description = text("A description of the material, shown in the script.");
         let of_type = |types: Value, fields: Value| {
@@ -497,7 +500,12 @@ impl JsonSchema for Material {
                 "then": { "properties": fields, "additionalProperties": false },
             })
         };
-        let files: Vec<&str> = FileKind::ALL.iter().map(|kind| kind.as_str()).collect();
+        let files: Vec<&str> = FileKind::ALL
+            .iter()
+            .filter(|kind| **kind != FileKind::WrappedKey)
+            .map(|kind| kind.as_str())
+            .collect();
+        let path = text("The default file path, relative to the ceremony definition.");
         let names: Vec<&str> = MaterialType::names().collect();
         json_schema!({
             "type": "object",
@@ -517,8 +525,15 @@ impl JsonSchema for Material {
                     "type": true,
                     "title": title,
                     "description": description,
-                    "path": text("The default file path, relative to the ceremony definition."),
+                    "path": path,
                 })),
+                {
+                    "if": {
+                        "properties": { "type": { "const": "wrapped_key" } },
+                        "required": ["type"],
+                    },
+                    "then": wrapped_key_fields(&title, &description, &path),
+                },
                 of_type(json!({ "const": "physical" }), json!({
                     "type": true,
                     "title": title,
@@ -543,42 +558,80 @@ impl JsonSchema for Material {
                         "properties": { "type": { "const": "backend_key" } },
                         "required": ["type"],
                     },
-                    "then": {
-                        "properties": {
-                            "type": true,
-                            "title": title,
-                            "description": description,
-                            "backend": text(
-                                "The backend that holds the key, by its name under `backends`."
-                            ),
-                            "id": text(
-                                "The reference the backend answers to, such as `piv:9d` for PIV \
-                                 slot 9D."
-                            ),
-                            "algorithm": {
-                                "description": "The algorithm the key must have, checked against \
-                                    the backend when the key is first read.",
-                                "type": "string",
-                                "enum": KeyAlgorithm::ALL
-                                    .iter()
-                                    .map(|algorithm| algorithm.as_str())
-                                    .collect::<Vec<_>>(),
-                            },
-                            "fingerprint": {
-                                "description": "The SHA-256 fingerprint of the public key the \
-                                    backend must hold, `sha256:` and 64 hex digits. Optional: a \
-                                    template cannot know it.",
-                                "type": "string",
-                                "pattern": "^sha256:[0-9a-f]{64}$",
-                            },
-                        },
-                        "required": ["backend", "id", "algorithm"],
-                        "additionalProperties": false,
-                    },
+                    "then": backend_key_fields(&title, &description),
                 },
             ],
         })
     }
+}
+
+/// A field of text.
+fn text(description: &str) -> Value {
+    json!({ "description": description, "type": "string" })
+}
+
+/// The fields of a `wrapped_key` material: a file's, and the scheme.
+fn wrapped_key_fields(title: &Value, description: &Value, path: &Value) -> Value {
+    json!({
+        "properties": {
+            "type": true,
+            "title": title,
+            "description": description,
+            "path": path,
+            "scheme": {
+                "description": "The scheme that wrapped the key, as `wrap_key` \
+                    names it. Rite checks the file against it as far as the \
+                    bytes allow: a CMS container is read, and the output of any \
+                    other scheme is checked for its length.",
+                "type": "string",
+                "enum": WrapScheme::ALL
+                    .iter()
+                    .map(|scheme| scheme.as_str())
+                    .collect::<Vec<_>>(),
+                "x-message": WRAPPED_KEY_SCHEME_RULE,
+            },
+        },
+        "required": ["scheme"],
+        "additionalProperties": false,
+    })
+}
+
+/// The fields of a `backend_key` material.
+fn backend_key_fields(title: &Value, description: &Value) -> Value {
+    json!({
+        "properties": {
+            "type": true,
+            "title": title,
+            "description": description,
+            "backend": text(
+                "The backend that holds the key, by its name under `backends`."
+            ),
+            "id": text(
+                "The reference the backend answers to, such as `piv:9d` for PIV \
+                 slot 9D."
+            ),
+            "algorithm": {
+                "description": "The algorithm the key must have, checked against \
+                    the backend when the key is first read.",
+                "type": "string",
+                "enum": KeyAlgorithm::ALL
+                    .iter()
+                    .map(|algorithm| algorithm.as_str())
+                    .collect::<Vec<_>>(),
+            },
+            "expect_key": {
+                "description": "The key the backend must hold: `sha256:` and 64 \
+                    hex digits, the fingerprint of a key pair's public key, or \
+                    `cmac-aes:` and 6, the check value of an AES key. Optional: \
+                    a template cannot know it.",
+                "type": "string",
+                "pattern": KEY_IDENTITY,
+                "x-message": EXPECT_KEY_MESSAGE,
+            },
+        },
+        "required": ["backend", "id", "algorithm"],
+        "additionalProperties": false,
+    })
 }
 
 #[cfg(test)]

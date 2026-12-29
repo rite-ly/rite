@@ -721,8 +721,8 @@ pub const FIXTURES: &[Fixture] = &[
         lacks: &[AES_256_WRAP],
         unwrap_key: read_fails(
             Unsupported,
-            Step,
-            "names id-aes256-wrap, which needs a 256-bit key",
+            Check,
+            "wrapped with CMS-AES-256-GCM, which does not run under one",
         ),
         decrypt_data: read_fails(
             Unsupported,

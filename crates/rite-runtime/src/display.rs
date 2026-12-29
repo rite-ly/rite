@@ -78,12 +78,15 @@ pub fn fact_summary(fact: &StepFact) -> Option<(Icon, String)> {
             key_id,
             algorithm,
             fingerprint,
+            check_value,
             ..
         } => Some((
             Icon::Checkmark,
             format!(
-                "Key {}: {algorithm} {fingerprint}, {} on {}",
+                "Key {}: {algorithm}{}, {} on {}",
                 line(name),
+rite_sdk::KeyIdentity::of(*fingerprint, check_value.as_ref())
+                    .map_or_else(String::new, |named| format!(" {named}")),
                 line(key_id),
                 line(backend)
             ),

@@ -17,6 +17,10 @@
 
 mod support;
 
+use cryptoki::context::{CInitializeArgs, CInitializeFlags, Pkcs11};
+use cryptoki::object::{Attribute, KeyType, ObjectClass};
+use cryptoki::session::UserType;
+use cryptoki::types::AuthPin;
 use rite_openssl::OpenSslBackend;
 use rite_pkcs11::Pkcs11TokenBackend;
 use rite_sdk::cms::{self, Recipient};
@@ -26,7 +30,7 @@ use rite_sdk::{
     KeyUsages, Pkcs11Backend, PublicKeyDer, RandomBackend, SignAlgorithm, SignBackend,
     VerifyBackend, WrapScheme,
 };
-use support::{backend, fresh_label, login, session_key};
+use support::{PIN, backend, fresh_label, login, module, session_key};
 
 fn token() -> Pkcs11TokenBackend {
     let mut token = backend();
@@ -147,12 +151,66 @@ fn an_aes_key_is_named_by_its_check_value() {
         assert_eq!(listed.len(), 1);
         assert_eq!(listed[0].check_value, made.check_value);
         assert_eq!(listed[0].algorithm, algorithm);
+        let described = token.symmetric_key(&made.key_id).unwrap();
+        assert_eq!(described.check_value, made.check_value);
+        assert_eq!(described.algorithm, algorithm);
         let attributes = token.key_security_attributes(&made.key_id).unwrap();
         assert_eq!(attributes.usages, KEK);
         assert_eq!(attributes.never_extractable, Some(true));
         assert_eq!(token.access_policy(&made.key_id).unwrap(), None);
         token.delete_key(&made.key_id).unwrap();
         assert!(token.key_security_attributes(&made.key_id).is_err());
+    }
+}
+
+/// A vendor's tool can leave an AES key that shows before a login. A token
+/// that computes nothing until then asks for the login, rather than passing
+/// for one that has no check value to give.
+#[test]
+#[ignore = "needs RITE_TOKEN_MODULE"]
+fn an_aes_key_shown_before_a_login_is_named_after_it() {
+    let label = fresh_label("shown");
+    {
+        let module = Pkcs11::new(module()).unwrap();
+        module
+            .initialize(CInitializeArgs::new(CInitializeFlags::OS_LOCKING_OK))
+            .unwrap();
+        let slot = module.get_slots_with_initialized_token().unwrap()[0];
+        let session = module.open_rw_session(slot).unwrap();
+        let pin = AuthPin::new(PIN.as_str().into());
+        session.login(UserType::User, Some(&pin)).unwrap();
+        session
+            .create_object(&[
+                Attribute::Class(ObjectClass::SECRET_KEY),
+                Attribute::KeyType(KeyType::AES),
+                Attribute::Token(true),
+                Attribute::Private(false),
+                Attribute::Label(label.clone().into_bytes()),
+                Attribute::Value(vec![0; 16]),
+                Attribute::Wrap(true),
+            ])
+            .unwrap();
+        drop(session);
+        module.finalize().unwrap();
+    }
+
+    let key_id = KeyId::new(&label);
+    let mut token = backend();
+    let before = token.symmetric_key(&key_id);
+    login(&mut token);
+    let after = token.symmetric_key(&key_id);
+    token.delete_key(&key_id).unwrap();
+
+    // The CMAC of a zero block under the all-zero AES-128 key.
+    let named = |key: &KeyMetadata| {
+        key.check_value
+            .as_ref()
+            .is_some_and(|value| value.to_string() == "cmac-aes:763cbc")
+    };
+    assert!(after.as_ref().is_ok_and(named), "{after:?}");
+    match &before {
+        Ok(key) => assert!(named(key), "{key:?}"),
+        Err(error) => assert!(matches!(error, BackendError::PinRequired), "{error}"),
     }
 }
 

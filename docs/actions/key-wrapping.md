@@ -91,12 +91,7 @@ back_up_signing_key:
   creates: signing_key_backup
 ```
 
-`rite check` refuses two uses of a token:
-
-- Unwrapping a `wrapped_key` material. Rite reads the file as a CMS container, which a token does not
-  open. A token unwraps only a key that a step of the same ceremony wrapped with a raw scheme.
-- Using an AES key that the token held before the ceremony. A `backend_key` material declares only a
-  key pair (see [Materials](../writing/artifacts-and-credentials.md#materials)).
+A token does not open a CMS container either. `rite check` refuses to unwrap one on a token.
 
 The `KWP` schemes need the PKCS#11 mechanism `CKM_AES_KEY_WRAP_PAD`. Some tokens pad as RFC 5649
 requires under that name, and others use an older, incompatible padding. Before it uses the mechanism,
@@ -254,22 +249,90 @@ label, and Rite cannot check `expect_key`. The step fails if `expect_key` is set
 a `cmac-aes:` check value for a symmetric key. This is usually the value recorded by the origin
 ceremony's `generate_key` step.
 
-A key wrapped outside the ceremony arrives as a material declared `wrapped_key`. `unwrap_key`
-reads it like a key wrapped by a step:
+### Keys wrapped before the ceremony
+
+A key wrapped outside the ceremony arrives as a material declared `wrapped_key`. `unwrap_key` reads
+it like a key wrapped by a step:
 
 ```yaml
 materials:
   wrapped_kek:
     type: wrapped_key
+    scheme: CMS-AES-256-GCM
     path: "media/kek.p7m"
 ```
 
-The material must be a CMS container. For the container forms `decrypt_data` opens from a file,
-see
-[Decrypting CMS files from other tools](data-encryption.md#decrypting-cms-files-from-other-tools).
-When the run loads materials, it refuses a file that is not a container, before step 1. Raw
-schemes, including RSA-OAEP and AES key wrap, carry no identifier a reader can use. The run can
-read them only from the step that wrapped them.
+The material describes the file, and the step describes the key. `scheme` is required, and takes the
+names under [Choosing a scheme](#choosing-a-scheme). The algorithm, label, policy, and `expect_key`
+of the recovered key are parameters of the step. A key that a step wrapped already has its scheme.
+
+Rite checks the file against `scheme` when it loads the materials, before step 1:
+
+- With `CMS-AES-256-GCM`, the file must be a CMS container that names its own algorithms. For the
+  container forms Rite reads, see
+  [Decrypting CMS files from other tools](data-encryption.md#decrypting-cms-files-from-other-tools).
+- With a raw scheme, the file says nothing about itself. Rite refuses a CMS container and a length the
+  scheme cannot write. Any other wrong `scheme` makes the unwrap fail.
+
+`rite check` refuses an unwrapping key that the scheme does not run under, such as an AES-128 key for
+`AES-256-KWP`.
+
+### Restoring a backup in a later ceremony
+
+The key that unwraps the backup is often on the token already. Declare it as a `backend_key`
+material, and pin it with the check value that the first ceremony recorded:
+
+```yaml
+materials:
+  backup_kek:
+    type: backend_key
+    backend: hsm
+    id: "backup-kek-2026"
+    algorithm: AES-256
+    expect_key: "cmac-aes:763cbc"
+  root_ca_backup:
+    type: wrapped_key
+    scheme: AES-256-KWP
+    path: "media/root-ca.bin"
+  root_ca_cert:
+    type: certificate
+    path: "media/root-ca.pem"
+  challenge:
+    type: bytes
+    path: "media/challenge.bin"
+```
+
+```yaml
+restore_root_ca:
+  action: unwrap_key
+  backend: hsm
+  reads:
+    unwrapping_key: ${artifact.backup_kek}
+    wrapped_data: ${artifact.root_ca_backup}
+  with:
+    algorithm: ECDSA-P384
+    label: "root-ca-2026"
+  creates: root_ca
+sign_challenge:
+  action: sign_data
+  backend: hsm
+  reads:
+    key: ${artifact.root_ca}
+    data: ${artifact.challenge}
+  creates: challenge_signature
+prove_root_ca:
+  action: verify_signature
+  reads:
+    key: ${artifact.root_ca_cert}
+    data: ${artifact.challenge}
+    signature: ${artifact.challenge_signature}
+```
+
+The last two steps show that the restored key is the CA's key. They are needed for a key pair other
+than RSA, because the token does not report its public key and Rite cannot check `expect_key`.
+
+A dry run cannot rehearse these steps. The mock holds a different AES key, which does not match
+`expect_key` and does not open the file.
 
 ## `import_key`
 

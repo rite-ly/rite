@@ -486,7 +486,11 @@ impl ScriptView {
         let digital_materials = sorted_materials
             .iter()
             .filter_map(|(_, m)| match &m.kind {
-                MaterialKind::File { kind, source } => {
+                MaterialKind::File {
+                    kind,
+                    scheme,
+                    source,
+                } => {
                     let identifier = match source {
                         Some(MaterialSource::File { file }) => file
                             .file_name()
@@ -497,7 +501,10 @@ impl ScriptView {
                     };
                     Some(MaterialView {
                         name: m.display_name().to_string(),
-                        kind: Some(kind.to_string()),
+                        kind: Some(match scheme {
+                            Some(scheme) => format!("{kind}, {scheme}"),
+                            None => kind.to_string(),
+                        }),
                         description: m.description.as_deref().map(|d| d.trim().to_string()),
                         identifier,
                         quantity: None,
@@ -513,9 +520,9 @@ impl ScriptView {
                     name: m.display_name().to_string(),
                     kind: None,
                     description: m.description.as_deref().map(|d| d.trim().to_string()),
-                    identifier: Some(match &key.fingerprint {
-                        Some(fingerprint) => format!(
-                            "{} on {}, {}, {fingerprint}",
+                    identifier: Some(match &key.expect_key {
+                        Some(expected) => format!(
+                            "{} on {}, {}, {expected}",
                             key.key_id, key.backend, key.algorithm
                         ),
                         None => format!("{} on {}, {}", key.key_id, key.backend, key.algorithm),

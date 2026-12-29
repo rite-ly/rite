@@ -852,23 +852,23 @@ impl KeyStoreBackend for OpenSslBackend {
         Ok(self.get_key(key_id)?.public_der()?.clone())
     }
 
+    fn symmetric_key(&self, key_id: &KeyId) -> Result<KeyMetadata, BackendError> {
+        let stored = self.get_key(key_id)?;
+        if !stored.algorithm.is_symmetric() {
+            return Err(BackendError::KeyNotFound(format!(
+                "'{key_id}' is {}, not a symmetric key",
+                stored.algorithm
+            )));
+        }
+        Ok(describe(key_id, stored))
+    }
+
     fn list_keys(&self) -> Result<Vec<KeyMetadata>, BackendError> {
-        self.keys
+        Ok(self
+            .keys
             .iter()
-            .map(|(key_id, stored)| {
-                let (public_key, check_value) = match &stored.material {
-                    KeyMaterial::Asymmetric { public_der, .. } => (Some(public_der.clone()), None),
-                    KeyMaterial::Symmetric { check_value, .. } => (None, Some(check_value.clone())),
-                };
-                Ok(KeyMetadata {
-                    key_id: key_id.clone(),
-                    algorithm: stored.algorithm,
-                    label: stored.label.clone(),
-                    public_key,
-                    check_value,
-                })
-            })
-            .collect()
+            .map(|(key_id, stored)| describe(key_id, stored))
+            .collect())
     }
 
     /// The key leaves this process's memory. Nothing else held it.
@@ -877,6 +877,21 @@ impl KeyStoreBackend for OpenSslBackend {
             .remove(key_id)
             .ok_or_else(|| BackendError::KeyNotFound(key_id.to_string()))?;
         Ok(KeyDeletion::Destroyed)
+    }
+}
+
+/// What names a stored key.
+fn describe(key_id: &KeyId, stored: &StoredKey) -> KeyMetadata {
+    let (public_key, check_value) = match &stored.material {
+        KeyMaterial::Asymmetric { public_der, .. } => (Some(public_der.clone()), None),
+        KeyMaterial::Symmetric { check_value, .. } => (None, Some(check_value.clone())),
+    };
+    KeyMetadata {
+        key_id: key_id.clone(),
+        algorithm: stored.algorithm,
+        label: stored.label.clone(),
+        public_key,
+        check_value,
     }
 }
 

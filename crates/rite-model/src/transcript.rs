@@ -1291,7 +1291,7 @@ pub enum StepFact {
     /// A key a backend already held was read for the first time in this run.
     ///
     /// Recorded once per key, in the first step that reads it, after its
-    /// algorithm, and its fingerprint when the ceremony pins one, were found
+    /// algorithm, and what names it when the ceremony pins it, were found
     /// to be the declared ones. Public: it names the key, never the device,
     /// whose identity is on [`StepFact::BackendBound`].
     #[cfg_attr(
@@ -1318,24 +1318,38 @@ pub enum StepFact {
         /// The algorithm of the key found.
         #[cfg_attr(test, schemars(description = "The algorithm of the key found."))]
         algorithm: rite_sdk::KeyAlgorithm,
-        /// The fingerprint of the public key found.
+        /// The fingerprint of the public key found, for a key pair.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
         #[cfg_attr(
             test,
             schemars(
                 description = "The digest of the public key found, as DER-encoded \
-                SubjectPublicKeyInfo.",
-                with = "Sha256Digest"
+                SubjectPublicKeyInfo. Absent for a symmetric key, which has no public key.",
+                with = "Option<Sha256Digest>"
             )
         )]
-        fingerprint: rite_sdk::KeyFingerprint,
-        /// Whether the ceremony pinned this fingerprint, so the key was
-        /// checked against the definition rather than recorded as found.
+        fingerprint: Option<rite_sdk::KeyFingerprint>,
+        /// The check value of the key found, for a symmetric key whose
+        /// backend computes one.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
         #[cfg_attr(
             test,
             schemars(
-                description = "Whether the ceremony named this fingerprint in advance. When \
-                it did, the key found was checked against it; otherwise the fingerprint records \
-                the key the backend held."
+                description = "The check value of the symmetric key found, `cmac-aes:` and 6 hex \
+                digits. Absent for a key pair, and when the backend does not compute it: the \
+                record then names the key by its reference only.",
+                with = "Option<String>"
+            )
+        )]
+        check_value: Option<rite_sdk::KeyCheckValue>,
+        /// Whether the ceremony pinned the key, so it was checked against
+        /// the definition rather than recorded as found.
+        #[cfg_attr(
+            test,
+            schemars(
+                description = "Whether the ceremony named the key's fingerprint or check value in \
+                advance. When it did, the key found was checked against it; otherwise the fact \
+                records the key the backend held."
             )
         )]
         pinned: bool,
@@ -2474,7 +2488,8 @@ mod schema_snapshot_tests {
                 backend: "token".to_string(),
                 key_id: "piv:9d".to_string(),
                 algorithm: rite_sdk::KeyAlgorithm::EcdsaP256,
-                fingerprint: format!("sha256:{}", "ab".repeat(32)).parse().unwrap(),
+                fingerprint: Some(format!("sha256:{}", "ab".repeat(32)).parse().unwrap()),
+                check_value: None,
                 pinned: true,
             },
             &json!({
@@ -2484,6 +2499,26 @@ mod schema_snapshot_tests {
                 "key_id": "piv:9d",
                 "algorithm": "ECDSA-P256",
                 "fingerprint": format!("sha256:{}", "ab".repeat(32)),
+                "pinned": true,
+            }),
+        );
+        assert_json(
+            &StepFact::KeyBound {
+                name: "backup_kek".to_string(),
+                backend: "token".to_string(),
+                key_id: "backup-kek".to_string(),
+                algorithm: rite_sdk::KeyAlgorithm::Aes256,
+                fingerprint: None,
+                check_value: Some("cmac-aes:763cbc".parse().unwrap()),
+                pinned: true,
+            },
+            &json!({
+                "type": "key_bound",
+                "name": "backup_kek",
+                "backend": "token",
+                "key_id": "backup-kek",
+                "algorithm": "AES-256",
+                "check_value": "cmac-aes:763cbc",
                 "pinned": true,
             }),
         );

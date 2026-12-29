@@ -34,7 +34,7 @@ jobs:
       # As in ci.yml: the checksum comes from the action's manifest, with no
       # source build and no token.
       - name: Install mdBook
-        uses: taiki-e/install-action@6b1983e84476c97f6b18dcdbcd440e2c7b9cb579 # v2.91.0
+        uses: taiki-e/install-action@72c3ce8c13229c05980c8b8d810f42bc12148908 # v2.91.12
         with:
           tool: mdbook
           fallback: none
@@ -43,7 +43,7 @@ jobs:
       # As in ci.yml: links inside the book, anchors included, with the image
       # pinned by digest and no token.
       - name: Check links
-        uses: docker://lycheeverse/lychee:0.24.2@sha256:e2d19e57cf6ab037026f20b8e449a1f30d9d7f81eef4194763aab2eab20bd28d
+        uses: docker://lycheeverse/lychee:0.25.0@sha256:8ee9f98d9812310c5b20b14b8f805df0360acce988ea3cb50fcb3a6a8505643f
         with:
           args: >-
             --offline
@@ -53,7 +53,7 @@ jobs:
             --no-progress
             target/book
       - name: Upload book
-        uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
+        uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
         with:
           path: target/book
 

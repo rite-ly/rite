@@ -47,9 +47,10 @@ sections:
           key_material: ${artifact.kek_component}
         # algorithm: is required: 32 bytes of an AES key look like any other
         # 32 bytes. expect_key: comes from the paperwork that travelled with
-        # the component, so a component swapped on the way in fails this
-        # step. The policy restates the symmetric default to make the intent
-        # visible.
+        # the component, so the wrong component or a damaged one fails this
+        # step. A check value is 3 bytes and does not detect a substitution:
+        # another AES key can be chosen to have the same check value. The
+        # policy restates the symmetric default to make the intent visible.
         with:
           algorithm: AES-256
           label: transport-kek

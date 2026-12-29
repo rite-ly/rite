@@ -1663,7 +1663,7 @@
               "$ref": "#/$defs/KeyAlgorithm"
             },
             "expect_key": {
-              "description": "The expected identity of the key: a `sha256:` fingerprint for a keypair or a `cmac-aes:` check value for a symmetric key. The step fails if the key does not match.",
+              "description": "The expected key identity: a `sha256:` fingerprint of a key pair's public key, or a `cmac-aes:` check value for an AES key. The step fails if the key does not match. A fingerprint identifies one key pair. A check value is 3 bytes and detects a mistake, not a substitution.",
               "anyOf": [
                 {
                   "type": "string",
@@ -2311,7 +2311,7 @@
                 ]
               },
               "expect_key": {
-                "description": "The key the backend must hold: `sha256:` and 64 hex digits, the fingerprint of a key pair's public key, or `cmac-aes:` and 6, the check value of an AES key. Optional: a template cannot know it.",
+                "description": "The key the backend must hold: `sha256:` and 64 hex digits for a key pair's public-key fingerprint, or `cmac-aes:` and 6 hex digits for an AES key's 3-byte check value. A check value detects a mistake, not a substitution. Here, a substitution is another AES key chosen to have the same check value. Optional: a template cannot know the value.",
                 "type": "string",
                 "errorMessage": "'expect_key' must name the key either as 'sha256:<64 lowercase hex digits>', the fingerprint of a public key, or as 'cmac-aes:<6 lowercase hex digits>', the check value of a symmetric key",
                 "pattern": "^(sha256:[0-9a-f]{64}|cmac-aes:[0-9a-f]{6})$",
@@ -4689,7 +4689,7 @@
               "$ref": "#/$defs/KeyAlgorithm"
             },
             "expect_key": {
-              "description": "The expected identity of the key: a `sha256:` fingerprint for a keypair or a `cmac-aes:` check value for a symmetric key. The step fails if the key does not match.",
+              "description": "The expected key identity: a `sha256:` fingerprint of a key pair's public key, or a `cmac-aes:` check value for an AES key. The step fails if the key does not match. A fingerprint identifies one key pair. A check value is 3 bytes and detects a mistake, not a substitution.",
               "anyOf": [
                 {
                   "type": "string",

@@ -621,9 +621,11 @@ fn backend_key_fields(title: &Value, description: &Value) -> Value {
             },
             "expect_key": {
                 "description": "The key the backend must hold: `sha256:` and 64 \
-                    hex digits, the fingerprint of a key pair's public key, or \
-                    `cmac-aes:` and 6, the check value of an AES key. Optional: \
-                    a template cannot know it.",
+                    hex digits for a key pair's public-key fingerprint, or \
+                    `cmac-aes:` and 6 hex digits for an AES key's 3-byte check \
+                    value. A check value detects a mistake, not a substitution. \
+                    Here, a substitution is another AES key chosen to have the \
+                    same check value. Optional: a template cannot know the value.",
                 "type": "string",
                 "pattern": KEY_IDENTITY,
                 "x-message": EXPECT_KEY_MESSAGE,

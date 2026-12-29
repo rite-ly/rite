@@ -115,6 +115,10 @@ impl KeyDeletion {
 /// looking whether such a value came from a 256-bit key or a 4-digit PIN. The
 /// truncation here is the part that makes it evident.
 ///
+/// A check value detects a mistake, not a substitution. About 2^24 trials find
+/// another AES key with the same check value, so a match does not prove which
+/// key it is.
+///
 /// Renders as `cmac-aes:763cbc`. The method is in the string because the
 /// older convention of encrypting a zero block in ECB is still in use and
 /// gives a different answer for the same key.

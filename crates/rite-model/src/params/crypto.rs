@@ -294,9 +294,10 @@ pub struct UnwrapKeyParams {
     /// optional for a keypair, whose algorithm can be read from the key.
     #[serde(default)]
     pub algorithm: Option<KeyAlgorithm>,
-    /// The expected identity of the key: a `sha256:` fingerprint for a keypair
-    /// or a `cmac-aes:` check value for a symmetric key. The step fails if the
-    /// key does not match.
+    /// The expected key identity: a `sha256:` fingerprint of a key pair's public
+    /// key, or a `cmac-aes:` check value for an AES key. The step fails if the
+    /// key does not match. A fingerprint identifies one key pair. A check value
+    /// is 3 bytes and detects a mistake, not a substitution.
     #[serde(default)]
     #[schemars(
         regex(pattern = KEY_IDENTITY),
@@ -344,9 +345,10 @@ pub struct ImportKeyParams {
     /// For an AES algorithm the bytes are the key; for any other they are
     /// PKCS#8 DER.
     pub algorithm: KeyAlgorithm,
-    /// The expected identity of the key: a `sha256:` fingerprint for a keypair
-    /// or a `cmac-aes:` check value for a symmetric key. The step fails if the
-    /// key does not match.
+    /// The expected key identity: a `sha256:` fingerprint of a key pair's public
+    /// key, or a `cmac-aes:` check value for an AES key. The step fails if the
+    /// key does not match. A fingerprint identifies one key pair. A check value
+    /// is 3 bytes and detects a mistake, not a substitution.
     #[serde(default)]
     #[schemars(
         regex(pattern = KEY_IDENTITY),
